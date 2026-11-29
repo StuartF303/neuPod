@@ -1,0 +1,121 @@
+"""
+iPod Classic 6G (A1238) stainless back shell: parametric CadQuery model from the Metro X scans, v0.1
+
+Datum: same as mech/frame (and frame/parametric/midframe.py). Units are mm, X/Y are centred, +Y points
+toward the LCD / hold-switch end, +X is right viewed from the front, Z = 0 is the front-most face of the
+mid-frame and -Z points toward the back.
+
+The shell is two lofts through rounded-rectangle sections, outer minus inner, plus the dock hole.
+
+Where the numbers come from:
+  * The curved back (outer, lower 3.25 mm) comes from back-out_mesh. That scan sees only the curved back,
+    not the straight sides or the rim, and it reads ~1 % small against the inside scan. Its widths are
+    therefore scaled by OUT_SCALE so they meet the inside scan's outer wall.
+  * The straight sides, rim and inner wall come from back_in_mesh, which was levelled on the rim. Its
+    outer size, 62.1 x 103.5, agrees with Apple's 61.8 x 103.5.
+  * Depth back-to-rim and where the rim sits against the frame (Z_RIM) come from mech/params.py
+    (back face to rim 8.3, rim 1.4 behind the frame's front face). Both need calipers.
+  * The inside of the curved back (floor) did not scan (polished steel), so the floor is an estimate.
+  * The dock hole comes from mech/params.py (W 21 measured, H 3, centre X 0.4, centre 3.6 below the rim).
+"""
+import pathlib
+import cadquery as cq
+
+HERE = pathlib.Path(__file__).parent
+
+# ---------------------------------------------------------------- placement / depth   (CALIPER)
+Z_RIM = -1.4          # rim plane in the frame datum (params: Z_RIM 2.1 - Z_FRONT_IN 3.5)
+DEPTH = 8.3           # outer back face to rim (params BACK_SHELL_SIDE_H 7.8 + 0.5)
+FLOOR_T = 0.5         # back thickness: estimate, floor did not scan
+Z_BACK = Z_RIM - DEPTH
+
+# ---------------------------------------------------------------- outer sections
+# (height above back face, W, L, plan corner R)
+OUT_SCALE = (61.65 / 60.85, 103.2 / 102.48)        # back-out -> back-in scale at the junction
+_back_out = [  # raw back-out fits: rounded-rectangle fit per Z slice
+    (0.0, 50.0, 92.2, 4.8),          # edge of the flat back (flat within 1.8 deg: 49 x 91)
+    (0.25, 52.87, 94.83, 5.25),
+    (0.5, 54.61, 96.45, 5.5),
+    (1.5, 57.97, 99.67, 5.95),
+    (2.0, 58.95, 100.64, 6.15),
+    (2.5, 59.71, 101.39, 6.3),
+    (3.25, 60.70, 102.33, 6.3),
+]
+OUTER = [(h, w * OUT_SCALE[0], l * OUT_SCALE[1], r) for h, w, l, r in _back_out] + [
+    # back-in outer wall, (depth below rim -> height), corner R 6.1 (fit 5.85..6.35)
+    (DEPTH - 3.75, 61.65, 103.20, 6.1),
+    (DEPTH - 2.25, 61.97, 103.43, 6.1),
+    (DEPTH - 1.25, 62.13, 103.55, 6.1),
+    (DEPTH, 62.10, 103.50, 6.1),
+]
+
+# ---------------------------------------------------------------- inner sections
+# (height above back face, W, L, R). Rim region and side walls come from back-in, the floor is an estimate.
+INNER = [
+    (FLOOR_T, 53.0, 94.6, 3.0),          # estimate: floor edge, outer minus ~1 mm wall
+    (1.5, 56.4, 98.1, 3.6),              # estimate
+    (DEPTH - 5.25, 59.5, 100.8, 4.3),    # back-in
+    (DEPTH - 4.25, 59.9, 101.3, 4.3),    # straight wall, excluding the tabs: 59.9 at 4-5 below the rim,
+    (DEPTH - 1.75, 60.05, 101.38, 4.3),  #   60.05 at 0.3-1.6 below the rim
+    (DEPTH - 0.75, 60.31, 102.35, 4.6),  # rim lead-in
+    (DEPTH, 60.40, 102.50, 4.7),
+]
+WALL_T_SIDE = (OUTER[-2][1] - INNER[-3][1]) / 2     # ~1.1 at the straight wall (scan)
+
+# ---------------------------------------------------------------- side-wall latch features (back-in)
+# Windows: recesses in the inner wall just below the rim (wall out to x 30.5). The three on each side
+# line up in Y with the mid-frame's clip ridges; -X has an extra one at the bottom corner.
+LATCH_WINDOWS = [(-25.5, -22.0), (-4.0, -0.5), (19.5, 23.0)]
+EXTRA_WINDOW_NEG_X = (-46.0, -41.0)
+WINDOW_X, WINDOW_DEPTH = 30.5, 1.6            # half-width at the recess, depth below the rim
+# Tabs: ~3 mm-wide strips standing ~0.3 proud of the inner wall (x 29.7), 2.1-5.1 below the rim,
+# every ~10 mm along both sides, including directly under each window.
+TAB_Y = [-34.5, -24.5, -14.5, -2.5, 11.0, 21.0, 31.5, 41.5]
+TAB_W, TAB_X, TAB_Z = 3.0, 29.7, (2.1, 5.1)    # TAB_Z = depth range below the rim
+
+# ---------------------------------------------------------------- dock hole (mech/params.py)
+DOCK_W, DOCK_H, DOCK_CX = 21.0, 3.0, 0.4
+DOCK_ZC = Z_RIM - 3.6
+
+
+def _section(z, w, l, r):
+    f = cq.Face.makeFromWires(cq.Wire.makePolygon(
+        [cq.Vector(-w / 2, -l / 2, z), cq.Vector(w / 2, -l / 2, z),
+         cq.Vector(w / 2, l / 2, z), cq.Vector(-w / 2, l / 2, z)], close=True))
+    return f.fillet2D(r, f.Vertices()).outerWire()
+
+
+def _loft(sections, z0, extra_top=0.0):
+    wires = [_section(z0 + h, w, l, r) for h, w, l, r in sections]
+    if extra_top:
+        h, w, l, r = sections[-1]
+        wires.append(_section(z0 + h + extra_top, w, l, r))
+    return cq.Workplane("XY").add(cq.Solid.makeLoft(wires, ruled=False))
+
+
+def build():
+    outer = _loft(OUTER, Z_BACK)
+    inner = _loft(INNER, Z_BACK, extra_top=1.0)
+    shell = outer.cut(inner)
+    def blk(x0, x1, y0, y1, z0, z1):
+        return cq.Workplane("XY").box(x1 - x0, y1 - y0, z1 - z0, centered=False).translate((x0, y0, z0))
+    for sgn in (1, -1):
+        wins = LATCH_WINDOWS + ([EXTRA_WINDOW_NEG_X] if sgn < 0 else [])
+        for y0, y1 in wins:
+            x0, x1 = sorted((sgn * 29.5, sgn * WINDOW_X))
+            shell = shell.cut(blk(x0, x1, y0, y1, Z_RIM - WINDOW_DEPTH, Z_RIM + 0.1))
+        for yc in TAB_Y:
+            x0, x1 = sorted((sgn * TAB_X, sgn * 30.4))
+            shell = shell.union(blk(x0, x1, yc - TAB_W / 2, yc + TAB_W / 2, Z_RIM - TAB_Z[1], Z_RIM - TAB_Z[0]))
+    dock = (cq.Workplane("XZ").slot2D(DOCK_W, DOCK_H).extrude(-6)
+            .translate((DOCK_CX, -51.75 - 3, DOCK_ZC)))
+    return shell.cut(dock)
+
+
+if __name__ == "__main__":
+    s = build()
+    cq.exporters.export(s, str(HERE / "back_shell_v0_1.step"))
+    cq.exporters.export(s, str(HERE / "back_shell_v0_1.stl"), tolerance=0.01, angularTolerance=0.1)
+    bb = s.val().BoundingBox()
+    print(f"bbox {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}  z {bb.zmin:.2f}..{bb.zmax:.2f}  "
+          f"valid {s.val().isValid()}  side wall {WALL_T_SIDE:.2f}")

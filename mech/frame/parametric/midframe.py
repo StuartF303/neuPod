@@ -1,5 +1,5 @@
 """
-iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.2
+iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.3
 
 Unlike ../frame_from_scan.step (a stack of Z-slabs, stepped walls), every wall here is a flat face:
 the outside is built from a table of wall runs, so the faces that matter for the case fit are clean
@@ -30,7 +30,7 @@ M = json.loads((HERE / "params_measured.json").read_text())
 OUT = json.loads((HERE / "outlines.json").read_text())
 
 # ---------------------------------------------------------------- parameters
-ENV_W = 58.9          # outer envelope width  (pads)            CALIPER
+ENV_W = 58.9          # outer envelope width over the pads (clip ridges stand 0.6 proud)  CALIPER
 ENV_L = 100.5         # outer envelope length                   CALIPER
 ENV_R = 4.4           # plan corner radius
 WEB_T = 0.35          # rib web thickness: the halves only overlap on vertical walls, so this
@@ -38,6 +38,13 @@ WEB_T = 0.35          # rib web thickness: the halves only overlap on vertical w
 LIP_TOP = M["lip_levels"][0]            # crossbar lip top
 POCKET_TOP, POCKET_BOT = M["pocket_levels"]
 # Asymmetric / one-off features (x0, x1, y0, y1, z0, z1) — measured from height maps
+# Side clips: inside each of the three "intermediate" runs sits a clip pad (x 29.5) carrying a
+# catch ridge (x 30.05) at the rear end of the wall; the ridge is what grips the back shell
+# (shell inner wall ~29.9).  Scan frame: (y0, y1), mirrored L/R.
+CLIP_Y = [(-25.4, -22.7), (-3.6, -0.5), (19.6, 23.0)]
+CLIP_PAD_X, CLIP_RIDGE_X = 29.5, 30.05
+CLIP_PAD_Z, CLIP_RIDGE_Z = (-3.9, 0.6), (-0.75, 0.6)
+
 # (scan-frame x0, x1, y0, y1, z0, z1); names give the side as seen from the FRONT
 FEATURES = {
     "top_end_bar":            (-29.45, 29.45, 48.3, 50.25, -0.30, 0.40),
@@ -104,7 +111,13 @@ def build():
     body = parts[0]
     for p in parts[1:]:
         body = body.union(p, clean=True)
-    return body.intersect(envelope())
+    body = body.intersect(envelope())
+    for c0, c1 in CLIP_Y:                      # clips go outside the pad envelope
+        for s in (1, -1):
+            for xo, (z0, z1) in ((CLIP_PAD_X, CLIP_PAD_Z), (CLIP_RIDGE_X, CLIP_RIDGE_Z)):
+                x0, x1 = sorted((s * 27.9, s * xo))
+                body = body.union(box(x0, x1, c0, c1, z0, z1))
+    return body
 
 
 def to_datum(body):
@@ -115,8 +128,8 @@ def to_datum(body):
 
 if __name__ == "__main__":
     frame = to_datum(build())
-    cq.exporters.export(frame, str(HERE / "midframe_v0_2.step"))
-    cq.exporters.export(frame, str(HERE / "midframe_v0_2.stl"), tolerance=0.01, angularTolerance=0.1)
+    cq.exporters.export(frame, str(HERE / "midframe_v0_3.step"))
+    cq.exporters.export(frame, str(HERE / "midframe_v0_3.stl"), tolerance=0.01, angularTolerance=0.1)
     bb = frame.val().BoundingBox()
     print(f"bbox {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}  z {bb.zmin:.2f}..{bb.zmax:.2f}  "
           f"vol {frame.val().Volume():.0f} mm3  valid {frame.val().isValid()}")

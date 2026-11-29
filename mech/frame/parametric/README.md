@@ -1,6 +1,6 @@
-# Mid-frame — parametric model from the scans (v0.2)
+# Mid-frame — parametric model from the scans (v0.3)
 
-`midframe_v0_2.step` is the cast mid-frame as one valid CadQuery solid. Every wall is a flat face built from
+`midframe_v0_3.step` is the cast mid-frame as one valid CadQuery solid. Every wall is a flat face built from
 measured runs, so the outside (what the case has to fit) has clean planes and proper edges. The slab model
 `../frame_from_scan.step` has stepped walls instead. The two agree to a median of 0.22 mm.
 
@@ -8,19 +8,24 @@ Datum: same as `../README.md`. Units are mm. X/Y are centred on the outer walls,
 +X is to the right viewed from the front. Z = 0 is the front-most face (dock bar), and −Z points toward the
 back shell.
 
-Fit to the scans (`deviation_v0_2.json`): the scan sits a median of 0.08 mm from the model, and 81 % of the
+Fit to the scans (`deviation_v0_3.json`): the scan sits a median of 0.08 mm from the model, and 80 % of the
 scan is within 0.2 mm.
 
 ## Outer envelope
 
 | | value | source |
 |---|---|---|
+| width over the clip ridges | 60.10 | scan; check with calipers |
 | width over the side pads | 58.90 | scan; check with calipers |
 | width over the intermediate sections / plain wall | 57.80 / 57.10 | scan |
 | length | 100.50 | scan; check with calipers |
 | plan corner radius | 4.4 | scan (constrained circle fit, 3 of 4 corners) |
 | side wall thickness: plain / at pads | ≈0.75 / ≈1.4 | scan |
 | depth overall | 6.85 | scan, but depends on `WEB_T` |
+
+**Side clips (new in v0.3):** each side has three clips, at y −25.4…−22.7, −3.6…−0.5 and 19.6…23.0. Each
+is a pad (x ±29.5) carrying a catch ridge (x ±30.05) 1.35 mm tall at the wall's rear end. They line up in Y
+with the latch windows in the back shell (`../../case/`).
 
 The pad pattern along the long sides (`params_measured.json → long_sides`) matches left and right to within
 0.1 mm, so the model is mirrored. The top end is not symmetric. Its blocks are listed in `FEATURES`.
