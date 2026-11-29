@@ -1,0 +1,122 @@
+"""
+iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.2
+
+Unlike ../frame_from_scan.step (a stack of Z-slabs, stepped walls), every wall here is a flat face:
+the outside is built from a table of wall runs, so the faces that matter for the case fit are clean
+planes joined at proper edges.
+
+Output datum (same as mech/frame/README.md): mm; X/Y centred on the outer walls; +Y toward the LCD
+(hold-switch end); +X right viewed from the front; Z = 0 at the front-most face, -Z toward the back shell.
+
+Internally the parts are built in the SCAN frame (see params_measured.json): Z = 0 on the rear face of
+the rib web, +Z toward the back shell, X mirrored. to_datum() rotates 180 deg about Y and shifts Z.
+
+Construction (2.5D):
+  * long side rails  – table of runs along Y (outer/inner wall, Z range), mirrored L/R
+  * bottom end wall  – table of runs along X, mirrored
+  * lower corners    – rounded blocks clipped to the outer envelope
+  * one-off blocks   – FEATURES (asymmetric top end, latch tab, dock pocket walls)
+  * rib web, divider, dock pocket floor – outlines traced from the scan (outlines.json); the internal
+    frame will be redesigned, so these are reference geometry
+  * everything clipped to the outer envelope (rounded rectangle)
+
+Values marked CALIPER should be overridden by hand measurement.
+"""
+import json, pathlib
+import cadquery as cq
+
+HERE = pathlib.Path(__file__).parent
+M = json.loads((HERE / "params_measured.json").read_text())
+OUT = json.loads((HERE / "outlines.json").read_text())
+
+# ---------------------------------------------------------------- parameters
+ENV_W = 58.9          # outer envelope width  (pads)            CALIPER
+ENV_L = 100.5         # outer envelope length                   CALIPER
+ENV_R = 4.4           # plan corner radius
+WEB_T = 0.35          # rib web thickness: the halves only overlap on vertical walls, so this
+                      # sets the front/rear registration. frame_from_scan got 0.6.  CALIPER
+LIP_TOP = M["lip_levels"][0]            # crossbar lip top
+POCKET_TOP, POCKET_BOT = M["pocket_levels"]
+# Asymmetric / one-off features (x0, x1, y0, y1, z0, z1) — measured from height maps
+# (scan-frame x0, x1, y0, y1, z0, z1); names give the side as seen from the FRONT
+FEATURES = {
+    "top_end_bar":            (-29.45, 29.45, 48.3, 50.25, -0.30, 0.40),
+    "upper_ledge_front_right": (-29.45, -27.8, 40.5, 48.3, -0.40, 0.30),
+    "upper_block_front_left":  (27.8, 29.45, 40.5, 48.3, -2.05, 0.10),
+    "upper_flange_front_left": (26.0, 27.8, 43.5, 48.3, -2.10, -1.70),
+    "latch_tab_front_left":    (23.5, 27.8, 28.0, 29.6, -4.00, -1.80),
+    "dock_pocket_wall_a":      (-13.2, -12.4, -48.5, -45.0, -5.25, 0.20),
+    "dock_pocket_wall_b":      (12.4, 13.2, -48.5, -45.0, -5.25, 0.20),
+}
+CORNER = dict(y_from=-46.0, z_top=0.1, z_bot=-4.3, wall=1.4)
+
+
+def box(x0, x1, y0, y1, z0, z1):
+    return (cq.Workplane("XY").box(x1 - x0, y1 - y0, z1 - z0, centered=False)
+            .translate((x0, y0, z0)))
+
+
+def envelope(h0=-8, h1=8):
+    return (cq.Workplane("XY").workplane(offset=h0)
+            .rect(ENV_W, ENV_L).extrude(h1 - h0).edges("|Z").fillet(ENV_R))
+
+
+def outline_solid(poly, z0, z1):
+    wp = cq.Workplane("XY").workplane(offset=z0)
+    s = wp.polyline([tuple(p) for p in poly["outer"][:-1]]).close().extrude(z1 - z0)
+    for h in poly["holes"]:
+        s = s.cut(cq.Workplane("XY").workplane(offset=z0 - 1)
+                  .polyline([tuple(p) for p in h[:-1]]).close().extrude(z1 - z0 + 2))
+    return s
+
+
+def build():
+    parts = []
+    # long side rails, mirrored
+    for r in M["long_sides"]:
+        for s in (1, -1):
+            x0, x1 = sorted((s * r["x_in"], s * r["x_out"]))
+            parts.append(box(x0, x1, r["y0"], r["y1"], r["z_bot"], r["z_top"]))
+    # bottom end wall, mirrored
+    for r in M["bottom_end"]:
+        y_in = r["y_in"] if r["y_in"] == r["y_in"] else r["y_out"] - 0.75  # NaN -> 0.75 wall
+        for s in (1, -1):
+            x0, x1 = sorted((s * r["x0"], s * r["x1"]))
+            parts.append(box(x0, x1, -r["y_out"], -y_in, r["z_bot"], r["z_top"]))
+    # lower corners: envelope corner minus inner offset
+    for s in (1, -1):
+        blk = box(min(s * 25.5, s * 30), max(s * 25.5, s * 30), -51, CORNER["y_from"],
+                  CORNER["z_bot"], CORNER["z_top"])
+        inner = (cq.Workplane("XY").workplane(offset=-9)
+                 .rect(ENV_W - 2 * CORNER["wall"], ENV_L - 2 * CORNER["wall"])
+                 .extrude(18).edges("|Z").fillet(ENV_R - CORNER["wall"]))
+        parts.append(blk.cut(inner))
+    for f in FEATURES.values():
+        parts.append(box(*f))
+    # traced features
+    for p in OUT["web"]:
+        parts.append(outline_solid(p, -WEB_T, 0.0))
+    for p in OUT["lip"]:
+        parts.append(outline_solid(p, -WEB_T, LIP_TOP))
+    for p in OUT["pocket"]:
+        parts.append(outline_solid(p, POCKET_BOT, POCKET_TOP))
+
+    body = parts[0]
+    for p in parts[1:]:
+        body = body.union(p, clean=True)
+    return body.intersect(envelope())
+
+
+def to_datum(body):
+    """scan frame -> mech/frame datum: rotate 180 deg about Y, then Z = 0 at the front-most face."""
+    body = body.rotate((0, 0, 0), (0, 1, 0), 180)
+    return body.translate((0, 0, -body.val().BoundingBox().zmax))
+
+
+if __name__ == "__main__":
+    frame = to_datum(build())
+    cq.exporters.export(frame, str(HERE / "midframe_v0_2.step"))
+    cq.exporters.export(frame, str(HERE / "midframe_v0_2.stl"), tolerance=0.01, angularTolerance=0.1)
+    bb = frame.val().BoundingBox()
+    print(f"bbox {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}  z {bb.zmin:.2f}..{bb.zmax:.2f}  "
+          f"vol {frame.val().Volume():.0f} mm3  valid {frame.val().isValid()}")

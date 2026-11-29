@@ -21,3 +21,6 @@ flat levels) → `build_slabs.py` (stack of Z-slabs, one outline set per slab, f
 Not captured (scanner limits): the screw holes and locating pins (filled/too thin), walls thinner than
 0.15 mm, undercuts and anything only visible side-on. Side walls are slightly stepped where they slope.
 Use calipers for pins, screw holes and the wall clips.
+
+See `parametric/` for v0.2 of the frame as a parametric CadQuery model with flat walls. It uses the same
+datum, fits the scan to a median of 0.08 mm, and is the one to use for case-fit work.
