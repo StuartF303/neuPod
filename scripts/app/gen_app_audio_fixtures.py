@@ -5,23 +5,28 @@
     python3 scripts/app/gen_app_audio_fixtures.py [OUTDIR]     (default mobile/integration_test/assets/audio)
 
 Pure standard library. Tools: flac, metaflac, lame, oggenc, opusenc, opusdec, ogg123 (brew install flac vorbis-tools
-opus-tools lame) and macOS afconvert (AAC, ALAC). The sources are generated sine tones, nothing is sampled.
+opus-tools lame) and macOS afconvert (AAC, ALAC). The sources are generated tones and sweeps, nothing is sampled.
 
 Writes the files and manifest.json (see README.md beside them). Lossless files are byte-identical on every run; lossy
 files are deterministic for the same encoder versions (stream serial numbers are pinned), recorded in the manifest.
 Every lossless file is decoded again and compared with the source, every lossy file is decoded with a reference decoder
 and checked against the manifest's frame and level ranges, so a bad encoder fails the run.
+
+OUTDIR must be empty, absent, or hold only earlier fixtures (known extensions and README.md); anything else aborts.
 """
-import hashlib, json, math, os, shutil, subprocess, sys, tempfile, wave
+import hashlib, json, math, os, shutil, subprocess, sys, tempfile
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else
                       os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mobile",
                                    "integration_test", "assets", "audio"))
 TMP = tempfile.mkdtemp(prefix="neupod_audio_")
 FULL = {16: 32767, 24: 8388607}
-# Most frames a decoder may add when it ignores the gapless header (encoder delay plus padding), per codec.
-SLACK = {"mp3": 2304, "aac": 3072, "vorbis": 0, "opus": 960}
+# Gapless means an exact length: a decoder must return the source's frame count, for every codec (Opus included: its
+# pre-skip and end granule give the exact count). A decoder that cannot is not gapless for that format.
+SLACK = {"mp3": 0, "aac": 0, "vorbis": 0, "opus": 0}
+KNOWN_EXT = (".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav", ".json")
 EXT = {"FLAC": "flac", "MP3": "mp3", "AAC": "m4a", "Ogg Vorbis": "ogg"}
+F0, F1 = 300.0, 3000.0  # sweep range, Hz
 
 
 def sine(rate, bits, freq, amp, n0, n):
@@ -37,6 +42,21 @@ def make(rate, bits, ch, n, n0=0, freq=440.0):
     return [list(f) for f in zip(*cols)]
 
 
+def chirp(rate, bits, amp, total, n0, n):
+    """Linear sweep F0 -> F1 Hz over `total` frames: sample i is round(amp * full * sin(phase(i))),
+    phase(i) = 2 pi (F0 i + (F1 - F0) i^2 / (2 total)) / rate, i the index in the whole signal (n0 .. n0+n-1).
+    Unlike a steady tone it never repeats, so an offset of any size changes the samples."""
+    full = FULL[bits]
+    k = (F1 - F0) / total
+    return [round(amp * full * math.sin(2 * math.pi * (F0 * i + k * i * i / 2) / rate)) for i in range(n0, n0 + n)]
+
+
+def make_chirp(rate, bits, ch, total, n0, n):
+    """Channel 0 amp 0.5, channel 1 the same sweep at amp 0.25 (so a channel swap shows)."""
+    cols = [chirp(rate, bits, 0.5 / (2 ** c), total, n0, n) for c in range(ch)]
+    return [list(f) for f in zip(*cols)]
+
+
 def pcm_bytes(frames, bits):
     w = bits // 8
     return b"".join(v.to_bytes(w, "little", signed=True) for f in frames for v in f)
@@ -47,9 +67,14 @@ def md5(frames, bits):
 
 
 def write_wav(path, frames, rate, bits, ch):
-    with wave.open(path, "wb") as w:
-        w.setnchannels(ch); w.setsampwidth(bits // 8); w.setframerate(rate)
-        w.writeframes(pcm_bytes(frames, bits))
+    """Plain PCM WAV (the wave module is avoided so the bytes are exactly what the header below says)."""
+    data = pcm_bytes(frames, bits)
+    hdr = (b"RIFF" + (36 + len(data)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little")
+           + (1).to_bytes(2, "little") + ch.to_bytes(2, "little") + rate.to_bytes(4, "little")
+           + (rate * ch * bits // 8).to_bytes(4, "little") + (ch * bits // 8).to_bytes(2, "little")
+           + bits.to_bytes(2, "little") + b"data" + len(data).to_bytes(4, "little"))
+    with open(path, "wb") as f:
+        f.write(hdr + data)
 
 
 def read_wav(path):
@@ -86,18 +111,21 @@ def tool_version(*cmd):
 
 
 MANIFEST = {
-    "version": 1,
+    "version": 2,
     "pcm_md5_convention": (
         "MD5 of the decoded PCM: interleaved channels, little-endian signed integers, bits/8 bytes per sample "
         "(24-bit is 3 bytes, no padding), no header. This is FLAC's STREAMINFO convention and that of "
         "tests/assets/audio/*.md5 (whose files hold: md5 rate channels bits frames)."),
-    "signal": ("Channel 0 is a sine of amplitude 0.5 full scale at the file's tone_hz; channel 1 is a sine of "
-               "amplitude 0.25 at 1.5 x tone_hz. Sample i is round(A * full * sin(2 pi f i / rate)). In a "
-               "gapless pair track B carries on from the sample index where A stops."),
-    "lossy_notes": ("frames is the exact length of the source. frames_min..frames_max is what a decoder may return "
-                    "(one that ignores the gapless header returns up to the encoder delay and padding more). "
-                    "rms_db is the source's RMS in dB of full scale, rms_tolerance_db the allowed difference after "
-                    "decoding. bits is the depth of the source the lossy file was made from."),
+    "signal": ("Files with tone_hz: channel 0 is a sine of amplitude 0.5 full scale, channel 1 a sine of amplitude "
+               "0.25 at 1.5 x tone_hz; sample i is round(A * full * sin(2 pi f i / rate)). Files with sweep: a "
+               "linear sweep sweep.f0 to sweep.f1 Hz over sweep.total frames (the generator's chirp()), channel 0 "
+               "amplitude 0.5, channel 1 the same sweep at 0.25; sweep.start is the index of the file's first frame "
+               "in the whole signal (0 for a single file and for track A, the join frame for track B)."),
+    "lossy_notes": ("frames is the exact length of the source and a decoder must return exactly that many "
+                    "(frames_min == frames_max == frames): the codec's delay and padding must be trimmed. rms_db is "
+                    "the source's RMS in dB of full scale, rms_tolerance_db the allowed difference after decoding. "
+                    "bits is the depth of the source the lossy file was made from. align (single lossy files) and "
+                    "join_window (pairs) hold source samples to align the decoded output against: see the README."),
     "tools": {},
     "files": [],
     "gapless_pairs": [],
@@ -174,6 +202,41 @@ def check_lossy(name, kind, src, dec_rate_ch, rate, ch, bits=16):
                 rms_tolerance_db=1.0, reference_decode_frames=len(dec))
 
 
+LAGS = 16
+
+
+def correlation(seg, dec, first, lag):
+    """Normalised correlation (both channels) of seg with the decoded frames shifted by `lag` frames."""
+    xy = xx = yy = 0
+    for i, f in enumerate(seg):
+        g = dec[first + i + lag]
+        for c in (0, 1):
+            xy += f[c] * g[c]; xx += f[c] * f[c]; yy += g[c] * g[c]
+    return xy / math.sqrt(xx * yy)
+
+
+def window(name, src, dec, first, length, lossless):
+    """Source samples src[first:first+length] (both channels) to align decoded output against.
+    Lossless: the decode must equal them exactly (max_abs_error 0). Lossy: perceptual codecs move sample values by
+    several percent, more than a one-frame shift moves a slow wave, so the test must align by correlation: over lags
+    -lag_search..+lag_search the best must be lag 0 (expected_lag) and its correlation at least min_correlation, which
+    a decoder some hundred frames late, a gap or a dropped or added frame at the join cannot reach."""
+    seg = src[first:first + length]
+    if lossless:
+        assert dec[first:first + length] == seg, name
+        return {"first_frame": first, "length": length, "ch0": [f[0] for f in seg], "ch1": [f[1] for f in seg],
+                "max_abs_error": 0}
+    cs = {lag: correlation(seg, dec, first, lag) for lag in range(-LAGS, LAGS + 1)}
+    assert max(cs, key=cs.get) == 0, (name, "reference decode is not aligned", cs)
+    other = max(v for k, v in cs.items() if k != 0)
+    assert cs[0] - other > 0.005, (name, "lag 0 not distinct enough", cs[0], other)
+    measured = max(abs(a - b) for x, y in zip(seg, dec[first:first + length]) for a, b in zip(x, y))
+    return {"first_frame": first, "length": length, "ch0": [f[0] for f in seg], "ch1": [f[1] for f in seg],
+            "lag_search": LAGS, "expected_lag": 0, "min_correlation": math.floor((cs[0] - 0.01) * 1000) / 1000,
+            "measured_correlation": round(cs[0], 4), "best_other_lag_correlation": round(other, 4),
+            "measured_max_abs_error": measured}
+
+
 def lossless(name, kind, rate, bits, ch, secs, freq=440.0):
     n = round(rate * secs)
     frames = make(rate, bits, ch, n, freq=freq)
@@ -192,23 +255,77 @@ def lossless(name, kind, rate, bits, ch, secs, freq=440.0):
           tone_hz=freq, pcm_md5=md5(frames, bits))
 
 
-def lossy(name, kind, fmt, rate, ch, secs, freq=440.0, **kw):
+def lossy(name, kind, fmt, rate, ch, secs, **kw):
     n = round(rate * secs)
-    frames = make(rate, 16, ch, n, freq=freq)
+    frames = make_chirp(rate, 16, ch, n, 0, n)
     wav = os.path.join(TMP, name + ".wav")
     write_wav(wav, frames, rate, 16, ch)
     dest = os.path.join(OUT, name)
     encode(kind, wav, dest)
-    info = check_lossy(name, kind, frames, decode(kind, dest), rate, ch)
-    entry(name, fmt, rate, 16, ch, n, tone_hz=freq, **kw, **info)
+    dec = decode(kind, dest)
+    info = check_lossy(name, kind, frames, dec, rate, ch)
+    info["align"] = window(name, frames, dec[0], n * 3 // 4 - 128, 256, lossless=False)
+    entry(name, fmt, rate, 16, ch, n, sweep=dict(f0=F0, f1=F1, total=n, start=0), **kw, **info)
 
 
-def pair(name, kind, fmt, rate_a, rate_b, secs, freq):
-    """Tracks A and B of one continuous tone. Same rate: sample-exact continuation; else continues in time."""
+def pick_join(rate, ch0_total_frames, near):
+    """Join frame within 100 frames of `near`: where channel 0 of the sweep crosses zero (the steep part of the
+    wave), so a dropped or added frame shows as a large step. Returns the index J with x[J-1] < 0 <= x[J] closest to 0."""
+    total = ch0_total_frames
+    xs = chirp(rate, 16, 0.5, total, near - 100, 200)
+    best = min((abs(xs[i - 1]) + abs(xs[i]), near - 100 + i) for i in range(1, 200) if xs[i - 1] < 0 <= xs[i])
+    return best[1]
+
+
+def pair_sweep(name, kind, fmt, rate, secs):
+    """Gapless pair: one sweep over 2 * secs, cut at a zero crossing near the middle; B carries on at the next index."""
+    bits, ch = 16, 2
+    total = round(rate * secs) * 2
+    join = pick_join(rate, total, total // 2)
+    A = make_chirp(rate, bits, ch, total, 0, join)
+    B = make_chirp(rate, bits, ch, total, join, total - join)
+    full = A + B
+    decoded, parts = [], []
+    for tag, fr, start in (("a", A, 0), ("b", B, join)):
+        fname = "%s_%s.%s" % (name, tag, EXT[fmt])
+        wav = os.path.join(TMP, fname + ".wav")
+        write_wav(wav, fr, rate, bits, ch)
+        dest = os.path.join(OUT, fname)
+        encode(kind, wav, dest)
+        dec = decode(kind, dest)
+        decoded += dec[0]
+        if kind == "flac":
+            assert dec[0] == fr, fname
+            info = dict(lossless=True, pcm_md5=md5(fr, bits))
+        else:
+            info = check_lossy(fname, kind, fr, dec, rate, ch)
+        entry(fname, fmt, rate, bits, ch, len(fr), gapless_pair=name, **info,
+              sweep=dict(f0=F0, f1=F1, total=total, start=start))
+        parts.append(fname)
+    jw = window(name, full, decoded, join - 128, 256, lossless=(kind == "flac"))
+    MANIFEST["gapless_pairs"].append({
+        "name": name, "format": fmt, "a": parts[0], "b": parts[1], "rate_a": rate, "rate_b": rate,
+        "bits": bits, "channels": ch, "gapless": True, "sweep": dict(f0=F0, f1=F1, total=total),
+        "join_frame": join, "total_frames": total,
+        "last_a": A[-1], "first_b": B[0],
+        # Step of channel 0 across the join in the source: a zero crossing, so a steep part of the wave.
+        "join_step_ch0": abs(B[0][0] - A[-1][0]),
+        "join_window": jw,
+        "note": ("Decode A and B, concatenate the output, and compare join_window.ch0/ch1 with the decoded frames "
+                 "join_window.first_frame .. +length (frame numbers of the concatenation, A's first frame is 0): "
+                 "for FLAC every sample must equal the source; for the lossy formats align by correlation as described in "
+                 "lossy_notes and the README (best lag 0, correlation at least min_correlation).")})
+
+
+def pair_mismatch(name, kind, fmt, rate_a, rate_b, secs, freq):
+    """44.1 kHz track then 48 kHz track of one 441 Hz tone. Time continues across the join, so B starts at the sample
+    index of B's rate that falls at the same instant as the frame after A's last: b_start = round(na / rate_a * rate_b)
+    (22050 frames at 44.1 kHz is 0.5 s, which is frame 24000 at 48 kHz). A gap is allowed here."""
     bits, ch = 16, 2
     na, nb = round(rate_a * secs), round(rate_b * secs)
+    b_start = round(na / rate_a * rate_b)
     A = make(rate_a, bits, ch, na, 0, freq)
-    B = make(rate_b, bits, ch, nb, na if rate_a == rate_b else round(na / rate_a * rate_b), freq)
+    B = make(rate_b, bits, ch, nb, b_start, freq)
     parts = []
     for tag, fr, rate in (("a", A, rate_a), ("b", B, rate_b)):
         fname = "%s_%s.%s" % (name, tag, EXT[fmt])
@@ -216,34 +333,23 @@ def pair(name, kind, fmt, rate_a, rate_b, secs, freq):
         write_wav(wav, fr, rate, bits, ch)
         dest = os.path.join(OUT, fname)
         encode(kind, wav, dest)
-        if kind == "flac":
-            assert decode(kind, dest)[0] == fr, fname
-            info = dict(lossless=True, pcm_md5=md5(fr, bits))
-        else:
-            info = check_lossy(fname, kind, fr, decode(kind, dest), rate, ch)
-        entry(fname, fmt, rate, bits, ch, len(fr), tone_hz=freq, gapless_pair=name, **info)
+        assert decode(kind, dest)[0] == fr, fname
+        entry(fname, fmt, rate, bits, ch, len(fr), tone_hz=freq, gapless_pair=name, lossless=True,
+              pcm_md5=md5(fr, bits))
         parts.append(fname)
-    gapless = rate_a == rate_b
-    full = A + B
     MANIFEST["gapless_pairs"].append({
         "name": name, "format": fmt, "a": parts[0], "b": parts[1], "rate_a": rate_a, "rate_b": rate_b,
-        "bits": bits, "channels": ch, "tone_hz": freq, "gapless": gapless,
-        "join_frame": na, "total_frames": na + nb,
-        "last_a": A[-1], "first_b": B[0],
-        # Channel 0 step across the join in the source, and the largest step anywhere (16-bit units).
-        # The sine is continuous, so the first is an ordinary step; None for the mismatched pair.
-        "join_step_ch0": abs(B[0][0] - A[-1][0]) if gapless else None,
-        "max_step_ch0": max(abs(full[i + 1][0] - full[i][0]) for i in range(len(full) - 1)) if gapless else None,
-        "note": ("Same rate and format: A then B is one unbroken sine. Join the decoded outputs, take channel 0's step "
-                 "from A's last frame to B's first and require it to stay within max_step_ch0 plus a codec "
-                 "allowance (a gap shows as a jump to silence, a wrongly trimmed edge as a larger step)."
-                 if gapless else
-                 "Rates differ (44.1 kHz then 48 kHz): the output may be reopened, so a gap is allowed. Both "
-                 "tracks must play, in order, to their ends.")})
+        "bits": bits, "channels": ch, "tone_hz": freq, "gapless": False, "join_frame": na, "total_frames": na + nb,
+        "b_start_index": b_start, "b_start_formula": "round(join_frame / rate_a * rate_b)",
+        "note": ("Rates differ (44.1 kHz then 48 kHz): the output may be reopened, so a gap is allowed. Both tracks "
+                 "must play, in order, to their ends.")})
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    stray = [f for f in os.listdir(OUT) if f != "README.md" and not f.endswith(KNOWN_EXT)]
+    if stray:
+        sys.exit("refusing to clean %s: not a fixture directory (found %s)" % (OUT, stray[:5]))
     for f in os.listdir(OUT):
         if f != "README.md":
             os.remove(os.path.join(OUT, f))
@@ -258,11 +364,11 @@ def main():
     lossy("aac_44k_st.m4a", "aac", "AAC", 44100, 2, 1.0, gapless_header="iTunSMPB")
     lossy("vorbis_44k_st.ogg", "vorbis", "Ogg Vorbis", 44100, 2, 1.0)
     lossy("opus_48k_st.opus", "opus", "Opus", 48000, 2, 1.0)
-    pair("gapless_flac", "flac", "FLAC", 44100, 44100, 0.75, 441.0)
-    pair("gapless_mp3", "mp3", "MP3", 44100, 44100, 0.75, 441.0)
-    pair("gapless_aac", "aac", "AAC", 44100, 44100, 0.75, 441.0)
-    pair("gapless_vorbis", "vorbis", "Ogg Vorbis", 44100, 44100, 0.75, 441.0)
-    pair("mismatch_flac", "flac", "FLAC", 44100, 48000, 0.5, 441.0)
+    pair_sweep("gapless_flac", "flac", "FLAC", 44100, 0.75)
+    pair_sweep("gapless_mp3", "mp3", "MP3", 44100, 0.75)
+    pair_sweep("gapless_aac", "aac", "AAC", 44100, 0.75)
+    pair_sweep("gapless_vorbis", "vorbis", "Ogg Vorbis", 44100, 0.75)
+    pair_mismatch("mismatch_flac", "flac", "FLAC", 44100, 48000, 0.5, 441.0)
     MANIFEST["tools"] = {
         "flac": tool_version("flac", "--version"), "lame": tool_version("lame", "--version"),
         "oggenc": tool_version("oggenc", "--version"), "opusenc": tool_version("opusenc", "--version"),

@@ -160,6 +160,16 @@ _Info _m4a(Uint8List b, {required bool alac}) {
   final size = _be(b, data, 4);
   final text = String.fromCharCodes(b.sublist(data + 16, data + size)).trim();
   final f = text.split(RegExp(r'\s+'));
+  // Delay + valid frames + padding fill whole 1024-frame AAC packets.
+  final packets = _box(b, ['moov', 'trak', 'mdia', 'minf', 'stbl', 'stsz'])!;
+  final count = _be(b, packets + 16, 4);
+  expect(
+    int.parse(f[1], radix: 16) +
+        int.parse(f[3], radix: 16) +
+        int.parse(f[2], radix: 16),
+    count * 1024,
+    reason: 'iTunSMPB adds up to the packet count',
+  );
   return (
     delay: int.parse(f[1], radix: 16),
     padding: int.parse(f[2], radix: 16),
@@ -191,8 +201,21 @@ _Info _mp3(Uint8List b) {
     isTrue,
     reason: 'Xing/Info header',
   );
-  expect(_find(head, _tag('LAME')), greaterThan(0), reason: 'LAME tag');
-  return _Info(rate, channels);
+  final lame = _find(head, _tag('LAME'));
+  expect(lame, greaterThan(0), reason: 'LAME tag');
+  // Xing header: flags at +4, audio frame count at +8 (flag bit 0). The LAME
+  // tag follows the 100-byte TOC and quality field; its delay and padding are
+  // two 12-bit fields 21 bytes in.
+  final xing = lame - 120; // "Info" at 36 and the LAME tag at 156
+  expect(_be(b, p + xing + 4, 4) & 1, 1, reason: 'frame count present');
+  final audioFrames = _be(b, p + xing + 8, 4);
+  final t = p + lame + 21;
+  final delay = (b[t] << 4) | (b[t + 1] >> 4);
+  final padding = ((b[t + 1] & 0xf) << 8) | b[t + 2];
+  expect(delay, greaterThan(0), reason: 'encoder delay');
+  // MPEG-1 layer III: 1152 samples per frame; the stream minus delay and
+  // padding is the exact length.
+  return _Info(rate, channels, frames: audioFrames * 1152 - delay - padding);
 }
 
 /// Granule position of the last Ogg page.
@@ -319,6 +342,47 @@ void main() {
     }
   });
 
+  // The sweep of the manifest's "signal" note, recomputed independently of the
+  // generator: the samples a window claims must follow it.
+  int sweep(Map<String, dynamic> sw, int rate, double amp, int i) {
+    final f0 = (sw['f0'] as num).toDouble();
+    final f1 = (sw['f1'] as num).toDouble();
+    final k = (f1 - f0) / (sw['total'] as int);
+    return (amp *
+            32767 *
+            math.sin(2 * math.pi * (f0 * i + k * i * i / 2) / rate))
+        .round();
+  }
+
+  void expectWindow(Map<String, dynamic> w, Map<String, dynamic> sw, int rate) {
+    final ch0 = (w['ch0'] as List).cast<int>();
+    final ch1 = (w['ch1'] as List).cast<int>();
+    expect(ch0, hasLength(w['length'] as int));
+    expect(ch1, hasLength(w['length'] as int));
+    for (var i = 0; i < ch0.length; i++) {
+      final g = (w['first_frame'] as int) + i;
+      expect(ch0[i] - sweep(sw, rate, 0.5, g), inInclusiveRange(-1, 1));
+      expect(ch1[i] - sweep(sw, rate, 0.25, g), inInclusiveRange(-1, 1));
+    }
+  }
+
+  test('lossy files: exact length, and an alignment window on the sweep', () {
+    for (final f in files.where((f) => f['lossless'] == false)) {
+      if (f['gapless_pair'] != null) continue; // their window is the pair's
+      final name = f['path'] as String;
+      expect(f['frames_min'], f['frames'], reason: name);
+      expect(f['frames_max'], f['frames'], reason: name);
+      final align = f['align'] as Map<String, dynamic>;
+      expect(align['expected_lag'], 0);
+      expect(
+        align['min_correlation'],
+        greaterThan(align['best_other_lag_correlation'] as num),
+        reason: name,
+      );
+      expectWindow(align, f['sweep'] as Map<String, dynamic>, f['rate'] as int);
+    }
+  });
+
   group('gapless pairs', () {
     for (final p in pairs) {
       test(p['name'] as String, () {
@@ -328,27 +392,52 @@ void main() {
         expect(b['format'], p['format']);
         expect(a['rate'], p['rate_a']);
         expect(b['rate'], p['rate_b']);
-        expect(a['frames'], p['join_frame']);
-        expect((a['frames'] as int) + (b['frames'] as int), p['total_frames']);
         expect(p['gapless'], p['rate_a'] == p['rate_b']);
+        // The join is where A stops; A and B together are the whole signal.
+        // The lengths come from the files themselves: FLAC STREAMINFO, LAME
+        // header, iTunSMPB, Ogg granule.
+        final fa = _framesOf(a);
+        final fb = _framesOf(b);
+        expect(fa, p['join_frame']);
+        expect(fa + fb, p['total_frames']);
         if (p['gapless'] == true) {
-          // One sine: the last sample of A and the first of B follow the
-          // formula, and the join step is an ordinary step of the signal.
-          final rate = p['rate_a'] as int;
-          final hz = (p['tone_hz'] as num).toDouble();
-          int at(int i) =>
-              (0.5 * 32767 * math.sin(2 * math.pi * hz * i / rate)).round();
+          final sw = p['sweep'] as Map<String, dynamic>;
+          expect(sw['total'], p['total_frames']);
+          expect((a['sweep'] as Map)['start'], 0);
+          expect((b['sweep'] as Map)['start'], p['join_frame']);
+          final jw = p['join_window'] as Map<String, dynamic>;
           final join = p['join_frame'] as int;
+          // The window straddles the join.
+          expect(jw['first_frame'] as int, lessThan(join));
+          expect(
+            (jw['first_frame'] as int) + (jw['length'] as int),
+            greaterThan(join),
+          );
+          expectWindow(jw, sw, p['rate_a'] as int);
+          // The cut is at a rising zero crossing, a steep part of the wave.
           final lastA = (p['last_a'] as List)[0] as int;
           final firstB = (p['first_b'] as List)[0] as int;
-          expect(lastA - at(join - 1), inInclusiveRange(-1, 1));
-          expect(firstB - at(join), inInclusiveRange(-1, 1));
-          expect(
-            p['join_step_ch0'],
-            lessThanOrEqualTo(p['max_step_ch0'] as int),
-          );
+          expect(lastA, lessThan(0));
+          expect(firstB, greaterThanOrEqualTo(0));
+          expect(p['join_step_ch0'], firstB - lastA);
+          expect(p['join_step_ch0'], greaterThan(1000));
+          if (p['format'] == 'FLAC') {
+            expect(jw['max_abs_error'], 0, reason: 'lossless: exact');
+          } else {
+            expect(jw['expected_lag'], 0);
+            expect(jw['min_correlation'], greaterThan(0.9));
+          }
         } else {
-          expect(p['join_step_ch0'], isNull);
+          // Mismatched rates: time continues across the join. B starts at the
+          // sample index of its own rate that falls at the instant after A's
+          // last frame, round(join_frame / rate_a * rate_b).
+          final start =
+              ((p['join_frame'] as int) /
+                      (p['rate_a'] as int) *
+                      (p['rate_b'] as int))
+                  .round();
+          expect(p['b_start_index'], start);
+          expect(start, 24000);
         }
       });
     }
@@ -361,4 +450,21 @@ void main() {
       expect(pairs.where((p) => p['gapless'] == false), hasLength(1));
     });
   });
+}
+
+/// Length in frames as the file itself states it (not the manifest).
+int _framesOf(Map<String, dynamic> f) {
+  final b = _bytes(f['path'] as String);
+  switch (f['format'] as String) {
+    case 'FLAC':
+      return _flac(b).frames!;
+    case 'MP3':
+      return _mp3(b).frames!;
+    case 'AAC':
+      return _smpb(b).frames;
+    case 'Ogg Vorbis':
+      return _vorbis(b).frames!;
+    default:
+      fail('no length reader for ${f['format']}');
+  }
 }
