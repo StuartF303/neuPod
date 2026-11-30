@@ -4,8 +4,14 @@
 /// phases that own them land.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:neupod/app/playback_providers.dart';
+import 'package:neupod/domain/playback/playback_modes.dart';
+import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_controller.dart';
 import 'package:neupod/domain/wheel/system_volume_port.dart';
 import 'package:neupod/ui/components/status_bar.dart';
 
@@ -37,11 +43,10 @@ final ratingPlacementProvider =
       RatingPlacementNotifier.new,
     );
 
-/// Shuffle and repeat as Now Playing's page 2 sets them.
-///
-/// Kept in memory here: the queue rules (phase 4) own the real ones and
-/// replace this provider's state. Ratings are the library's (decision 0011,
-/// `trackStatsProvider`).
+/// Shuffle and repeat as Now Playing's page 2 shows and sets them: the
+/// saved modes of the queue controller (`playbackModesProvider`), applied
+/// to the queue playing and every new one. Ratings are the library's
+/// (decision 0011, `trackStatsProvider`).
 @immutable
 class PlaybackChoices {
   /// The choices.
@@ -61,18 +66,41 @@ class PlaybackChoices {
       );
 }
 
-/// Holds the [PlaybackChoices].
+/// The status bar's repeat glyph for [mode] (the device's: `repeat` for
+/// all, `repeat-1` for one).
+RepeatState repeatStateOf(RepeatMode mode) => switch (mode) {
+  RepeatMode.off => RepeatState.off,
+  RepeatMode.one => RepeatState.one,
+  RepeatMode.all => RepeatState.all,
+};
+
+/// Holds the [PlaybackChoices], following the controller's saved modes.
 class PlaybackChoicesNotifier extends Notifier<PlaybackChoices> {
   @override
-  PlaybackChoices build() => const PlaybackChoices();
+  PlaybackChoices build() {
+    final modes = ref.watch(playbackModesProvider).value;
+    if (modes == null) return stateOrNull ?? const PlaybackChoices();
+    return PlaybackChoices(
+      shuffle: modes.shuffle,
+      repeat: repeatStateOf(modes.repeat),
+    );
+  }
 
-  /// Shuffle on or off.
-  void toggleShuffle() => state = state.copyWith(shuffle: !state.shuffle);
+  QueueController get _controller => ref.read(queueControllerProvider);
 
-  /// Repeat off, then all, then one.
-  void cycleRepeat() => state = state.copyWith(
-    repeat: RepeatState.values[(state.repeat.index + 1) % 3],
-  );
+  /// Shuffle on or off (`player_set_shuffle`).
+  void toggleShuffle() {
+    state = state.copyWith(shuffle: !state.shuffle);
+    unawaited(_controller.setShuffle(state.shuffle));
+  }
+
+  /// Repeat off, then one, then all, then off: the device's cycle
+  /// (`ui_nowplaying.c`, `ui_settings.c`).
+  void cycleRepeat() {
+    final next = nextRepeat(_controller.modes.repeat);
+    state = state.copyWith(repeat: repeatStateOf(next));
+    unawaited(_controller.setRepeat(next));
+  }
 }
 
 /// Shuffle and repeat.

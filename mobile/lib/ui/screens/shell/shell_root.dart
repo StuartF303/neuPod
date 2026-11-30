@@ -18,6 +18,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/wheel/wheel_events.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
@@ -147,13 +148,14 @@ class _ShellRootState extends ConsumerState<ShellRoot>
     switch (e.button) {
       case WheelButton.menu:
         ref.read(shellProvider.notifier).pop();
+      // Through the queue controller: the firmware's queue rules.
       case WheelButton.previous:
         if (ref.read(playerProvider).state.current != null) {
-          unawaited(ref.read(playerProvider).skipToPrevious());
+          unawaited(ref.read(queueControllerProvider).previous());
         }
       case WheelButton.next:
         if (ref.read(playerProvider).state.current != null) {
-          unawaited(ref.read(playerProvider).skipToNext());
+          unawaited(ref.read(queueControllerProvider).next());
         }
       case WheelButton.playPause:
         final player = ref.read(playerProvider);

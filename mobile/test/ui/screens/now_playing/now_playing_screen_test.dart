@@ -371,7 +371,7 @@ void main() {
     expect(rig.container.read(playbackChoicesProvider).shuffle, isTrue);
     await rig.turn(1);
     await rig.press(WheelButton.centre);
-    expect(rig.container.read(playbackChoicesProvider).repeat, RepeatState.all);
+    expect(rig.container.read(playbackChoicesProvider).repeat, RepeatState.one);
     await rig.turn(1);
     await rig.press(WheelButton.centre);
     expect(rig.queues, 1);

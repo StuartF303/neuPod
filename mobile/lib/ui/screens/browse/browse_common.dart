@@ -11,7 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/icloud_download_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
-import 'package:neupod/app/providers.dart';
+import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/library_view/reason_words.dart';
 import 'package:neupod/ui/components/art_frame.dart';
@@ -224,15 +224,17 @@ Future<void> playFrom(WidgetRef ref, List<Song> songs, Song chosen) async {
   await _start(ref, playable, start);
 }
 
-/// Plays all of [songs] in the order given (Shuffle Songs passes a shuffled
-/// list).
-Future<void> playAll(WidgetRef ref, List<Song> songs) async {
+/// Shuffle Songs: every playable song in [songs], shuffled from a random
+/// start by the queue's rules, whatever the shuffle setting says and
+/// without changing it (`player_play_library`). Greyed songs are left out,
+/// so it never starts on one (owner decision 19).
+Future<void> shuffleAll(WidgetRef ref, List<Song> songs) async {
   final playable = [
     for (final s in songs)
       if (s.playable) s,
   ];
   if (playable.isEmpty) return;
-  await _start(ref, playable, 0);
+  await _start(ref, playable, null);
 }
 
 /// Asks iOS to download [song] (owner decision 7). If iOS refuses (signed
@@ -253,15 +255,20 @@ Future<void> download(WidgetRef ref, Song song) async {
   }
 }
 
-Future<void> _start(WidgetRef ref, List<Song> songs, int start) async {
+/// A new queue of [songs] from [start] (null: Shuffle Songs), through the
+/// queue controller, which applies the saved shuffle and repeat.
+Future<void> _start(WidgetRef ref, List<Song> songs, int? start) async {
   final shell = ref.read(shellProvider.notifier);
   try {
-    final items = await ref.read(queueMapperProvider)(songs, start: start);
-    final player = ref.read(playerProvider);
-    await player.setQueue(items, startIndex: start);
+    final items = await ref.read(queueMapperProvider)(songs, start: start ?? 0);
+    final controller = ref.read(queueControllerProvider);
+    if (start == null) {
+      await controller.shuffleSongs(items);
+    } else {
+      await controller.play(items, start);
+    }
     // Now Playing opens only once there is something to show.
     shell.open(ShellDestination.nowPlaying);
-    await player.play();
   } on Object {
     unawaited(
       shell.showPanel(title: "Can't play", message: "Can't play this song."),

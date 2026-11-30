@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MPL-2.0
+
+import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_item.dart';
+
+import 'fake_player.dart';
+
+/// A [FakePlayer] that moves as an engine does (decision 0014): a new queue
+/// starts at round 0 and counts a start, [skipTo] lands on the entry and
+/// counts one, [setNextRound] answers from [nextRoundAnswers] (then true)
+/// and keeps the order taken. The test plays the engine's own moves with
+/// [advance], [wrap], [endTrack] and [stopAtEnd].
+class EngineFakePlayer extends FakePlayer {
+  EngineFakePlayer([super.initial]);
+
+  /// What the next [setNextRound] calls answer; true once it is empty.
+  final List<bool> nextRoundAnswers = [];
+
+  /// The order taken for the next wrap, null for the same order.
+  List<int>? handed;
+
+  /// Every order given with [setNextRound], taken or not.
+  final List<List<int>?> rounds = [];
+
+  PlayerState _at(int index, PlayerState s) => s.copyWith(
+    index: () => index,
+    position: Duration.zero,
+    status: PlaybackStatus.ready,
+    error: () => null,
+    duration: () => s.queue[index].duration,
+    startCount: s.startCount + 1,
+  );
+
+  @override
+  Future<void> setQueue(
+    List<QueueItem> items, {
+    int startIndex = 0,
+    Duration startPosition = Duration.zero,
+  }) async {
+    calls.add('setQueue($startIndex, ${startPosition.inMilliseconds})');
+    handed = null;
+    state = state.copyWith(
+      queue: List.unmodifiable(items),
+      index: () => items.isEmpty ? null : startIndex,
+      position: startPosition,
+      status: items.isEmpty ? PlaybackStatus.idle : PlaybackStatus.ready,
+      error: () => null,
+      duration: () => items.isEmpty ? null : items[startIndex].duration,
+      round: 0,
+      startCount: state.startCount + 1,
+    );
+  }
+
+  @override
+  Future<void> clear() async {
+    handed = null;
+    await super.clear();
+    state = state.copyWith(round: 0);
+  }
+
+  @override
+  Future<void> skipTo(int index) async {
+    calls.add('skipTo($index)');
+    state = _at(index, state);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    calls.add('seek(${position.inMilliseconds})');
+    state = state.copyWith(position: position);
+  }
+
+  @override
+  Future<bool> setNextRound(List<int>? order) async {
+    calls.add('setNextRound');
+    rounds.add(order);
+    final ok = nextRoundAnswers.isEmpty || nextRoundAnswers.removeAt(0);
+    if (ok) handed = order;
+    return ok;
+  }
+
+  /// The engine went on to the next entry by itself (a track ended, the
+  /// lock screen's Next).
+  void advance() => state = _at(state.index! + 1, state);
+
+  /// The engine moved back one entry by itself (the lock screen's
+  /// Previous).
+  void back() => state = _at(state.index! - 1, state);
+
+  /// The engine wrapped (repeat all): into the round handed over, if any.
+  void wrap() {
+    final order = handed;
+    handed = null;
+    final queue = order == null
+        ? state.queue
+        : List<QueueItem>.unmodifiable([for (final i in order) state.queue[i]]);
+    state = _at(0, state.copyWith(queue: queue, round: state.round + 1));
+  }
+
+  /// The last entry played out with nothing to follow.
+  void endTrack() => state = state.copyWith(
+    status: PlaybackStatus.ended,
+    position: state.duration,
+  );
+
+  /// Next on the last entry from the lock screen: the engine stops, the
+  /// queue kept.
+  void stopAtEnd() =>
+      state = state.copyWith(status: PlaybackStatus.idle, playWhenReady: false);
+}
