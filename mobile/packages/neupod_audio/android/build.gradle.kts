@@ -31,6 +31,8 @@ android {
     namespace = "net.stuartfraser.neupod.neupod_audio"
 
     compileSdk = 36
+    // The NDK Flutter's Gradle plugin and AGP 9.3 both default to, for the ALAC decoder (decision 0016).
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -44,11 +46,33 @@ android {
         getByName("test") {
             java.srcDirs("src/test/kotlin")
         }
+        // Instrumented tests (./gradlew :neupod_audio:connectedDebugAndroidTest from mobile/android) decode the
+        // app's audio fixtures in place, so nothing is copied.
+        getByName("androidTest") {
+            java.srcDirs("src/androidTest/kotlin")
+            assets.srcDirs("../../../integration_test/assets/audio")
+        }
     }
 
     defaultConfig {
         // The app's minimum (Android 10, docs/app/ENVIRONMENT.md); Media3 itself needs 23.
         minSdk = 29
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Keeps AlacNative's JNI names through R8 in the app's release build.
+        consumerProguardFiles("consumer-rules.pro")
+        // The ABIs Flutter builds for.
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+        }
+    }
+
+    // Apple's ALAC decoder and its JNI wrapper, libneupod_alac.so (src/main/cpp, decision 0016).
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            // AGP 9.3's default CMake; the SDK manager installs it if missing.
+            version = "3.22.1"
+        }
     }
 }
 
@@ -73,4 +97,7 @@ dependencies {
 
     // JVM unit tests (./gradlew :neupod_audio:testDebugUnitTest from mobile/android).
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.4.20")
+    // Instrumented decoder tests (src/androidTest); the versions the app's own instrumentation tests use.
+    androidTestImplementation("androidx.test:runner:1.3.0")
+    androidTestImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.4.20")
 }
