@@ -19,9 +19,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/art_providers.dart';
 import 'package:neupod/app/custom_look_actions.dart' show lookPreviewProvider;
 import 'package:neupod/app/custom_looks_provider.dart';
+import 'package:neupod/app/device_status_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
+import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/style/art_palette.dart';
 import 'package:neupod/domain/style/custom_look.dart';
 import 'package:neupod/ui/components/status_bar.dart';
@@ -152,8 +154,9 @@ final ambientPaletteProvider = Provider<ArtPalette?>((ref) {
 });
 
 /// What the device's status bar shows that the player does not say. The
-/// phone's real battery and route come with the platform plugin; until then
-/// a full battery and no icons.
+/// output and Bluetooth icons follow the engine's reported route
+/// (`device_status_providers.dart`); the phone's real battery comes with the
+/// platform plugin, until then a full battery.
 @immutable
 class DeviceStatus {
   /// A status.
@@ -172,10 +175,15 @@ class DeviceStatus {
   final bool busy;
 }
 
-/// The device's status (battery, output, Bluetooth).
-final deviceStatusProvider = Provider<DeviceStatus>(
-  (ref) => const DeviceStatus(),
-);
+/// The device's status (battery, output, Bluetooth). The icons come from the
+/// player's reported output route.
+final deviceStatusProvider = Provider<DeviceStatus>((ref) {
+  final route = ref.watch(
+    playerStateProvider.select((s) => s.value?.output.route),
+  );
+  final icons = routeIcons(route ?? OutputRoute.unknown);
+  return DeviceStatus(output: icons.output, bluetooth: icons.bluetooth);
+});
 
 /// The two colours of a placeholder cover for [seed], as the mock-ups' split
 /// squares: a dark and a light (`linear-gradient(135deg, dark 50%, light
