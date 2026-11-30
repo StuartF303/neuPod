@@ -22,5 +22,5 @@ Not captured (scanner limits): the screw holes and locating pins (filled/too thi
 0.15 mm, undercuts and anything only visible side-on. Side walls are slightly stepped where they slope.
 Use calipers for pins, screw holes and the wall clips.
 
-See `parametric/` for v0.3 of the frame as a parametric CadQuery model with flat walls. It uses the same
+See `parametric/` for v0.4 of the frame as a parametric CadQuery model with flat walls. It uses the same
 datum, fits the scan to a median of 0.08 mm, and is the one to use for case-fit work.

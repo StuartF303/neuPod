@@ -1,5 +1,5 @@
 """
-iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.3
+iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.4
 
 Unlike ../frame_from_scan.step (a stack of Z-slabs, stepped walls), every wall here is a flat face:
 the outside is built from a table of wall runs, so the faces that matter for the case fit are clean
@@ -36,7 +36,11 @@ ENV_R = 4.4           # plan corner radius
 WEB_T = 0.35          # rib web thickness: the halves only overlap on vertical walls, so this
                       # sets the front/rear registration. frame_from_scan got 0.6.  CALIPER
 LIP_TOP = M["lip_levels"][0]            # crossbar lip top
-POCKET_TOP, POCKET_BOT = M["pocket_levels"]
+# Dock end (scan frame). The end wall is one continuous band across the full width, and the dock strap
+# spans between the pocket walls, 0.75 thick (caliper), with its front face as the frame's front-most face.
+END_Y_IN = 47.3                 # inner edge of the end band (scan: 47.3-47.5)
+END_Z = (-4.25, 0.1)            # end band front / rear faces
+STRAP = dict(x=13.2, y0=-49.45, y1=-44.45, z_front=-5.30, t=0.75)   # t: CALIPER 0.75
 # Asymmetric / one-off features (x0, x1, y0, y1, z0, z1) — measured from height maps
 # Side clips: inside each of the three "intermediate" runs sits a clip pad (x 29.5) carrying a
 # catch ridge (x 30.05) at the rear end of the wall; the ridge is what grips the back shell
@@ -52,8 +56,8 @@ FEATURES = {
     "upper_block_front_left":  (27.8, 29.45, 40.5, 48.3, -2.05, 0.10),
     "upper_flange_front_left": (26.0, 27.8, 43.5, 48.3, -2.10, -1.70),
     "latch_tab_front_left":    (23.5, 27.8, 28.0, 29.6, -4.00, -1.80),
-    "dock_pocket_wall_a":      (-13.2, -12.4, -48.5, -45.0, -5.25, 0.20),
-    "dock_pocket_wall_b":      (12.4, 13.2, -48.5, -45.0, -5.25, 0.20),
+    "dock_pocket_wall_a":      (-13.2, -12.4, -49.45, -44.45, -5.30, 0.10),
+    "dock_pocket_wall_b":      (12.4, 13.2, -49.45, -44.45, -5.30, 0.10),
 }
 CORNER = dict(y_from=-46.0, z_top=0.1, z_bot=-4.3, wall=1.4)
 
@@ -84,12 +88,14 @@ def build():
         for s in (1, -1):
             x0, x1 = sorted((s * r["x_in"], s * r["x_out"]))
             parts.append(box(x0, x1, r["y0"], r["y1"], r["z_bot"], r["z_top"]))
-    # bottom end wall, mirrored
+    # bottom end band, mirrored: outer face steps from the measured runs, one continuous band
     for r in M["bottom_end"]:
-        y_in = r["y_in"] if r["y_in"] == r["y_in"] else r["y_out"] - 0.75  # NaN -> 0.75 wall
         for s in (1, -1):
-            x0, x1 = sorted((s * r["x0"], s * r["x1"]))
-            parts.append(box(x0, x1, -r["y_out"], -y_in, r["z_bot"], r["z_top"]))
+            x0, x1 = sorted((s * max(r["x0"], 12.4), s * (r["x1"] + 0.5)))
+            parts.append(box(x0, x1, -r["y_out"], -END_Y_IN, *END_Z))
+    # dock strap
+    parts.append(box(-STRAP["x"], STRAP["x"], STRAP["y0"], STRAP["y1"],
+                     STRAP["z_front"], STRAP["z_front"] + STRAP["t"]))
     # lower corners: envelope corner minus inner offset
     for s in (1, -1):
         blk = box(min(s * 25.5, s * 30), max(s * 25.5, s * 30), -51, CORNER["y_from"],
@@ -105,8 +111,6 @@ def build():
         parts.append(outline_solid(p, -WEB_T, 0.0))
     for p in OUT["lip"]:
         parts.append(outline_solid(p, -WEB_T, LIP_TOP))
-    for p in OUT["pocket"]:
-        parts.append(outline_solid(p, POCKET_BOT, POCKET_TOP))
 
     body = parts[0]
     for p in parts[1:]:
@@ -117,6 +121,8 @@ def build():
             for xo, (z0, z1) in ((CLIP_PAD_X, CLIP_PAD_Z), (CLIP_RIDGE_X, CLIP_RIDGE_Z)):
                 x0, x1 = sorted((s * 27.9, s * xo))
                 body = body.union(box(x0, x1, c0, c1, z0, z1))
+    n = len(body.solids().vals())
+    assert n == 1, f"model is not one piece ({n} solids)"
     return body
 
 
@@ -128,8 +134,8 @@ def to_datum(body):
 
 if __name__ == "__main__":
     frame = to_datum(build())
-    cq.exporters.export(frame, str(HERE / "midframe_v0_3.step"))
-    cq.exporters.export(frame, str(HERE / "midframe_v0_3.stl"), tolerance=0.01, angularTolerance=0.1)
+    cq.exporters.export(frame, str(HERE / "midframe_v0_4.step"))
+    cq.exporters.export(frame, str(HERE / "midframe_v0_4.stl"), tolerance=0.01, angularTolerance=0.1)
     bb = frame.val().BoundingBox()
     print(f"bbox {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}  z {bb.zmin:.2f}..{bb.zmax:.2f}  "
           f"vol {frame.val().Volume():.0f} mm3  valid {frame.val().isValid()}")
