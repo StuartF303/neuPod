@@ -15,8 +15,8 @@ This file is the "where we stopped" note for the next lead session. Replace it, 
 - **Phases 0 to 2 done; gates 1 and 2 closed.** Phase 3 build work all merged (#141 to #168).
 - **Since the last handoff:** icon set and app icon (#169 to #174, AP-2), Custom mode (#175 to #179, AP-1; follow-ups
   in `docs/design/2026-11-25-app-custom-mode/PROGRESS.md`), release plan and phase 8 (#181).
-- **Waiting on the owner: the phase 3 device check** (PROGRESS.md, the last phase 3 item). Phase 4 does not open until
-  it is recorded. Prepared on 2026-11-30: both phones run main at 094eb6b (profile builds, so timings are close to
+- **The phase 3 device check is deferred by the owner** (2026-11-30: carry on with later phases, he checks later). Phase 4
+  is open. Prepared on 2026-11-30: both phones run main at 094eb6b (profile builds, so timings are close to
   release); the 20,000-track scale library is on the Pixel at `/sdcard/Music/neuPod-scale-20k` and in the iPhone app's
   Documents as `neuPod-scale-20k`. The owner adds the folder, times the scans and runs the iCloud evict steps.
 - **Next:** phase 4 (playback), in PROGRESS order. Queue, shuffle/repeat and seek touch the same queue code: run them
