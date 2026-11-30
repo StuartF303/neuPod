@@ -192,6 +192,49 @@ void main() {
     ]);
   });
 
+  // The output route icons (owner decision 13): the speaker shows none, wired
+  // and USB the jack plug, AirPlay and other wireless the external speaker,
+  // Bluetooth its glyph, in use.
+  goldenSheet('status_bar_routes', (t) => 4 * (t.statusBarHeight + _gap), (
+    style,
+    tier,
+  ) {
+    Widget bar(StatusBar b) => SizedBox(height: tier.statusBarHeight, child: b);
+    return _gapped([
+      bar(
+        const StatusBar(
+          title: 'Speaker',
+          playState: PlayState.playing,
+          battery: BatteryState(level: 0.78),
+        ),
+      ),
+      bar(
+        const StatusBar(
+          title: 'Wired',
+          playState: PlayState.playing,
+          output: OutputIcon.line,
+          battery: BatteryState(level: 0.78),
+        ),
+      ),
+      bar(
+        const StatusBar(
+          title: 'AirPlay',
+          playState: PlayState.playing,
+          output: OutputIcon.external,
+          battery: BatteryState(level: 0.78),
+        ),
+      ),
+      bar(
+        const StatusBar(
+          title: 'Bluetooth',
+          playState: PlayState.playing,
+          bluetooth: BluetoothIcon.active,
+          battery: BatteryState(level: 0.78),
+        ),
+      ),
+    ]);
+  });
+
   // Rows with a rating, a song that cannot play and an iCloud file not on the
   // phone (reason on the second line).
   goldenSheet('rows_icons', (t) => 3 * t.rowHeight + 3 * t.row2Height, (
