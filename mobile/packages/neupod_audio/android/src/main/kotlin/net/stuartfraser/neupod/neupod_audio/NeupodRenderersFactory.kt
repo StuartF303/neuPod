@@ -51,10 +51,13 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
     }
 
     /**
-     * Media3's DefaultAudioSink, with float output for high-resolution PCM (24-bit and 32-bit
-     * decodes reach the AudioTrack whole rather than cut to 16 bits; 16-bit stays 16-bit), and,
-     * only in a debuggable app, the PCM capture: a [TeeAudioProcessor] that copies what goes to
-     * the AudioTrack to [PcmRecorder], and a wrapper that tells it where streams start.
+     * Media3's DefaultAudioSink with float output on, so 24-bit and 32-bit decodes reach the
+     * AudioTrack whole instead of cut to 16 bits (constitution V: no processing). With it on,
+     * Media3 also asks MediaCodec decoders for float where they can give it (the platform FLAC
+     * decoder does; 16-bit samples are exact in float); 16-bit integer PCM stays 16-bit. Only in
+     * a debuggable app, the PCM capture: a TeeAudioProcessor that copies the 16-bit PCM going to
+     * the AudioTrack to [PcmRecorder], and a wrapper around the sink that takes high-resolution
+     * PCM (which float output sends past every processor) and tells it where streams start.
      */
     override fun buildAudioSink(
         context: Context,

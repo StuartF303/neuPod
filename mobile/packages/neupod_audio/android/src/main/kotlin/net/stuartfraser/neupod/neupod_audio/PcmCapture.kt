@@ -4,7 +4,6 @@ package net.stuartfraser.neupod.neupod_audio
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
@@ -31,14 +30,18 @@ import java.nio.ByteOrder
  * output on) goes to the AudioTrack with no processor at all, so the tee never sees it; it is
  * taken from the sink's input instead ([wrap]), which is then exactly what the AudioTrack gets.
  *
- * **Marks.** Found in the sink, not from the player's events (which come when the sound is heard,
- * long after the sink took it). Each stream's configuration names its period, and so its entry.
- * - Media3 tells the sink of a new stream (`setOutputStreamOffsetUs`) after the previous one's
- *   last buffer was handed over, then configures the sink for it. Through the processors, the
- *   sink first drains the previous stream and flushes them: the new stream starts at the tee's
- *   next flush. Taken from the input, it starts with the next buffer.
+ * **Marks.** Where a stream starts is found in the sink, not from the player's events (which come
+ * when the sound is heard, long after the sink took it):
+ * - Media3's audio renderers configure the sink for each stream as its first output comes (the
+ *   MediaCodec renderer and the decoder renderers alike; the stream offset call is not a guide,
+ *   since a decoder renderer that reads ahead makes it early). Through the processors, the sink
+ *   then drains the previous stream and flushes them: the new stream starts at the tee's next
+ *   flush. Taken from the input, it starts with the next buffer.
  * - A seek, a stop or a new queue flushes the sink: what follows starts at that frame.
- * Two marks at the same frame are one, the later naming the entry.
+ * Starts with no frame between them are one. Which entry each start is comes from the player, in
+ * the same order ([entryStarted]: every media item transition, and a seek within an entry): the
+ * n-th start in the sink is the n-th entry. (The sink's configuration names a period too, but a
+ * decoder renderer that reads ahead, as the ALAC one does, can name the next one.)
  *
  * The sink's calls run on the playback thread, the others on the main thread: all under [lock].
  */
@@ -74,12 +77,10 @@ object PcmRecorder {
     private var inputEncoding = C.ENCODING_INVALID
     private var direct = false
 
-    /** The entry of the stream the sink is configured for. */
-    private var entry: String? = null
-
     private var frames = 0L
     private var boundary = Boundary.NONE
-    private val marks = mutableListOf<Pair<Long, String?>>()
+    private val starts = mutableListOf<Long>()
+    private val entries = mutableListOf<String>()
 
     /** The tee's sink: 16-bit PCM going to the AudioTrack. */
     val bufferSink = object : TeeAudioProcessor.AudioBufferSink {
@@ -100,25 +101,17 @@ object PcmRecorder {
 
     /** The audio sink as the renderer sees it, telling the capture where streams start. */
     fun wrap(sink: AudioSink): AudioSink = object : ForwardingAudioSink(sink) {
-        override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
-            synchronized(lock) { boundary = Boundary.AT_NEXT_BUFFER }
-            super.setOutputStreamOffsetUs(outputStreamOffsetUs)
-        }
-
         override fun configure(config: AudioSink.AudioSinkConfig) {
             synchronized(lock) {
                 val format = config.format
-                entry = entryOf(config) ?: entry
-                // Configured at a mark with nothing after it yet (the first stream, a seek to
-                // another entry): the mark is this entry's.
-                if (running && marks.lastOrNull()?.first == frames) marks[marks.size - 1] = frames to entry
                 inputRate = format.sampleRate
                 inputChannels = format.channelCount
                 inputEncoding = format.pcmEncoding
                 // The sink's float output takes high-resolution PCM past every processor.
-                val bypass = Util.isEncodingHighResolutionPcm(format.pcmEncoding)
-                if (boundary == Boundary.AT_NEXT_BUFFER && !bypass && !direct) boundary = Boundary.AT_NEXT_FLUSH
-                direct = bypass
+                direct = Util.isEncodingHighResolutionPcm(format.pcmEncoding)
+                // A stream starts: through the processors once the sink has drained the previous
+                // one and flushed them, from the input with the next buffer.
+                boundary = if (direct) Boundary.AT_NEXT_BUFFER else Boundary.AT_NEXT_FLUSH
             }
             super.configure(config)
         }
@@ -154,14 +147,6 @@ object PcmRecorder {
         }
     }
 
-    private fun entryOf(config: AudioSink.AudioSinkConfig): String? {
-        val periodUid = config.mediaPeriodId?.periodUid ?: return null
-        val timeline = config.timeline
-        val period = timeline.getIndexOfPeriod(periodUid).takeIf { it != C.INDEX_UNSET } ?: return null
-        val window = timeline.getPeriod(period, Timeline.Period()).windowIndex
-        return timeline.getWindow(window, Timeline.Window()).mediaItem.mediaId
-    }
-
     private fun sinkFlushed() = synchronized(lock) {
         if (armed) {
             armed = false
@@ -187,7 +172,8 @@ object PcmRecorder {
         encoding = C.ENCODING_INVALID
         frames = 0
         boundary = Boundary.NONE
-        marks.clear()
+        starts.clear()
+        entries.clear()
         armed = afterFlush
         running = !afterFlush
     }
@@ -204,7 +190,7 @@ object PcmRecorder {
             bitsPerSample = bits.toLong(),
             isFloat = encoding == C.ENCODING_PCM_FLOAT,
             frameCount = frames,
-            marks = marks.mapNotNull { (frame, id) -> id?.let { PcmCaptureMark(itemId = it, frame = frame) } },
+            marks = starts.zip(entries) { frame, id -> PcmCaptureMark(itemId = id, frame = frame) },
         )
     }
 
@@ -224,11 +210,14 @@ object PcmRecorder {
         }
     }
 
-    /** The current entry's audio starts at the current frame. Lock held. */
+    /** An entry started (main thread): the next start found in the sink is its. */
+    fun entryStarted(id: String) = synchronized(lock) {
+        if (out != null) entries.add(id)
+    }
+
+    /** A stream starts at the current frame. Lock held. */
     private fun mark() {
-        if (!running) return
-        if (marks.lastOrNull()?.first == frames) marks.removeAt(marks.size - 1)
-        marks.add(frames to entry)
+        if (running && starts.lastOrNull() != frames) starts.add(frames)
     }
 
     /** Appends PCM of the given format. Lock held. */
@@ -244,7 +233,7 @@ object PcmRecorder {
             running = false
             return
         }
-        if (marks.isEmpty()) marks.add(frames to entry)
+        if (starts.isEmpty()) starts.add(frames)
         val frameSize = Util.getPcmFrameSize(encoding, channels)
         val maxFrames = rate.toLong() * maxDurationMs / 1000
         val take = minOf(buffer.remaining() / frameSize.toLong(), maxFrames - frames).toInt()

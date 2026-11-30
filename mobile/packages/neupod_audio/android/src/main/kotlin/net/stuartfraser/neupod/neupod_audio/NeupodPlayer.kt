@@ -84,6 +84,9 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     /** The id of the current entry, to tell a wrap from an advance. */
     private var currentId: String? = null
 
+    /** Told of every start of an entry's audio, for the debug PCM capture's marks. */
+    var startListener: ((String) -> Unit)? = null
+
     private val changeListeners = CopyOnWriteArrayList<() -> Unit>()
     private var batchDepth = 0
 
@@ -459,6 +462,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
             unplayableNext = null
             if (mediaItem == null) return
             startCount++
+            startListener?.invoke(mediaItem.mediaId)
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                 reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
             ) {
@@ -479,6 +483,17 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
                 } finally {
                     batchDepth--
                 }
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            // A seek within the same entry starts its audio again (the capture's marks).
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.periodUid == newPosition.periodUid) {
+                newPosition.mediaItem?.mediaId?.let { startListener?.invoke(it) }
             }
         }
 
