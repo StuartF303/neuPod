@@ -129,6 +129,23 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 - [ ] Release signing from an uncommitted `key.properties` (falls back to debug when absent; CI needs no secrets), and the app's own launcher icons in place of Flutter's default
 - [ ] **Gate 3: final report**
 
+## Phase 8: release
+
+The plan, the owner's decisions R-1 to R-7 and who does what are in [RELEASE.md](RELEASE.md). Starts after gate 3.
+The team never uploads, submits or handles store credentials.
+
+- [ ] Owner decisions R-1 to R-7 asked for in one batch and recorded in RELEASE.md
+- [ ] Version and build number scheme; release builds reproducible from `mobile/README.md`
+- [ ] Store listing text under `docs/app/store/`, with the name from R-1
+- [ ] Screenshots generated from the app at every required size, Classic Light and Modern Dark
+- [ ] Privacy policy page (R-6), Apple privacy label answers, Play Data safety and content rating answers
+- [ ] In-app unlock and tip, restore purchases, Settings rows, sandbox tests (only if R-3 chooses it; else mark not needed). Billing adds no `INTERNET` permission, checked in the merged manifest
+- [ ] Release checklist in RELEASE.md passed on the release builds on the iPhone and the Pixel
+- [ ] Tester guide `docs/app/store/TESTERS.md`
+- [ ] **Gate 4: stop and show the owner the release builds.** The owner uploads to TestFlight and Play's closed track and runs the test period
+- [ ] Tester findings fixed (one line per build here, with the date)
+- [ ] Production release notes and version tag; the owner submits
+
 ## Notes
 
 (One line per thing the next session must know. Newest first.)
