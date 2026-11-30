@@ -82,6 +82,8 @@ hands (trusting the developer certificate, plugging in a phone, a signing prompt
    layout open, build the two best candidates. Stop and show screenshots side by side. Build the rest only after the
    owner chooses.
 3. **Before R1 is called done.** The final report, below.
+4. **Before any store upload (phase 8).** Show the release builds on both phones, the release checklist, the listing,
+   the screenshots and the tester guide. The owner uploads and runs the test period.
 
 Also stop and ask when: an item depends on one of the specification's Open questions; the specification is silent or
 contradicts itself on something that changes what the user sees; a platform cannot do what the specification requires
@@ -115,6 +117,10 @@ and modes.
 
 **Phase 7: finish.** Accessibility pass, performance against the targets, an hour of continuous play on each device, a
 full pass of every screen in every style and mode, the user-facing `mobile/README.md` with build and install steps.
+
+**Phase 8: release.** After gate 3. Follow [RELEASE.md](RELEASE.md): owner decisions, release builds, store assets,
+the in-app unlock if chosen, the release checklist on both phones, then gate 4. Build and test before release: nothing
+goes to a store until the owner has tested the release builds and uploads them himself.
 
 ## Done
 
