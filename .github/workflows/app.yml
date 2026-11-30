@@ -338,8 +338,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-24.04
-    # The builds (about 14 min) plus the integration step's limit (93 min).
-    timeout-minutes: 114
+    # The builds (about 14 min) plus the integration step's limit (101 min).
+    timeout-minutes: 122
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -404,9 +404,10 @@ jobs:
       # One instrumentation run per test file (tool/android_integration_tests.sh). No retry: a Dart test failure fails
       # the instrumentation test, which fails Gradle, which fails the step; a hang is caught by the script's per-file
       # timeout, then by the step timeout. The script is one line because the action runs each script line on its own.
-      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (10 files x 8 min:
+      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (11 files x 8 min:
       # alac_flac, album_art, app_launch, backup_paths, folder_access, media_store, playback,
-      # playback_android_engine, playback_contract, scan_service), the audio package's instrumented decode test (about 2 min; killed at 5 min by its own timeout,
+      # playback_android_engine, playback_contract, resume, scan_service), the audio package's instrumented decode test
+      # (about 2 min; killed at 5 min by its own timeout,
       # so a hang reports), plus 3 min of margin, so
       # a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
       # added.
@@ -416,7 +417,7 @@ jobs:
       # Run 45039175170 (25 cold launches per job): 75/75 ok with RefCountPipe across 3 jobs, against 7/75 hung on the
       # earlier baseline without it. Keep -gpu swiftshader_indirect; -gpu guest timed out.
       - name: Integration tests
-        timeout-minutes: 93
+        timeout-minutes: 101
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 29
@@ -440,7 +441,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -488,9 +489,9 @@ jobs:
       # point, and xcodebuild builds Runner.app with it plus RunnerTests.xctest. Debug, simulator, ad-hoc signed by
       # Xcode (no team). No retry: a Dart test failure fails XCTest, which fails xcodebuild, which fails the job; a hang
       # is caught by XCTest's time allowance, then by the step timeout. Each file takes about 3 min (5 files: 15 min
-      # in run 45655153546); with 7 files (about 21 min) the limit leaves room for a slow runner.
+      # in run 45655153546); with 10 files (about 30 min) the limit leaves room for a slow runner.
       - name: Integration tests
-        timeout-minutes: 32
+        timeout-minutes: 42
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
