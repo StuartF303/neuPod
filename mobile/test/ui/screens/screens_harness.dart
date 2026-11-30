@@ -11,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/app/library_view_providers.dart';
+import 'package:neupod/app/playback_providers.dart';
+import 'package:neupod/data/playback/settings_playback_store.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library/play_stats.dart';
 
@@ -29,6 +31,8 @@ import 'package:neupod/ui/style/neupod_style.dart';
 
 import '../../fakes/fake_player.dart';
 import '../../fakes/fake_track_stats_store.dart';
+import '../../fakes/memory_resume_store.dart';
+import '../../fakes/memory_settings_store.dart';
 import '../../support/manifest_library_view.dart';
 
 /// The gate library, from the committed manifest.
@@ -112,6 +116,8 @@ Future<ShellRig> pumpShell(
   LibraryView? library,
   TrackStatsStore? trackStats,
   bool asyncLibrary = false,
+  MemorySettingsStore? playbackSettings,
+  MemoryResumeStore? resume,
 }) async {
   tester.view.physicalSize = const Size(600, 450);
   tester.view.devicePixelRatio = 1;
@@ -144,6 +150,12 @@ Future<ShellRig> pumpShell(
         ],
       ),
       playerProvider.overrideWithValue(player),
+      // The queue controller's saved modes and resume record, in memory
+      // (the real ones need the storage plugin).
+      playbackSettingsStoreProvider.overrideWithValue(
+        SettingsPlaybackStore(playbackSettings ?? MemorySettingsStore()),
+      ),
+      resumeStoreProvider.overrideWithValue(resume ?? MemoryResumeStore()),
       trackStatsStoreProvider.overrideWithValue(stats),
       hapticsPortProvider.overrideWithValue(haptics),
       // The wheel's clock is the test's own (it moves with pump).

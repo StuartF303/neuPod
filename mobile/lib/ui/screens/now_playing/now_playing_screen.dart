@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/play_stats_providers.dart';
+import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library/play_stats.dart';
 import 'package:neupod/domain/playback/player_state.dart';
@@ -422,12 +423,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
 
   void _handle(int ev, {int skip = 0}) {
     if ((ev & NpcEvent.skip) != 0) {
-      final player = ref.read(playerProvider);
-      if (skip < 0) {
-        player.skipToPrevious();
-      } else {
-        player.skipToNext();
-      }
+      // Through the queue controller: the firmware's queue rules.
+      final controller = ref.read(queueControllerProvider);
+      unawaited(skip < 0 ? controller.previous() : controller.next());
     }
     if ((ev & NpcEvent.commit) != 0) _commit();
     if ((ev & NpcEvent.unavailable) != 0) _say('Seek not available');
@@ -440,7 +438,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final track = _track;
     if (_npc.commitValid(track)) {
       final to = Duration(milliseconds: _npc.target);
-      ref.read(playerProvider).seek(to);
+      // The queue's seek rules: past the end ends the track.
+      unawaited(ref.read(queueControllerProvider).seek(to));
       _position = to;
     }
     _npc.committed();

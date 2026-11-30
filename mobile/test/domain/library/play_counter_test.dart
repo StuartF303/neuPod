@@ -20,7 +20,9 @@ PlayerState _playing(
   int seconds = 10,
   bool playWhenReady = true,
   PlaybackStatus status = PlaybackStatus.ready,
+  int start = 1,
 }) => PlayerState(
+  startCount: start,
   status: status,
   playWhenReady: playWhenReady,
   queue: queue,
@@ -76,8 +78,8 @@ void main() {
     expect(counted, ['1']);
   });
 
-  test('a seek is not a new start; a skip, another queue or a tap on the '
-      'same song in a new list is', () {
+  test('a seek is not a new start; a rise of the start count (a skip, '
+      'another queue, a tap on the same song in a new list) is', () {
     final queue = const [_a, _b];
     player.state = _playing(queue);
     counter.pass();
@@ -86,18 +88,58 @@ void main() {
     passes(20); // the same start: 5 s heard in all
     expect(counted, ['1']);
 
-    player.state = _playing(
-      queue,
-      index: 1,
-    ); // skip: its first pass hears nothing yet
+    // A skip: its first pass hears nothing yet.
+    player.state = _playing(queue, index: 1, start: 2);
     passes(50);
     expect(counted, ['1']);
     passes(1);
     expect(counted, ['1', '2']);
 
-    player.state = _playing(List.of(queue), index: 1); // a new queue
+    player.state = _playing(List.of(queue), index: 1, start: 3); // a new queue
     passes(51);
     expect(counted, ['1', '2', '2']);
+  });
+
+  test('the same entry started again (Previous after 3 s, repeat one) is a '
+      'new start', () {
+    player.state = _playing(const [_a]);
+    counter.pass();
+    passes(50);
+    expect(counted, ['1']);
+    // Same queue, same index: only the start count moves.
+    player.state = player.state.copyWith(
+      startCount: 2,
+      position: Duration.zero,
+    );
+    passes(51);
+    expect(counted, ['1', '1']);
+  });
+
+  test('a queue change without a start (an edit, a read-back) is not one', () {
+    player.state = _playing(const [_a, _b]);
+    counter.pass();
+    passes(30);
+    // The mirror's queue is a new list and the index moved, but nothing
+    // started: the count is the same.
+    player.state = _playing(const [_b, _a], index: 1);
+    passes(20);
+    expect(counted, ['1']);
+  });
+
+  test('a drop of the start count (a new engine) is not a start', () {
+    player.state = _playing(const [_a], start: 7);
+    counter.pass();
+    passes(30);
+    // A new Flutter engine's plugin counts from 0 again; the song plays on.
+    player.state = _playing(const [_a], start: 0);
+    passes(20);
+    expect(counted, ['1'], reason: '5 s heard across the drop: one play');
+    passes(100);
+    expect(counted, ['1']);
+    // A start after the drop counts again.
+    player.state = _playing(const [_a], start: 1);
+    passes(51);
+    expect(counted, ['1', '1']);
   });
 
   test('a track that ended by itself counts after 3 s heard', () {

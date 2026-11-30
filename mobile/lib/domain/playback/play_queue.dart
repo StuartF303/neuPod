@@ -110,6 +110,97 @@ final class PlayQueueSnapshot {
   final int _libRot;
 }
 
+/// Everything a [PlayQueue] is, as plain values ([PlayQueue.export] and
+/// [PlayQueue.import]), with a JSON form for the resume record.
+final class PlayQueueState {
+  const PlayQueueState({
+    required this.length,
+    required this.range,
+    required this.position,
+    required this.shuffle,
+    required this.repeat,
+    required this.rng,
+    this.order,
+    this.wrapFirst,
+    this.rangeKey = 0,
+    this.rangeRotation = 0,
+  });
+
+  final int length;
+  final bool range;
+  final int position;
+  final ShuffleMode shuffle;
+  final RepeatMode repeat;
+  final int rng;
+
+  /// A list queue's play order (slot to entry); null for a range queue.
+  final List<int>? order;
+  final int? wrapFirst;
+  final int rangeKey;
+  final int rangeRotation;
+
+  /// The same state at another [position] with no next-round opener.
+  PlayQueueState at(int position) => PlayQueueState(
+    length: length,
+    range: range,
+    position: position,
+    shuffle: shuffle,
+    repeat: repeat,
+    rng: rng,
+    order: order,
+    rangeKey: rangeKey,
+    rangeRotation: rangeRotation,
+  );
+
+  Map<String, Object?> toJson() => {
+    'length': length,
+    'range': range,
+    'position': position,
+    'shuffle': shuffle.name,
+    'repeat': repeat.name,
+    'rng': rng,
+    if (order != null) 'order': order,
+    if (wrapFirst != null) 'wrapFirst': wrapFirst,
+    'rangeKey': rangeKey,
+    'rangeRotation': rangeRotation,
+  };
+
+  /// Null when [json] is not one ([PlayQueue.import] checks the rest).
+  static PlayQueueState? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final length = json['length'], range = json['range'];
+    final position = json['position'], rng = json['rng'];
+    final order = json['order'], wrapFirst = json['wrapFirst'];
+    final key = json['rangeKey'], rot = json['rangeRotation'];
+    final shuffle = ShuffleMode.values.asNameMap()[json['shuffle']];
+    final repeat = RepeatMode.values.asNameMap()[json['repeat']];
+    if (length is! int ||
+        range is! bool ||
+        position is! int ||
+        rng is! int ||
+        key is! int ||
+        rot is! int ||
+        shuffle == null ||
+        repeat == null ||
+        (wrapFirst != null && wrapFirst is! int) ||
+        (order != null && (order is! List || order.any((e) => e is! int)))) {
+      return null;
+    }
+    return PlayQueueState(
+      length: length,
+      range: range,
+      position: position,
+      shuffle: shuffle,
+      repeat: repeat,
+      rng: rng,
+      order: order == null ? null : List<int>.unmodifiable(order as List),
+      wrapFirst: wrapFirst as int?,
+      rangeKey: key,
+      rangeRotation: rot,
+    );
+  }
+}
+
 /// The play queue (`play_queue_t`) and its moves.
 final class PlayQueue {
   PlayQueue();
@@ -365,6 +456,58 @@ final class PlayQueue {
     _rng.state = s._rng;
     _libKey = s._libKey;
     _libRot = s._libRot;
+  }
+
+  /// The whole queue as plain values. Not in the C: the app keeps a queue
+  /// across launches (resume) and plans a shuffled repeat-all's next round
+  /// on a copy ([PlayQueueState]); the firmware does neither.
+  PlayQueueState export() => PlayQueueState(
+    length: _count,
+    range: _range,
+    position: _pos,
+    shuffle: _shuffle,
+    repeat: _repeat,
+    rng: _rng.state,
+    order: _range || _count == 0 ? null : List.unmodifiable(_order),
+    wrapFirst: _wrapFirst,
+    rangeKey: _libKey,
+    rangeRotation: _libRot,
+  );
+
+  /// Makes this queue [s] (from [export]). False, and nothing changed, when
+  /// [s] does not hold together: a position outside the queue, a list
+  /// queue's order that is not a permutation of its entries, a range queue
+  /// too long, or a next-round opener that is not an entry.
+  bool import(PlayQueueState s) {
+    final n = s.length;
+    if (n < 0 || (n > 0 && (s.position < 0 || s.position >= n))) return false;
+    if (n == 0 && s.position != 0) return false;
+    final first = s.wrapFirst;
+    if (first != null && (first < 0 || first >= n)) return false;
+    final order = s.order;
+    if (s.range) {
+      if (n == 0 || n > maxRangeLength || order != null) return false;
+    } else if (n > 0) {
+      if (order == null || order.length != n) return false;
+      final seen = List<bool>.filled(n, false);
+      for (final e in order) {
+        if (e < 0 || e >= n || seen[e]) return false;
+        seen[e] = true;
+      }
+    }
+    _count = n;
+    _range = s.range;
+    _pos = s.position;
+    _shuffle = s.shuffle;
+    _repeat = s.repeat;
+    _rng.state = s.rng;
+    _order
+      ..clear()
+      ..addAll(order ?? const []);
+    _wrapFirst = first;
+    _libKey = s.rangeKey & 0xFFFFFFFF;
+    _libRot = s.rangeRotation;
+    return true;
   }
 
   // Play Next and Add to Queue plug in here, once the owner has decided what

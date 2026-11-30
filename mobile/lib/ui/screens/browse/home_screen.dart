@@ -11,7 +11,6 @@
 library;
 
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,8 +112,7 @@ class HomeScreen extends ConsumerWidget {
 
   Future<void> _shuffle(WidgetRef ref) async {
     final library = await ref.read(libraryViewProvider.future);
-    final songs = [...await library.songs()]..shuffle(Random());
-    await playAll(ref, songs);
+    await shuffleAll(ref, await library.songs());
   }
 }
 
