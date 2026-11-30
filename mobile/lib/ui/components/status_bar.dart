@@ -7,8 +7,9 @@
 /// No Wi-Fi icon: the app makes no network connection in R1 (device view
 /// design, section 10), so the right-hand group is, in the icon set design's
 /// order, busy, Bluetooth, output, lock and battery. The output icon follows the phone's
-/// route (owner decision 13): the speaker shows none, USB and wired the jack
-/// plug, AirPlay and other wireless a generic speaker.
+/// route (owner decision 13; the mapping is `lib/app/device_status_providers.dart`):
+/// the speaker shows none, USB and wired the jack plug, AirPlay and other
+/// wireless a generic speaker.
 library;
 
 import 'package:flutter/widgets.dart';
@@ -45,20 +46,6 @@ enum BluetoothIcon { none, saved, active }
 /// (output set to Line, USB and other wired outputs) or the generic external
 /// speaker (AirPlay and other wireless, non-Bluetooth outputs).
 enum OutputIcon { none, headphones, line, external }
-
-/// Where the phone's audio goes, as the platform reports it (device view
-/// Open question 7, owner decision 13).
-enum OutputRoute { phoneSpeaker, wired, usb, wireless, bluetooth }
-
-/// The status bar's output icon for [route]: the phone's own speaker shows
-/// none, USB and other wired outputs the jack plug, AirPlay and other
-/// wireless outputs the generic speaker. A Bluetooth route is shown by the
-/// Bluetooth icon, not here. Never Apple's AirPlay glyph.
-OutputIcon outputIconFor(OutputRoute route) => switch (route) {
-  OutputRoute.phoneSpeaker || OutputRoute.bluetooth => OutputIcon.none,
-  OutputRoute.wired || OutputRoute.usb => OutputIcon.line,
-  OutputRoute.wireless => OutputIcon.external,
-};
 
 @immutable
 final class BatteryState {
