@@ -16,7 +16,18 @@ import 'package:flutter/foundation.dart';
 import 'package:neupod_audio/src/messages.g.dart';
 
 export 'package:neupod_audio/src/messages.g.dart'
-    show EngineEvent, EngineFormat, EngineItem, EngineStatus, SessionInfo;
+    show
+        EngineEvent,
+        EngineFormat,
+        EngineItem,
+        EngineOutput,
+        EngineQueue,
+        EngineRepeatMode,
+        EngineRoute,
+        EngineStatus,
+        PcmCapture,
+        PcmCaptureMark,
+        SessionInfo;
 
 /// Commands to the native engine and its stream of [EngineEvent]s.
 ///
@@ -57,6 +68,22 @@ class NeupodAudio {
 
   Future<void> clear() => _host.clear();
 
+  /// The engine's queue, to adopt one the Android service kept playing.
+  Future<EngineQueue> getQueue() => _host.getQueue();
+
+  /// Repeat, applied natively (the lock screen's Next and the end of a
+  /// track reach the engine without Dart).
+  Future<void> setRepeatMode(EngineRepeatMode mode) =>
+      _host.setRepeatMode(mode);
+
+  /// The order of the round after [afterRound], as entry ids; null for the
+  /// same order. Dropped by any queue change; refused with `stale-round`
+  /// once the engine's round has moved past [afterRound] (see the contract).
+  Future<void> setNextRound(int afterRound, List<String>? itemIds) =>
+      _host.setNextRound(afterRound, itemIds);
+
+  Future<void> setGapless(bool on) => _host.setGapless(on);
+
   Future<void> play() => _host.play();
 
   Future<void> pause() => _host.pause();
@@ -73,6 +100,26 @@ class NeupodAudio {
 
   /// What the lock screen and notification currently show.
   Future<SessionInfo> getSessionInfo() => _host.getSessionInfo();
+
+  /// Test hook, debug builds only: records the engine's rendered PCM to a
+  /// WAV file at [path] for at most [maxDuration], or until
+  /// [stopPcmCapture]. For the gapless join and decode checksum tests. In a
+  /// release build it throws without reaching the engine (which has the
+  /// capture compiled out or inert as well).
+  Future<void> startPcmCapture(String path, {required Duration maxDuration}) {
+    if (kReleaseMode) {
+      return Future.error(
+        UnsupportedError('PCM capture is for debug builds only'),
+      );
+    }
+    return _host.startPcmCapture(path, maxDuration.inMilliseconds);
+  }
+
+  /// Ends a capture and describes the file written; null if none ran.
+  Future<PcmCapture?> stopPcmCapture() {
+    if (kReleaseMode) return Future.value();
+    return _host.stopPcmCapture();
+  }
 
   /// Stops listening for events. The native engine keeps running (it belongs
   /// to the media session, which outlives the Flutter engine on Android).

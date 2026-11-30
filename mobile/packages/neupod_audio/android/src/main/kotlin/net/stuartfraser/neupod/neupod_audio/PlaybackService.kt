@@ -35,7 +35,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val dataSources = LocalDataSource.Factory(this)
-        val player = ExoPlayer.Builder(this)
+        // Renderers (decoders and the audio sink) come from NeupodRenderersFactory.kt.
+        val player = ExoPlayer.Builder(this, NeupodRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -49,8 +50,8 @@ class PlaybackService : MediaSessionService() {
             // Headphones unplugged pauses.
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
-            // The skip-back rule: previous restarts the track after its first three seconds.
-            .setMaxSeekToPreviousPositionMs(SKIP_BACK_RESTARTS_AFTER_MS)
+            // The skip-back rule: previous restarts the track from 4.0 s (SKIP_BACK_MAX_PREVIOUS_MS).
+            .setMaxSeekToPreviousPositionMs(SKIP_BACK_MAX_PREVIOUS_MS)
             .build()
         // Moving on from a track that failed restarts playback (ErrorRecovery.kt).
         player.addListener(ErrorRecovery(player))
@@ -113,6 +114,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
-        const val SKIP_BACK_RESTARTS_AFTER_MS = 3000L
+        /**
+         * The firmware's skip-back rule (`pq_prev`) counts whole seconds: it restarts when
+         * floor(position s) > 3, so from 4.0 s. Media3 goes to the previous item while the position
+         * is at most this, and restarts above it: 3999 ms makes 3.999 s go back and 4.000 s restart.
+         * On the first item Media3 restarts too, as long as repeat all is not set on the ExoPlayer
+         * (it would wrap to the last item; the engine package must keep it from doing so).
+         */
+        const val SKIP_BACK_MAX_PREVIOUS_MS = 3999L
     }
 }

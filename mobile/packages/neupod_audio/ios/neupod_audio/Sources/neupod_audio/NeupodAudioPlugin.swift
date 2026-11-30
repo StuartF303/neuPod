@@ -60,7 +60,16 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       durationMs: engine.durationMs,
       queueLength: Int64(engine.items.count),
       format: engine.format,
-      errorMessage: engine.errorMessage)
+      errorMessage: engine.errorMessage,
+      // Phase 4 contract stub: the skip rule is not applied here yet; the
+      // Dart player's interim skip acts.
+      skipsUnplayable: false,
+      startCount: Int64(engine.startCount),
+      round: Int64(engine.round),
+      repeatMode: engine.repeatMode,
+      // Phase 4 contract stub: the route and the achieved rate are not
+      // reported yet (README, "Phase 4 contract").
+      output: EngineOutput(route: .unknown))
   }
 
   // MARK: - AudioHostApi
@@ -88,6 +97,37 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
   func clear() async throws { engine.clear() }
 
   @MainActor
+  func getQueue() async throws -> EngineQueue {
+    EngineQueue(
+      queueId: engine.queueId,
+      items: engine.items,
+      index: engine.index.map(Int64.init),
+      round: Int64(engine.round),
+      repeatMode: engine.repeatMode,
+      gapless: engine.gapless)
+  }
+
+  @MainActor
+  func setRepeatMode(mode: EngineRepeatMode) async throws { engine.setRepeatMode(mode) }
+
+  @MainActor
+  func setNextRound(afterRound: Int64, itemIds: [String]?) async throws {
+    do {
+      try engine.setNextRound(afterRound: Int(afterRound), itemIds)
+    } catch AudioEngine.RoundError.stale {
+      throw PigeonError(
+        code: "stale-round", message: "The round has moved on; give the next one", details: nil)
+    } catch {
+      throw PigeonError(
+        code: "bad-round", message: "The next round must list every entry of the queue once",
+        details: nil)
+    }
+  }
+
+  @MainActor
+  func setGapless(on: Bool) async throws { engine.setGapless(on) }
+
+  @MainActor
   func play() async throws { engine.play() }
 
   @MainActor
@@ -110,4 +150,22 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
 
   @MainActor
   func getSessionInfo() async throws -> SessionInfo { nowPlaying.sessionInfo() }
+
+  // MARK: - PCM capture (debug builds only)
+
+  #if DEBUG
+    // Phase 4 contract stub: the iOS engine package adds the capture (a tap
+    // on the player node, in its own `#if DEBUG` file) and answers here.
+    func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
+      throw PigeonError(code: "unimplemented", message: "PCM capture is not built yet", details: nil)
+    }
+
+    func stopPcmCapture() async throws -> PcmCapture? { nil }
+  #else
+    func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
+      throw PigeonError(code: "unavailable", message: "PCM capture is debug-only", details: nil)
+    }
+
+    func stopPcmCapture() async throws -> PcmCapture? { nil }
+  #endif
 }

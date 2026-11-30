@@ -191,14 +191,121 @@ private func nilOrValue<T>(_ value: Any?) -> T? {
 
 /// What the engine is doing, independent of whether the user asked to play.
 enum EngineStatus: Int, CaseIterable {
-  /// Nothing loaded, or stopped after an error.
+  /// Nothing loaded, stopped after an error, or stopped by a command at the
+  /// end of the queue (Next on the last entry with repeat off, as the
+  /// firmware's `player_next` stops: the queue is kept, and there is no
+  /// [EngineEvent.errorMessage]).
   case idle = 0
   /// Opening or buffering the current item.
   case loading = 1
   /// Ready: playing if [EngineEvent.playWhenReady], otherwise paused.
   case ready = 2
-  /// The last item in the queue has finished.
+  /// The last entry played to its end by itself and nothing follows
+  /// (repeat off). The queue and the index stay as they were, on the last
+  /// entry at its end: the engine never empties a queue on its own. Only an
+  /// entry that played out ends this way, never a command.
   case ended = 3
+}
+
+/// Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h).
+enum EngineRepeatMode: Int, CaseIterable {
+  /// The queue stops after its last entry.
+  case off = 0
+  /// An entry that ends by itself starts again from its top (gaplessly
+  /// where it can). Only automatic advances repeat: Next, Previous and
+  /// skipTo still move.
+  case one = 1
+  /// After the last entry the queue wraps to its first, in the order given
+  /// with [AudioHostApi.setNextRound] if there is one (a new shuffled
+  /// round), otherwise in the same order. Next on the last entry wraps too;
+  /// Previous on the first entry does not (it restarts).
+  case all = 2
+}
+
+/// Where the sound goes: the device the platform routes the media stream
+/// to. Drives the output icon (owner decision 13) and says why a sample
+/// rate was or was not passed through.
+enum EngineRoute: Int, CaseIterable {
+  /// Not reported (yet), or the platform does not say.
+  case unknown = 0
+  /// The phone's own speaker (or its earpiece).
+  case speaker = 1
+  /// Wired headphones or a headset, on the jack or an adapter.
+  case wiredHeadphones = 2
+  /// Any other wired output: analog or digital line out, a dock.
+  case lineOut = 3
+  /// A USB audio device: a DAC, a USB headset.
+  case usb = 4
+  /// HDMI or DisplayPort.
+  case hdmi = 5
+  /// Bluetooth: A2DP, LE Audio or the hands-free profile.
+  case bluetooth = 6
+  /// AirPlay, or another wireless or network output the system drives.
+  case wireless = 7
+  /// A car: CarPlay, Android Auto, a car's audio bus.
+  case car = 8
+  /// A hearing aid the phone streams to.
+  case hearingAid = 9
+  /// Reported by the platform, but none of the above.
+  case other = 10
+}
+
+/// The output as the platform reports it. A rate or depth is what the
+/// platform says the output runs at, never a claim of bit-perfect output
+/// (spec, Playback; decision 0001). Null fields are not reported.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct EngineOutput: Hashable, CustomStringConvertible {
+  var route: EngineRoute
+  /// The output's product name where the platform gives one (a Bluetooth
+  /// headset's or a DAC's name). For the debug screen and logs.
+  var name: String? = nil
+  /// The sample rate the output runs at.
+  var sampleRate: Int64? = nil
+  /// The bit depth of the samples handed to the output.
+  var bitDepth: Int64? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> EngineOutput? {
+    let route = pigeonVar_list[0] as! EngineRoute
+    let name: String? = nilOrValue(pigeonVar_list[1])
+    let sampleRate: Int64? = nilOrValue(pigeonVar_list[2])
+    let bitDepth: Int64? = nilOrValue(pigeonVar_list[3])
+
+    return EngineOutput(
+      route: route,
+      name: name,
+      sampleRate: sampleRate,
+      bitDepth: bitDepth
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      route,
+      name,
+      sampleRate,
+      bitDepth,
+    ]
+  }
+  static func == (lhs: EngineOutput, rhs: EngineOutput) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.route, rhs.route) && MessagesPigeonInternal.deepEquals(lhs.name, rhs.name) && MessagesPigeonInternal.deepEquals(lhs.sampleRate, rhs.sampleRate) && MessagesPigeonInternal.deepEquals(lhs.bitDepth, rhs.bitDepth)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("EngineOutput")
+    MessagesPigeonInternal.deepHash(value: route, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: name, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: sampleRate, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: bitDepth, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "EngineOutput(route: \(String(describing: route)), name: \(String(describing: name)), sampleRate: \(String(describing: sampleRate)), bitDepth: \(String(describing: bitDepth)))"
+  }
 }
 
 /// One entry of the queue. [uri] is `content://` on Android or `file://` on
@@ -206,9 +313,18 @@ enum EngineStatus: Int, CaseIterable {
 ///
 /// Generated class from Pigeon that represents data sent in messages.
 struct EngineItem: Hashable, CustomStringConvertible {
-  /// Opaque to the engine; echoed back in [EngineEvent.itemId].
+  /// The entry's id: opaque to the engine, unique within its queue, and
+  /// kept by the entry through every insert, remove, move and wrap. Echoed
+  /// back in [EngineEvent.itemId]; [AudioHostApi.setNextRound] names
+  /// entries by it. The Dart side makes it `<queueId>:<n>`, n counting every
+  /// entry ever added to that queue.
   var id: String
   var uri: String
+  /// The library's id for the track (the same track may be queued twice;
+  /// [id] tells the entries apart). Opaque to the engine and kept with the
+  /// entry, so a queue read back with [AudioHostApi.getQueue] maps to
+  /// library tracks again.
+  var trackId: String? = nil
   var title: String? = nil
   var artist: String? = nil
   var album: String? = nil
@@ -223,15 +339,17 @@ struct EngineItem: Hashable, CustomStringConvertible {
   static func fromList(_ pigeonVar_list: [Any?]) -> EngineItem? {
     let id = pigeonVar_list[0] as! String
     let uri = pigeonVar_list[1] as! String
-    let title: String? = nilOrValue(pigeonVar_list[2])
-    let artist: String? = nilOrValue(pigeonVar_list[3])
-    let album: String? = nilOrValue(pigeonVar_list[4])
-    let artUri: String? = nilOrValue(pigeonVar_list[5])
-    let durationMs: Int64? = nilOrValue(pigeonVar_list[6])
+    let trackId: String? = nilOrValue(pigeonVar_list[2])
+    let title: String? = nilOrValue(pigeonVar_list[3])
+    let artist: String? = nilOrValue(pigeonVar_list[4])
+    let album: String? = nilOrValue(pigeonVar_list[5])
+    let artUri: String? = nilOrValue(pigeonVar_list[6])
+    let durationMs: Int64? = nilOrValue(pigeonVar_list[7])
 
     return EngineItem(
       id: id,
       uri: uri,
+      trackId: trackId,
       title: title,
       artist: artist,
       album: album,
@@ -243,6 +361,7 @@ struct EngineItem: Hashable, CustomStringConvertible {
     return [
       id,
       uri,
+      trackId,
       title,
       artist,
       album,
@@ -254,13 +373,14 @@ struct EngineItem: Hashable, CustomStringConvertible {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.uri, rhs.uri) && MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.artist, rhs.artist) && MessagesPigeonInternal.deepEquals(lhs.album, rhs.album) && MessagesPigeonInternal.deepEquals(lhs.artUri, rhs.artUri) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs)
+    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.uri, rhs.uri) && MessagesPigeonInternal.deepEquals(lhs.trackId, rhs.trackId) && MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.artist, rhs.artist) && MessagesPigeonInternal.deepEquals(lhs.album, rhs.album) && MessagesPigeonInternal.deepEquals(lhs.artUri, rhs.artUri) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs)
   }
 
   func hash(into hasher: inout Hasher) {
     hasher.combine("EngineItem")
     MessagesPigeonInternal.deepHash(value: id, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: uri, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: trackId, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: title, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: artist, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: album, hasher: &hasher)
@@ -269,7 +389,7 @@ struct EngineItem: Hashable, CustomStringConvertible {
   }
 
   public var description: String {
-    return "EngineItem(id: \(String(describing: id)), uri: \(String(describing: uri)), title: \(String(describing: title)), artist: \(String(describing: artist)), album: \(String(describing: album)), artUri: \(String(describing: artUri)), durationMs: \(String(describing: durationMs)))"
+    return "EngineItem(id: \(String(describing: id)), uri: \(String(describing: uri)), trackId: \(String(describing: trackId)), title: \(String(describing: title)), artist: \(String(describing: artist)), album: \(String(describing: album)), artUri: \(String(describing: artUri)), durationMs: \(String(describing: durationMs)))"
   }
 }
 
@@ -353,7 +473,45 @@ struct EngineEvent: Hashable, CustomStringConvertible {
   var queueLength: Int64
   var format: EngineFormat? = nil
   /// Set when the current item failed to open or decode.
+  ///
+  /// Unplayable entries (the firmware's rule, `service()` in
+  /// app/runtime/player.c; `QueueSession.service` in the Dart port): an
+  /// entry the queue reached by itself (the end of a track, a gapless or
+  /// loaded advance, a wrap, or an earlier skip) that fails is skipped with
+  /// Next's move (`pq_next`), never repeat one's: without repeat all only
+  /// while a later entry follows, under repeat all wrapping, for at most
+  /// one lap of failed entries in a row (the queue's length in skips), so an
+  /// all-broken queue ends in the error. An entry the user chose (setQueue,
+  /// skipTo, Next, Previous, play) that fails is not skipped: the error
+  /// stays. Any entry that starts playing resets the count. The engine
+  /// applies the rule itself, because on Android the session may play on
+  /// with no Flutter engine: see [skipsUnplayable].
   var errorMessage: String? = nil
+  /// True when this engine applies the unplayable-entry rule (see
+  /// [errorMessage]) itself; the Dart side then never skips. False in an
+  /// engine that does not yet (the contract PR's stubs): until it does, the
+  /// Dart player skips any failed entry once, as phase 1 did. Exactly one
+  /// side acts.
+  var skipsUnplayable: Bool
+  /// Counts track starts: up by one each time an entry starts from its top
+  /// or is loaded to play, whether a new entry (a new queue, a skip, an
+  /// automatic or gapless advance, a wrap, a resume at a position) or the
+  /// same entry again (Previous after three seconds, repeat one, play after
+  /// the end). Not on a seek, a pause or play, or the engine rescheduling
+  /// itself after a route change or an interruption. The firmware's
+  /// `track_id` (app/runtime/player.c); play counts key on it (decision
+  /// 0011). Only its changes mean anything: a new engine (on Android, a new
+  /// Flutter engine's plugin until the count moves into the service) may
+  /// start it anywhere, from 0 again. A consumer counts a change as a start
+  /// only while the engine is the same one; a drop is never a start.
+  var startCount: Int64
+  /// Counts the repeat-all wraps of the current queue: 0 after setQueue, up
+  /// by one at each wrap. When it moves, the queue may have been reordered
+  /// into the round given with [AudioHostApi.setNextRound].
+  var round: Int64
+  var repeatMode: EngineRepeatMode
+  /// Where the sound goes, and at what rate and depth.
+  var output: EngineOutput
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -369,6 +527,11 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     let queueLength = pigeonVar_list[8] as! Int64
     let format: EngineFormat? = nilOrValue(pigeonVar_list[9])
     let errorMessage: String? = nilOrValue(pigeonVar_list[10])
+    let skipsUnplayable = pigeonVar_list[11] as! Bool
+    let startCount = pigeonVar_list[12] as! Int64
+    let round = pigeonVar_list[13] as! Int64
+    let repeatMode = pigeonVar_list[14] as! EngineRepeatMode
+    let output = pigeonVar_list[15] as! EngineOutput
 
     return EngineEvent(
       queueId: queueId,
@@ -381,7 +544,12 @@ struct EngineEvent: Hashable, CustomStringConvertible {
       durationMs: durationMs,
       queueLength: queueLength,
       format: format,
-      errorMessage: errorMessage
+      errorMessage: errorMessage,
+      skipsUnplayable: skipsUnplayable,
+      startCount: startCount,
+      round: round,
+      repeatMode: repeatMode,
+      output: output
     )
   }
   func toList() -> [Any?] {
@@ -397,13 +565,18 @@ struct EngineEvent: Hashable, CustomStringConvertible {
       queueLength,
       format,
       errorMessage,
+      skipsUnplayable,
+      startCount,
+      round,
+      repeatMode,
+      output,
     ]
   }
   static func == (lhs: EngineEvent, rhs: EngineEvent) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.status, rhs.status) && MessagesPigeonInternal.deepEquals(lhs.playWhenReady, rhs.playWhenReady) && MessagesPigeonInternal.deepEquals(lhs.isPlaying, rhs.isPlaying) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.positionMs, rhs.positionMs) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs) && MessagesPigeonInternal.deepEquals(lhs.queueLength, rhs.queueLength) && MessagesPigeonInternal.deepEquals(lhs.format, rhs.format) && MessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage)
+    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.status, rhs.status) && MessagesPigeonInternal.deepEquals(lhs.playWhenReady, rhs.playWhenReady) && MessagesPigeonInternal.deepEquals(lhs.isPlaying, rhs.isPlaying) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.positionMs, rhs.positionMs) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs) && MessagesPigeonInternal.deepEquals(lhs.queueLength, rhs.queueLength) && MessagesPigeonInternal.deepEquals(lhs.format, rhs.format) && MessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage) && MessagesPigeonInternal.deepEquals(lhs.skipsUnplayable, rhs.skipsUnplayable) && MessagesPigeonInternal.deepEquals(lhs.startCount, rhs.startCount) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.output, rhs.output)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -419,10 +592,194 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: queueLength, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: format, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: errorMessage, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: skipsUnplayable, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: startCount, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: round, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: repeatMode, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: output, hasher: &hasher)
   }
 
   public var description: String {
-    return "EngineEvent(queueId: \(String(describing: queueId)), status: \(String(describing: status)), playWhenReady: \(String(describing: playWhenReady)), isPlaying: \(String(describing: isPlaying)), index: \(String(describing: index)), itemId: \(String(describing: itemId)), positionMs: \(String(describing: positionMs)), durationMs: \(String(describing: durationMs)), queueLength: \(String(describing: queueLength)), format: \(String(describing: format)), errorMessage: \(String(describing: errorMessage)))"
+    return "EngineEvent(queueId: \(String(describing: queueId)), status: \(String(describing: status)), playWhenReady: \(String(describing: playWhenReady)), isPlaying: \(String(describing: isPlaying)), index: \(String(describing: index)), itemId: \(String(describing: itemId)), positionMs: \(String(describing: positionMs)), durationMs: \(String(describing: durationMs)), queueLength: \(String(describing: queueLength)), format: \(String(describing: format)), errorMessage: \(String(describing: errorMessage)), skipsUnplayable: \(String(describing: skipsUnplayable)), startCount: \(String(describing: startCount)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), output: \(String(describing: output)))"
+  }
+}
+
+/// The engine's queue as [AudioHostApi.getQueue] reads it back.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct EngineQueue: Hashable, CustomStringConvertible {
+  /// As in [EngineEvent.queueId].
+  var queueId: String? = nil
+  var items: [EngineItem]
+  /// The current entry, null when the queue is empty.
+  var index: Int64? = nil
+  var round: Int64
+  var repeatMode: EngineRepeatMode
+  var gapless: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> EngineQueue? {
+    let queueId: String? = nilOrValue(pigeonVar_list[0])
+    let items = pigeonVar_list[1] as! [EngineItem]
+    let index: Int64? = nilOrValue(pigeonVar_list[2])
+    let round = pigeonVar_list[3] as! Int64
+    let repeatMode = pigeonVar_list[4] as! EngineRepeatMode
+    let gapless = pigeonVar_list[5] as! Bool
+
+    return EngineQueue(
+      queueId: queueId,
+      items: items,
+      index: index,
+      round: round,
+      repeatMode: repeatMode,
+      gapless: gapless
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      queueId,
+      items,
+      index,
+      round,
+      repeatMode,
+      gapless,
+    ]
+  }
+  static func == (lhs: EngineQueue, rhs: EngineQueue) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.items, rhs.items) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.gapless, rhs.gapless)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("EngineQueue")
+    MessagesPigeonInternal.deepHash(value: queueId, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: items, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: index, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: round, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: repeatMode, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: gapless, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "EngineQueue(queueId: \(String(describing: queueId)), items: \(String(describing: items)), index: \(String(describing: index)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), gapless: \(String(describing: gapless)))"
+  }
+}
+
+/// Where one entry's audio starts within a PCM capture.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct PcmCaptureMark: Hashable, CustomStringConvertible {
+  /// [EngineItem.id] of the entry.
+  var itemId: String
+  /// Frames from the start of the capture.
+  var frame: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> PcmCaptureMark? {
+    let itemId = pigeonVar_list[0] as! String
+    let frame = pigeonVar_list[1] as! Int64
+
+    return PcmCaptureMark(
+      itemId: itemId,
+      frame: frame
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      itemId,
+      frame,
+    ]
+  }
+  static func == (lhs: PcmCaptureMark, rhs: PcmCaptureMark) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.frame, rhs.frame)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("PcmCaptureMark")
+    MessagesPigeonInternal.deepHash(value: itemId, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: frame, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "PcmCaptureMark(itemId: \(String(describing: itemId)), frame: \(String(describing: frame)))"
+  }
+}
+
+/// A finished PCM capture (debug builds only, [AudioHostApi.startPcmCapture]).
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct PcmCapture: Hashable, CustomStringConvertible {
+  /// The WAV file written.
+  var path: String
+  var sampleRate: Int64
+  var channelCount: Int64
+  var bitsPerSample: Int64
+  /// IEEE float samples (WAV format 3) rather than integer PCM.
+  var isFloat: Bool
+  var frameCount: Int64
+  /// Where each entry's audio starts in the capture, in order. A join
+  /// between two entries is at the second one's mark.
+  var marks: [PcmCaptureMark]
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> PcmCapture? {
+    let path = pigeonVar_list[0] as! String
+    let sampleRate = pigeonVar_list[1] as! Int64
+    let channelCount = pigeonVar_list[2] as! Int64
+    let bitsPerSample = pigeonVar_list[3] as! Int64
+    let isFloat = pigeonVar_list[4] as! Bool
+    let frameCount = pigeonVar_list[5] as! Int64
+    let marks = pigeonVar_list[6] as! [PcmCaptureMark]
+
+    return PcmCapture(
+      path: path,
+      sampleRate: sampleRate,
+      channelCount: channelCount,
+      bitsPerSample: bitsPerSample,
+      isFloat: isFloat,
+      frameCount: frameCount,
+      marks: marks
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      path,
+      sampleRate,
+      channelCount,
+      bitsPerSample,
+      isFloat,
+      frameCount,
+      marks,
+    ]
+  }
+  static func == (lhs: PcmCapture, rhs: PcmCapture) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.sampleRate, rhs.sampleRate) && MessagesPigeonInternal.deepEquals(lhs.channelCount, rhs.channelCount) && MessagesPigeonInternal.deepEquals(lhs.bitsPerSample, rhs.bitsPerSample) && MessagesPigeonInternal.deepEquals(lhs.isFloat, rhs.isFloat) && MessagesPigeonInternal.deepEquals(lhs.frameCount, rhs.frameCount) && MessagesPigeonInternal.deepEquals(lhs.marks, rhs.marks)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("PcmCapture")
+    MessagesPigeonInternal.deepHash(value: path, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: sampleRate, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: channelCount, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: bitsPerSample, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: isFloat, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: frameCount, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: marks, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "PcmCapture(path: \(String(describing: path)), sampleRate: \(String(describing: sampleRate)), channelCount: \(String(describing: channelCount)), bitsPerSample: \(String(describing: bitsPerSample)), isFloat: \(String(describing: isFloat)), frameCount: \(String(describing: frameCount)), marks: \(String(describing: marks)))"
   }
 }
 
@@ -511,12 +868,32 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
       }
       return nil
     case 130:
-      return EngineItem.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return EngineRepeatMode(rawValue: enumResultAsInt)
+      }
+      return nil
     case 131:
-      return EngineFormat.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return EngineRoute(rawValue: enumResultAsInt)
+      }
+      return nil
     case 132:
-      return EngineEvent.fromList(self.readValue() as! [Any?])
+      return EngineOutput.fromList(self.readValue() as! [Any?])
     case 133:
+      return EngineItem.fromList(self.readValue() as! [Any?])
+    case 134:
+      return EngineFormat.fromList(self.readValue() as! [Any?])
+    case 135:
+      return EngineEvent.fromList(self.readValue() as! [Any?])
+    case 136:
+      return EngineQueue.fromList(self.readValue() as! [Any?])
+    case 137:
+      return PcmCaptureMark.fromList(self.readValue() as! [Any?])
+    case 138:
+      return PcmCapture.fromList(self.readValue() as! [Any?])
+    case 139:
       return SessionInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -529,17 +906,35 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     if let value = value as? EngineStatus {
       super.writeByte(129)
       super.writeValue(value.rawValue)
-    } else if let value = value as? EngineItem {
+    } else if let value = value as? EngineRepeatMode {
       super.writeByte(130)
-      super.writeValue(value.toList())
-    } else if let value = value as? EngineFormat {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? EngineRoute {
       super.writeByte(131)
-      super.writeValue(value.toList())
-    } else if let value = value as? EngineEvent {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? EngineOutput {
       super.writeByte(132)
       super.writeValue(value.toList())
-    } else if let value = value as? SessionInfo {
+    } else if let value = value as? EngineItem {
       super.writeByte(133)
+      super.writeValue(value.toList())
+    } else if let value = value as? EngineFormat {
+      super.writeByte(134)
+      super.writeValue(value.toList())
+    } else if let value = value as? EngineEvent {
+      super.writeByte(135)
+      super.writeValue(value.toList())
+    } else if let value = value as? EngineQueue {
+      super.writeByte(136)
+      super.writeValue(value.toList())
+    } else if let value = value as? PcmCaptureMark {
+      super.writeByte(137)
+      super.writeValue(value.toList())
+    } else if let value = value as? PcmCapture {
+      super.writeByte(138)
+      super.writeValue(value.toList())
+    } else if let value = value as? SessionInfo {
+      super.writeByte(139)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -567,28 +962,84 @@ protocol AudioHostApi {
   /// Replaces the queue with [items], identified by [queueId], and prepares
   /// [startIndex] at [startPositionMs]. The play intent is kept: if playing,
   /// the new queue plays; if paused, it stays paused. An empty list empties
-  /// the queue as [clear] does, but keeps [queueId].
+  /// the queue as [clear] does, but keeps [queueId]. The round goes to 0 and
+  /// any next round is dropped; repeat and gapless are kept.
   func setQueue(queueId: String, items: [EngineItem], startIndex: Int64, startPositionMs: Int64) async throws
   /// Inserts [items] before [index] (index == length appends), into the
-  /// current queue (its queueId is kept).
+  /// current queue (its queueId is kept). The current entry plays on; into
+  /// an empty queue, the first inserted entry is loaded.
   func insert(index: Int64, items: [EngineItem]) async throws
+  /// Removes the entry at [index]. Removing the current entry loads the one
+  /// that takes its place, or ends on the new last entry.
   func remove(index: Int64) async throws
+  /// Moves the entry at [from] so that it ends up at [to]. The current
+  /// entry plays on wherever it moves.
   func move(from: Int64, to: Int64) async throws
   /// Empties the queue, stops, and drops the play intent. The queueId
-  /// becomes null.
+  /// becomes null. Repeat and gapless are kept.
   func clear() async throws
+  /// Reads the queue back: its entries, the current one, the round and the
+  /// modes. The app adopts a queue the Android service kept playing while
+  /// the app was gone with it.
+  func getQueue() async throws -> EngineQueue
+  /// Sets repeat ([EngineRepeatMode], the firmware's rules). Kept across
+  /// setQueue and clear, as the firmware keeps it across `pq_clear`.
+  func setRepeatMode(mode: EngineRepeatMode) async throws
+  /// The order of the next repeat-all round: every [EngineItem.id] of the
+  /// current queue exactly once, the first opening the round. At the wrap
+  /// the engine reorders its queue to it, plays from index 0 (gaplessly
+  /// where it can), counts [EngineEvent.round] up, and the order is used up.
+  /// Null, or none given, wraps in the same order.
+  ///
+  /// The Dart side makes the order (the shuffle rules, among them the
+  /// firmware's "never open a round with the song that just ended") and
+  /// hands it over in advance, so a wrap needs no round trip to Dart, even
+  /// from the lock screen with the Flutter engine gone. Any change to the
+  /// queue (setQueue, insert, remove, move, clear) drops it: give it again
+  /// after one.
+  ///
+  /// [afterRound] is the round the order follows: the engine takes it only
+  /// while its [EngineEvent.round] is still [afterRound], so an order that
+  /// arrives after the wrap it was meant for is never kept for the round
+  /// after that. Throws, keeping no order, with code `stale-round` when the
+  /// round has moved on (the caller makes the next round's order when it
+  /// sees the new round), and with code `bad-round` unless [itemIds] are
+  /// exactly the queue's ids.
+  ///
+  /// A later wrap with no new order keeps the queue's order, which is then
+  /// the last round handed over: with no Dart running (the Flutter engine
+  /// gone for more than one lap) that round is played again, where the
+  /// firmware reshuffles every round. A known difference (decision 0014).
+  func setNextRound(afterRound: Int64, itemIds: [String]?) async throws
+  /// Gapless on (the default, as on the device) or off. Off still moves on
+  /// to the next entry by itself, with an ordinary stop and start between
+  /// the tracks (the firmware's `player_gapless_enabled`).
+  func setGapless(on: Bool) async throws
   func play() async throws
   func pause() async throws
   func seekTo(positionMs: Int64) async throws
   /// Jumps to the start of [index].
   func skipTo(index: Int64) async throws
   func skipToNext() async throws
-  /// After the first three seconds of a track this restarts it; otherwise it
-  /// goes to the previous track (the spec's skip-back rule, the same rule the
-  /// lock screen's previous button follows).
+  /// The skip-back rule, the firmware's `pq_prev` (the same rule the lock
+  /// screen's previous button follows): whole seconds played count, so from
+  /// 4.0 s into the track (floor(position in s) > 3) it restarts the track,
+  /// and before that it goes to the previous entry. On the first entry it
+  /// always restarts, and never wraps to the last, even under repeat all.
+  /// A restart counts a start ([EngineEvent.startCount]).
   func skipToPrevious() async throws
   func getState() async throws -> EngineEvent
   func getSessionInfo() async throws -> SessionInfo
+  /// Debug builds only: writes the PCM the engine renders from now on to a
+  /// WAV file at [path] (a test's temporary file), for at most
+  /// [maxDurationMs] or until [stopPcmCapture]. The samples are the
+  /// engine's own output, decoded and before the system mixer: what the
+  /// gapless join and decode checksum tests compare. A capture already
+  /// running is replaced. In a release build it is compiled out (iOS) or
+  /// inert (Android) and throws (code `unavailable`).
+  func startPcmCapture(path: String, maxDurationMs: Int64) async throws
+  /// Ends the capture and describes the file; null if none was running.
+  func stopPcmCapture() async throws -> PcmCapture?
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -600,7 +1051,8 @@ class AudioHostApiSetup {
     /// Replaces the queue with [items], identified by [queueId], and prepares
     /// [startIndex] at [startPositionMs]. The play intent is kept: if playing,
     /// the new queue plays; if paused, it stays paused. An empty list empties
-    /// the queue as [clear] does, but keeps [queueId].
+    /// the queue as [clear] does, but keeps [queueId]. The round goes to 0 and
+    /// any next round is dropped; repeat and gapless are kept.
     let setQueueChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.setQueue\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       setQueueChannel.setMessageHandler { message, reply in
@@ -622,7 +1074,8 @@ class AudioHostApiSetup {
       setQueueChannel.setMessageHandler(nil)
     }
     /// Inserts [items] before [index] (index == length appends), into the
-    /// current queue (its queueId is kept).
+    /// current queue (its queueId is kept). The current entry plays on; into
+    /// an empty queue, the first inserted entry is loaded.
     let insertChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.insert\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       insertChannel.setMessageHandler { message, reply in
@@ -641,6 +1094,8 @@ class AudioHostApiSetup {
     } else {
       insertChannel.setMessageHandler(nil)
     }
+    /// Removes the entry at [index]. Removing the current entry loads the one
+    /// that takes its place, or ends on the new last entry.
     let removeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.remove\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       removeChannel.setMessageHandler { message, reply in
@@ -658,6 +1113,8 @@ class AudioHostApiSetup {
     } else {
       removeChannel.setMessageHandler(nil)
     }
+    /// Moves the entry at [from] so that it ends up at [to]. The current
+    /// entry plays on wherever it moves.
     let moveChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.move\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       moveChannel.setMessageHandler { message, reply in
@@ -677,7 +1134,7 @@ class AudioHostApiSetup {
       moveChannel.setMessageHandler(nil)
     }
     /// Empties the queue, stops, and drops the play intent. The queueId
-    /// becomes null.
+    /// becomes null. Repeat and gapless are kept.
     let clearChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.clear\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       clearChannel.setMessageHandler { _, reply in
@@ -692,6 +1149,106 @@ class AudioHostApiSetup {
       }
     } else {
       clearChannel.setMessageHandler(nil)
+    }
+    /// Reads the queue back: its entries, the current one, the round and the
+    /// modes. The app adopts a queue the Android service kept playing while
+    /// the app was gone with it.
+    let getQueueChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.getQueue\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      getQueueChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.getQueue()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      getQueueChannel.setMessageHandler(nil)
+    }
+    /// Sets repeat ([EngineRepeatMode], the firmware's rules). Kept across
+    /// setQueue and clear, as the firmware keeps it across `pq_clear`.
+    let setRepeatModeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.setRepeatMode\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setRepeatModeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let modeArg = args[0] as! EngineRepeatMode
+        Task { @MainActor in
+          do {
+            try await api.setRepeatMode(mode: modeArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setRepeatModeChannel.setMessageHandler(nil)
+    }
+    /// The order of the next repeat-all round: every [EngineItem.id] of the
+    /// current queue exactly once, the first opening the round. At the wrap
+    /// the engine reorders its queue to it, plays from index 0 (gaplessly
+    /// where it can), counts [EngineEvent.round] up, and the order is used up.
+    /// Null, or none given, wraps in the same order.
+    ///
+    /// The Dart side makes the order (the shuffle rules, among them the
+    /// firmware's "never open a round with the song that just ended") and
+    /// hands it over in advance, so a wrap needs no round trip to Dart, even
+    /// from the lock screen with the Flutter engine gone. Any change to the
+    /// queue (setQueue, insert, remove, move, clear) drops it: give it again
+    /// after one.
+    ///
+    /// [afterRound] is the round the order follows: the engine takes it only
+    /// while its [EngineEvent.round] is still [afterRound], so an order that
+    /// arrives after the wrap it was meant for is never kept for the round
+    /// after that. Throws, keeping no order, with code `stale-round` when the
+    /// round has moved on (the caller makes the next round's order when it
+    /// sees the new round), and with code `bad-round` unless [itemIds] are
+    /// exactly the queue's ids.
+    ///
+    /// A later wrap with no new order keeps the queue's order, which is then
+    /// the last round handed over: with no Dart running (the Flutter engine
+    /// gone for more than one lap) that round is played again, where the
+    /// firmware reshuffles every round. A known difference (decision 0014).
+    let setNextRoundChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.setNextRound\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setNextRoundChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let afterRoundArg = args[0] as! Int64
+        let itemIdsArg: [String]? = nilOrValue(args[1])
+        Task { @MainActor in
+          do {
+            try await api.setNextRound(afterRound: afterRoundArg, itemIds: itemIdsArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setNextRoundChannel.setMessageHandler(nil)
+    }
+    /// Gapless on (the default, as on the device) or off. Off still moves on
+    /// to the next entry by itself, with an ordinary stop and start between
+    /// the tracks (the firmware's `player_gapless_enabled`).
+    let setGaplessChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.setGapless\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setGaplessChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let onArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.setGapless(on: onArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setGaplessChannel.setMessageHandler(nil)
     }
     let playChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.play\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
@@ -773,9 +1330,12 @@ class AudioHostApiSetup {
     } else {
       skipToNextChannel.setMessageHandler(nil)
     }
-    /// After the first three seconds of a track this restarts it; otherwise it
-    /// goes to the previous track (the spec's skip-back rule, the same rule the
-    /// lock screen's previous button follows).
+    /// The skip-back rule, the firmware's `pq_prev` (the same rule the lock
+    /// screen's previous button follows): whole seconds played count, so from
+    /// 4.0 s into the track (floor(position in s) > 3) it restarts the track,
+    /// and before that it goes to the previous entry. On the first entry it
+    /// always restarts, and never wraps to the last, even under repeat all.
+    /// A restart counts a start ([EngineEvent.startCount]).
     let skipToPreviousChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.skipToPrevious\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       skipToPreviousChannel.setMessageHandler { _, reply in
@@ -820,6 +1380,47 @@ class AudioHostApiSetup {
       }
     } else {
       getSessionInfoChannel.setMessageHandler(nil)
+    }
+    /// Debug builds only: writes the PCM the engine renders from now on to a
+    /// WAV file at [path] (a test's temporary file), for at most
+    /// [maxDurationMs] or until [stopPcmCapture]. The samples are the
+    /// engine's own output, decoded and before the system mixer: what the
+    /// gapless join and decode checksum tests compare. A capture already
+    /// running is replaced. In a release build it is compiled out (iOS) or
+    /// inert (Android) and throws (code `unavailable`).
+    let startPcmCaptureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.startPcmCapture\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startPcmCaptureChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let maxDurationMsArg = args[1] as! Int64
+        Task { @MainActor in
+          do {
+            try await api.startPcmCapture(path: pathArg, maxDurationMs: maxDurationMsArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startPcmCaptureChannel.setMessageHandler(nil)
+    }
+    /// Ends the capture and describes the file; null if none was running.
+    let stopPcmCaptureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.stopPcmCapture\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopPcmCaptureChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.stopPcmCapture()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopPcmCaptureChannel.setMessageHandler(nil)
     }
   }
 }

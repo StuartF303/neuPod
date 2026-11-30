@@ -4,6 +4,7 @@ package net.stuartfraser.neupod.neupod_audio
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -28,6 +29,12 @@ import kotlinx.coroutines.launch
  * The Flutter side of the engine. It holds a MediaController connected to [PlaybackService], so
  * every command goes through the same session the notification and the buttons use, and the
  * player keeps running in the service when the Flutter engine goes away.
+ *
+ * Phase 4 contract (decision 0014): queue editing and [getQueue] are real; repeat, gapless and the
+ * next round are stored here but not yet applied, the route is reported as unknown, and the start
+ * count is kept here, from what this controller sees. The Android engine package moves them into
+ * the service (so the lock screen, Bluetooth and a service with no Flutter engine follow them) and
+ * acts on them: the package README, "Phase 4 contract".
  */
 @OptIn(UnstableApi::class)
 class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
@@ -41,12 +48,32 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
      */
     private var emptyQueueId: String? = null
 
+    /** Stored, not yet applied (phase 4 contract). */
+    private var repeatMode = EngineRepeatMode.OFF
+    private var gapless = true
+    private var nextRound: List<String>? = null
+
+    /**
+     * Track starts this controller has seen ([EngineEvent.startCount]): every media item transition
+     * (a new queue, a skip, an automatic or gapless advance, Media3's own repeat), plus the restarts
+     * of the same item the plugin makes itself. A restart from the lock screen is not seen yet. It
+     * starts again at 0 with each new Flutter engine (a new plugin instance) while the service plays
+     * on, so a consumer must never count a drop as a start.
+     */
+    private var startCount = 0L
+
+    private var debuggable = false
+
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = emit(player)
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) startCount++
+            emit(player)
+        }
     }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val context: Context = binding.applicationContext
+        debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val scope = MainScope().also { scope = it }
         AudioHostApi.setUp(binding.binaryMessenger, this)
         flutterApi = AudioFlutterApi(binding.binaryMessenger)
@@ -93,6 +120,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         startPositionMs: Long,
     ) {
         val c = controller()
+        nextRound = null
         if (items.isEmpty()) {
             clear()
             emptyQueueId = queueId
@@ -107,6 +135,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     override suspend fun insert(index: Long, items: List<EngineItem>) {
         val c = controller()
         val queueId = queueIdOf(c)
+        nextRound = null
         c.addMediaItems(index.toInt(), items.map { toMediaItem(it, queueId) })
     }
 
@@ -114,17 +143,21 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         val c = controller()
         // Removing the last item empties the queue: keep its id, as iOS does.
         if (c.mediaItemCount == 1) emptyQueueId = queueIdOf(c)
+        nextRound = null
         c.removeMediaItem(index.toInt())
     }
 
     override suspend fun move(from: Long, to: Long) {
-        controller().moveMediaItem(from.toInt(), to.toInt())
+        val c = controller()
+        nextRound = null
+        c.moveMediaItem(from.toInt(), to.toInt())
     }
 
     /** Empties the queue and drops the play intent, as on iOS (ExoPlayer's stop() keeps it). */
     override suspend fun clear() {
         val c = controller()
         emptyQueueId = null
+        nextRound = null
         c.pause()
         c.stop()
         c.clearMediaItems()
@@ -135,9 +168,15 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         if (c.mediaItemCount == 0) return
         when (c.playbackState) {
             // After an error the player is idle; preparing again retries the current item.
-            Player.STATE_IDLE -> c.prepare()
+            Player.STATE_IDLE -> {
+                startCount++
+                c.prepare()
+            }
             // Play after the end starts the last track again.
-            Player.STATE_ENDED -> c.seekTo(c.currentMediaItemIndex, 0)
+            Player.STATE_ENDED -> {
+                startCount++
+                c.seekTo(c.currentMediaItemIndex, 0)
+            }
         }
         c.play()
     }
@@ -152,6 +191,8 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
 
     override suspend fun skipTo(index: Long) {
         val c = controller()
+        // The same entry again is a start with no media item transition.
+        if (index.toInt() == c.currentMediaItemIndex) startCount++
         c.seekTo(index.toInt(), 0)
         if (c.playbackState == Player.STATE_IDLE) c.prepare()
     }
@@ -164,11 +205,64 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
 
     override suspend fun skipToPrevious() {
         val c = controller()
+        val before = c.currentMediaItemIndex
         c.seekToPrevious()
+        // A restart (after three seconds, or on the first entry) has no media item transition.
+        if (c.currentMediaItemIndex == before) {
+            startCount++
+            emit(c)
+        }
         if (c.playbackState == Player.STATE_IDLE) c.prepare()
     }
 
     override suspend fun getState(): EngineEvent = snapshot(controller())
+
+    override suspend fun getQueue(): EngineQueue {
+        val c = controller()
+        val count = c.mediaItemCount
+        return EngineQueue(
+            queueId = queueIdOf(c),
+            items = (0 until count).map { toEngineItem(c.getMediaItemAt(it)) },
+            index = if (count > 0) c.currentMediaItemIndex.toLong() else null,
+            round = 0,
+            repeatMode = repeatMode,
+            gapless = gapless,
+        )
+    }
+
+    override suspend fun setRepeatMode(mode: EngineRepeatMode) {
+        val c = controller()
+        if (mode == repeatMode) return
+        repeatMode = mode
+        emit(c)
+    }
+
+    override suspend fun setNextRound(afterRound: Long, itemIds: List<String>?) {
+        val c = controller()
+        // No wrap yet (phase 4 contract stub): the round is always 0.
+        if (afterRound != 0L) throw FlutterError("stale-round", "The round has moved on; give the next one", null)
+        if (itemIds == null) {
+            nextRound = null
+            return
+        }
+        val ids = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
+        if (itemIds.size != ids.size || itemIds.toSet() != ids.toSet() || itemIds.toSet().size != ids.size) {
+            throw FlutterError("bad-round", "The next round must list every entry of the queue once", null)
+        }
+        nextRound = itemIds
+    }
+
+    override suspend fun setGapless(on: Boolean) {
+        gapless = on
+    }
+
+    /** Debug builds only. Phase 4 contract stub: the capture is the Android engine package's. */
+    override suspend fun startPcmCapture(path: String, maxDurationMs: Long) {
+        if (!debuggable) throw FlutterError("unavailable", "PCM capture is debug-only", null)
+        throw FlutterError("unimplemented", "PCM capture is not built yet", null)
+    }
+
+    override suspend fun stopPcmCapture(): PcmCapture? = null
 
     override suspend fun getSessionInfo(): SessionInfo {
         val c = controller()
@@ -194,7 +288,12 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     private fun toMediaItem(item: EngineItem, queueId: String?): MediaItem {
         val uri = Uri.parse(item.uri)
         val metadata = MediaMetadata.Builder()
-            .setExtras(Bundle().apply { putString(QUEUE_ID, queueId) })
+            .setExtras(
+                Bundle().apply {
+                    putString(QUEUE_ID, queueId)
+                    putString(TRACK_ID, item.trackId)
+                },
+            )
             .setTitle(item.title)
             .setArtist(item.artist)
             .setAlbumTitle(item.album)
@@ -210,6 +309,21 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    /** An item back as Dart gave it; the URI rides in the request metadata (see [toMediaItem]). */
+    private fun toEngineItem(m: MediaItem): EngineItem {
+        val metadata = m.mediaMetadata
+        return EngineItem(
+            id = m.mediaId,
+            uri = (m.requestMetadata.mediaUri ?: m.localConfiguration?.uri)?.toString() ?: "",
+            trackId = metadata.extras?.getString(TRACK_ID),
+            title = metadata.title?.toString(),
+            artist = metadata.artist?.toString(),
+            album = metadata.albumTitle?.toString(),
+            artUri = metadata.artworkUri?.toString(),
+            durationMs = metadata.durationMs,
+        )
     }
 
     private fun snapshot(p: Player): EngineEvent {
@@ -233,6 +347,13 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
             queueLength = p.mediaItemCount.toLong(),
             format = audioFormat(p),
             errorMessage = p.playerError?.let { "${it.errorCodeName}: ${it.message}" },
+            // Not applied here yet (phase 4 contract stub): the Dart player's interim skip acts.
+            skipsUnplayable = false,
+            startCount = startCount,
+            round = 0,
+            repeatMode = repeatMode,
+            // Not reported yet (phase 4 contract).
+            output = EngineOutput(route = EngineRoute.UNKNOWN),
         )
     }
 
@@ -267,5 +388,6 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
 
     private companion object {
         const val QUEUE_ID = "net.stuartfraser.neupod.queueId"
+        const val TRACK_ID = "net.stuartfraser.neupod.trackId"
     }
 }

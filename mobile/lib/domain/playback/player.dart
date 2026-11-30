@@ -6,8 +6,12 @@ import 'package:neupod/domain/playback/queue_item.dart';
 /// The player port (decision 0006): implemented by the audio layer, faked in
 /// tests, read by the UI through `playerStateProvider`.
 ///
-/// Shuffle and repeat are domain rules applied to the queue before it is set
-/// (decision 0001); the player plays the queue in the order given.
+/// The player plays the queue in the order given: the shuffle order is a
+/// domain rule applied before the queue is set (decision 0001). Repeat and
+/// gapless are applied by the engine, so the lock screen's Next, the end of
+/// a track and a repeat-all wrap follow them without Dart; a shuffled
+/// round's order is handed over ahead of the wrap with [setNextRound]
+/// (decision 0014).
 abstract interface class Player {
   /// The latest snapshot.
   PlayerState get state;
@@ -21,12 +25,57 @@ abstract interface class Player {
   });
 
   /// Replaces the queue and loads [startIndex] at [startPosition]. Playback
-  /// continues if it was playing; otherwise call [play].
+  /// continues if it was playing; otherwise call [play]. Any next round
+  /// ([setNextRound]) is dropped; repeat and gapless are kept.
   Future<void> setQueue(
     List<QueueItem> items, {
     int startIndex = 0,
     Duration startPosition = Duration.zero,
   });
+
+  /// Inserts [items] before queue entry [index] (the queue's length
+  /// appends): Play Next and Add to Queue. The current entry plays on; into
+  /// an empty queue the first inserted entry is loaded.
+  Future<void> insert(int index, List<QueueItem> items);
+
+  /// Removes queue entry [index]. Removing the current entry loads the one
+  /// that takes its place, or ends on the new last entry.
+  Future<void> removeAt(int index);
+
+  /// Moves queue entry [from] so that it ends up at [to]. The current entry
+  /// plays on wherever it moves.
+  Future<void> move(int from, int to);
+
+  /// Empties the queue and stops.
+  Future<void> clear();
+
+  /// Repeat, applied by the engine with the firmware's rules: repeat one
+  /// replays only a track that ends by itself (Next still moves on); repeat
+  /// all wraps at the end, Next on the last entry too.
+  Future<void> setRepeatMode(RepeatMode mode);
+
+  /// The order of the next repeat-all round, made by the shuffle rules
+  /// ahead of the wrap: [order] lists every index of the current queue once,
+  /// the first opening the round. At the wrap the queue takes that order.
+  /// Null wraps in the same order (shuffle off). Any queue change drops it:
+  /// give it again after one, and after every change of
+  /// [PlayerState.round].
+  ///
+  /// True when the engine took it for the wrap out of the current round;
+  /// false when that wrap already happened, or the queue was edited while
+  /// the call was in flight (give a new order: for the following round once
+  /// [PlayerState.round] has moved, or for the edited queue). Throws [ArgumentError] if
+  /// [order] is not a permutation of the queue's indexes.
+  Future<bool> setNextRound(List<int>? order);
+
+  /// Gapless on (the default) or off. Off still moves on by itself, with an
+  /// ordinary stop and start between tracks. Shown in [PlayerState.gapless].
+  Future<void> setGapless(bool on);
+
+  /// Takes over the queue the engine is already playing (one the Android
+  /// service kept alive while the app was gone), so it becomes this
+  /// player's queue. False, and nothing changes, when the engine has none.
+  Future<bool> adoptQueue();
 
   Future<void> play();
 
@@ -39,8 +88,10 @@ abstract interface class Player {
 
   Future<void> skipToNext();
 
-  /// Restarts the track after its first three seconds, otherwise goes to the
-  /// previous track (the spec's skip-back rule).
+  /// The skip-back rule (`pq_prev`): from 4.0 s into the track (whole
+  /// seconds played > 3) it restarts the track, before that it goes to the
+  /// previous one; on the first entry it restarts and never wraps, even
+  /// under repeat all.
   Future<void> skipToPrevious();
 
   /// What the lock screen and notification show now.

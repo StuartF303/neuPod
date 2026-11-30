@@ -5,17 +5,21 @@ import QuartzCore
 
 /// The iOS player (decision 0001): one AVAudioEngine with one AVAudioPlayerNode.
 ///
-/// The current track and the next are scheduled back to back on the node as
-/// segments of their AVAudioFiles, so the join between them is sample-accurate
-/// when they share a processing format (sample rate and channel count). When
-/// the next track's format differs, it is not pre-scheduled: the engine is
-/// reconnected at the join, which can leave a short gap (decision 0001, mixed
-/// sample rates; measured in phase 4).
+/// The current track and the next are scheduled back to back on the node by
+/// their track sources (TrackSource.swift), so the join between them is
+/// sample-accurate when they share a processing format (sample rate and
+/// channel count). When the next track's format differs, it is not
+/// pre-scheduled: the engine is reconnected at the join, which can leave a
+/// short gap (decision 0001, mixed sample rates; measured in phase 4).
 ///
-/// Ogg Opus and Vorbis are not opened here yet: they need the bundled Xiph
-/// decoders (owner decision 5, phase 4), which will feed PCM buffers to the
-/// same node through `scheduleBuffer`. Today such a file fails to open and is
-/// reported as unplayable.
+/// Ogg Opus and Vorbis are not opened yet: they need the bundled Xiph
+/// decoders (owner decision 5, phase 4), a [TrackSource] of their own. Today
+/// such a file fails to open and is reported as unplayable.
+///
+/// The phase 4 contract (decision 0014): repeat, gapless and the next
+/// round are stored and reported but not yet acted on, the route is
+/// reported as unknown, and the start count moves on every track start.
+/// What the engine package fills in is listed in the package README.
 ///
 /// All state is main-actor isolated; the node's completion callbacks hop back
 /// to the main actor and are matched by `generation` so callbacks from
@@ -29,7 +33,26 @@ final class AudioEngine {
   private(set) var status: EngineStatus = .idle
   private(set) var playWhenReady = false
   private(set) var errorMessage: String?
-  private(set) var currentFile: AVAudioFile?
+  private(set) var currentSource: TrackSource?
+
+  /// Repeat (EngineRepeatMode). Stored and reported; not yet applied.
+  private(set) var repeatMode: EngineRepeatMode = .off
+
+  /// Gapless on or off. Stored; not yet applied (the next track is always
+  /// pre-scheduled when it can be).
+  private(set) var gapless = true
+
+  /// The entry ids of the next repeat-all round; nil for the same order.
+  /// Dropped by every queue change. Not yet applied (no wrap yet).
+  private(set) var nextRound: [String]?
+
+  /// Repeat-all wraps of the current queue (EngineEvent.round).
+  private(set) var round = 0
+
+  /// Track starts (EngineEvent.startCount): counted by every command or
+  /// advance that starts an entry, never by `load` itself, which also
+  /// serves seeks and reschedules.
+  private(set) var startCount = 0
 
   /// The id of the setQueue call that made the queue; null after clear().
   private(set) var queueId: String?
@@ -44,7 +67,7 @@ final class AudioEngine {
   /// A scheduled stretch of one file, in the node's timeline.
   private struct Segment {
     let id: String
-    let file: AVAudioFile
+    let source: TrackSource
     let startFrame: AVAudioFramePosition
     let frameCount: AVAudioFrameCount
     let timelineStart: AVAudioFramePosition
@@ -135,8 +158,8 @@ final class AudioEngine {
   var currentItem: EngineItem? { index.map { items[$0] } }
 
   var durationMs: Int64? {
-    if let file = currentFile {
-      return Int64(Double(file.length) * 1000 / file.processingFormat.sampleRate)
+    if let source = currentSource {
+      return Int64(Double(source.length) * 1000 / source.processingFormat.sampleRate)
     }
     return currentItem?.durationMs
   }
@@ -156,7 +179,7 @@ final class AudioEngine {
         max(playerTime.sampleTime - segment.timelineStart, 0),
         AVAudioFramePosition(segment.frameCount))
       let frame = segment.startFrame + played
-      return Int64(Double(frame) * 1000 / segment.file.processingFormat.sampleRate)
+      return Int64(Double(frame) * 1000 / segment.source.processingFormat.sampleRate)
     }
     if let anchorTime {
       let ms = anchorMs + Int64((CACurrentMediaTime() - anchorTime) * 1000)
@@ -165,29 +188,7 @@ final class AudioEngine {
     return heldPositionMs
   }
 
-  var format: EngineFormat? {
-    guard let file = currentFile else { return nil }
-    let description = file.fileFormat.streamDescription.pointee
-    let codec: String
-    var bits: Int64? = nil
-    switch description.mFormatID {
-    case kAudioFormatFLAC, kAudioFormatAppleLossless:
-      codec = description.mFormatID == kAudioFormatFLAC ? "flac" : "alac"
-      // Both formats carry the source bit depth in the flags (kAppleLosslessFormatFlag_*).
-      bits = [1: 16, 2: 20, 3: 24, 4: 32][description.mFormatFlags]
-    case kAudioFormatMPEGLayer3: codec = "mp3"
-    case kAudioFormatMPEG4AAC: codec = "aac"
-    case kAudioFormatLinearPCM:
-      codec = "pcm"
-      bits = Int64(description.mBitsPerChannel)
-    default: codec = fourCC(description.mFormatID)
-    }
-    return EngineFormat(
-      codec: codec,
-      sampleRate: Int64(file.fileFormat.sampleRate),
-      channelCount: Int64(file.fileFormat.channelCount),
-      bitsPerSample: bits)
-  }
+  var format: EngineFormat? { currentSource?.format }
 
   // MARK: - Queue
 
@@ -200,12 +201,17 @@ final class AudioEngine {
       return
     }
     self.queueId = queueId
+    round = 0
+    nextRound = nil
+    startCount += 1
     load(min(max(startIndex, 0), items.count - 1), positionMs: startPositionMs)
   }
 
   func insert(_ newItems: [EngineItem], at index: Int) {
     items.insert(contentsOf: newItems, at: min(max(index, 0), items.count))
+    nextRound = nil
     if currentId == nil, !items.isEmpty {
+      startCount += 1
       load(0, positionMs: 0)
     } else {
       queueChanged()
@@ -217,13 +223,15 @@ final class AudioEngine {
     let removingCurrent = items[index].id == currentId
     let oldIndex = self.index
     items.remove(at: index)
+    nextRound = nil
     if removingCurrent, let oldIndex {
       if oldIndex < items.count {
+        startCount += 1
         load(oldIndex, positionMs: 0)
       } else if let last = items.last {
         // The current track was the last: end on the new last track.
         currentId = last.id
-        currentFile = nil
+        currentSource = nil
         clearPlayback(status: .ended)
       } else {
         clearPlayback(status: .idle)
@@ -236,13 +244,45 @@ final class AudioEngine {
   func move(from: Int, to: Int) {
     guard items.indices.contains(from), items.indices.contains(to) else { return }
     items.insert(items.remove(at: from), at: to)
+    nextRound = nil
     queueChanged()
   }
 
   func clear() {
     items = []
     queueId = nil
+    round = 0
+    nextRound = nil
     clearPlayback(status: .idle)
+  }
+
+  // MARK: - Modes (phase 4 contract: stored, not yet applied)
+
+  func setRepeatMode(_ mode: EngineRepeatMode) {
+    guard mode != repeatMode else { return }
+    repeatMode = mode
+    notify()
+  }
+
+  func setGapless(_ on: Bool) { gapless = on }
+
+  /// `PLAY_QUEUE_RESTART_S` (app/include/play_queue.h).
+  static let restartAfterWholeSeconds: Int64 = 3
+
+  enum RoundError: Error { case notThisQueue, stale }
+
+  /// Keeps the next round's order: exactly the queue's entry ids, each once,
+  /// for the wrap out of round [afterRound] only.
+  func setNextRound(afterRound: Int, _ ids: [String]?) throws {
+    guard afterRound == round else { throw RoundError.stale }
+    guard let ids else {
+      nextRound = nil
+      return
+    }
+    guard ids.count == items.count, Set(ids) == Set(items.map(\.id)),
+      Set(ids).count == ids.count
+    else { throw RoundError.notThisQueue }
+    nextRound = ids
   }
 
   // MARK: - Transport
@@ -253,6 +293,7 @@ final class AudioEngine {
     switch status {
     case .ended, .idle:
       // After the end, play starts the last track again; after an error it retries.
+      startCount += 1
       load(index, positionMs: status == .ended ? 0 : heldPositionMs)
     case .ready where needsReload:
       // The engine was stopped under the node: reschedule from where it was.
@@ -282,19 +323,25 @@ final class AudioEngine {
 
   func skip(to index: Int) {
     guard items.indices.contains(index) else { return }
+    startCount += 1
     load(index, positionMs: 0)
   }
 
   func skipToNext() {
     guard let index, index + 1 < items.count else { return }
+    startCount += 1
     load(index + 1, positionMs: 0)
   }
 
-  /// The skip-back rule: after three seconds restart the track, otherwise go
-  /// to the previous one (the first track restarts).
+  /// The skip-back rule, the firmware's `pq_prev`: whole seconds played
+  /// count, so from 4.0 s (floor(position s) > 3) restart the track,
+  /// otherwise go to the previous one. The first track restarts, and never
+  /// wraps to the last, even under repeat all.
   func skipToPrevious() {
     guard let index else { return }
-    if positionMs > 3000 || index == 0 {
+    // A restart is a new start too (the firmware's begin_track "restart").
+    startCount += 1
+    if positionMs / 1000 > Self.restartAfterWholeSeconds || index == 0 {
       load(index, positionMs: 0)
     } else {
       load(index - 1, positionMs: 0)
@@ -313,29 +360,29 @@ final class AudioEngine {
     needsReload = false
     anchorTime = nil
     heldPositionMs = max(positionMs, 0)
-    let file: AVAudioFile
+    let source: TrackSource
     do {
-      file = try open(item)
+      source = try open(item)
     } catch {
-      currentFile = nil
+      currentSource = nil
       status = .idle
       errorMessage = error.localizedDescription
       notify()
       return
     }
-    currentFile = file
-    connect(file.processingFormat)
-    let rate = file.processingFormat.sampleRate
-    let start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), file.length)
+    currentSource = source
+    connect(source.processingFormat)
+    let rate = source.processingFormat.sampleRate
+    let start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), source.length)
     heldPositionMs = Int64(Double(start) * 1000 / rate)
-    schedule(id: item.id, file: file, from: start)
+    schedule(id: item.id, source: source, from: start)
     scheduleNext()
     status = .ready
     if playWhenReady { startRendering() }
     notify()
   }
 
-  private func open(_ item: EngineItem) throws -> AVAudioFile {
+  private func open(_ item: EngineItem) throws -> TrackSource {
     guard let url = URL(string: item.uri), url.isFileURL else {
       throw NSError(
         domain: "neupod_audio", code: 1,
@@ -347,13 +394,13 @@ final class AudioEngine {
     guard LocalFile.isOnDevice(url) else { throw LocalFile.notDownloadedError(url) }
     // The root is kept accessible by neupod_storage (decision 0004); the audio
     // engine never starts or stops security-scoped access itself.
-    return try AVAudioFile(forReading: url)
+    return try TrackSources.open(url)
   }
 
-  private func schedule(id: String, file: AVAudioFile, from start: AVAudioFramePosition) {
-    let count = AVAudioFrameCount(clamping: max(file.length - start, 0))
+  private func schedule(id: String, source: TrackSource, from start: AVAudioFramePosition) {
+    let count = AVAudioFrameCount(clamping: max(source.length - start, 0))
     let segment = Segment(
-      id: id, file: file, startFrame: start, frameCount: count, timelineStart: timelineEnd)
+      id: id, source: source, startFrame: start, frameCount: count, timelineStart: timelineEnd)
     timelineEnd += AVAudioFramePosition(count)
     scheduled.append(segment)
     let generation = self.generation
@@ -364,10 +411,7 @@ final class AudioEngine {
       }
       return
     }
-    node.scheduleSegment(
-      file, startingFrame: start, frameCount: count, at: nil,
-      completionCallbackType: .dataPlayedBack
-    ) { [weak self] _ in
+    source.schedule(on: node, from: start, frameCount: count) { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated { self?.segmentFinished(generation: generation, id: id) }
       }
@@ -380,9 +424,9 @@ final class AudioEngine {
       let connectedFormat
     else { return }
     let next = items[index + 1]
-    guard let file = try? open(next) else { return }  // reported when it becomes current
-    guard sameStream(file.processingFormat, connectedFormat) else { return }
-    schedule(id: next.id, file: file, from: 0)
+    guard let source = try? open(next) else { return }  // reported when it becomes current
+    guard sameStream(source.processingFormat, connectedFormat) else { return }
+    schedule(id: next.id, source: source, from: 0)
   }
 
   private func segmentFinished(generation: Int, id: String) {
@@ -391,13 +435,15 @@ final class AudioEngine {
     if let next = scheduled.first, items.contains(where: { $0.id == next.id }) {
       // The pre-scheduled next track is already playing: a gapless join.
       currentId = next.id
-      currentFile = next.file
+      currentSource = next.source
+      startCount += 1
       heldPositionMs = 0
       setAnchor(0)
       scheduleNext()
       notify()
     } else if let index, index + 1 < items.count {
       // Not pre-scheduled (a different format, or the queue changed): load it.
+      startCount += 1
       load(index + 1, positionMs: 0)
     } else {
       heldPositionMs = durationMs ?? heldPositionMs
@@ -442,7 +488,7 @@ final class AudioEngine {
     anchorTime = nil
     needsReload = false
     currentId = status == .idle ? nil : currentId
-    currentFile = status == .idle ? nil : currentFile
+    currentSource = status == .idle ? nil : currentSource
     heldPositionMs = status == .idle ? 0 : (durationMs ?? 0)
     errorMessage = nil
     self.status = status
@@ -591,9 +637,4 @@ final class AudioEngine {
   }
 
   private func notify() { onChange?() }
-}
-
-private func fourCC(_ code: AudioFormatID) -> String {
-  let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }
-  return String(bytes: bytes, encoding: .ascii)?.trimmingCharacters(in: .whitespaces) ?? "\(code)"
 }
