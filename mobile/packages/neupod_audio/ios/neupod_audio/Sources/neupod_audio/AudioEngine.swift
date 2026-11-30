@@ -287,6 +287,7 @@ final class AudioEngine {
   }
 
   func insert(_ newItems: [EngineItem], at index: Int) {
+    settle()
     items.insert(contentsOf: newItems, at: min(max(index, 0), items.count))
     nextRound = nil
     if currentId == nil, !items.isEmpty {
@@ -298,6 +299,7 @@ final class AudioEngine {
   }
 
   func remove(at index: Int) {
+    settle()
     guard items.indices.contains(index) else { return }
     let removingCurrent = items[index].id == currentId
     let oldIndex = self.index
@@ -321,6 +323,7 @@ final class AudioEngine {
   }
 
   func move(from: Int, to: Int) {
+    settle()
     guard items.indices.contains(from), items.indices.contains(to) else { return }
     items.insert(items.remove(at: from), at: to)
     nextRound = nil
@@ -341,12 +344,14 @@ final class AudioEngine {
   /// step, and an entry that failed after the queue reached it by itself
   /// may now be skipped (repeat all), as the firmware's next poll would.
   func setRepeatMode(_ mode: EngineRepeatMode) {
+    settle()
     guard mode != repeatMode else { return }
     repeatMode = mode
     queueChanged()
   }
 
   func setGapless(_ on: Bool) {
+    settle()
     guard on != gapless else { return }
     gapless = on
     queueChanged()
@@ -360,6 +365,7 @@ final class AudioEngine {
   /// Keeps the next round's order: exactly the queue's entry ids, each once,
   /// for the wrap out of round [afterRound] only.
   func setNextRound(afterRound: Int, _ ids: [String]?) throws {
+    settle()
     guard afterRound == round else { throw RoundError.stale }
     guard let ids else {
       nextRound = nil
@@ -377,6 +383,7 @@ final class AudioEngine {
   // MARK: - Transport
 
   func play() {
+    settle()
     guard let index else { return }
     playWhenReady = true
     switch status {
@@ -397,6 +404,7 @@ final class AudioEngine {
   }
 
   func pause() {
+    settle()
     guard playWhenReady else { return }
     heldPositionMs = positionMs
     playWhenReady = false
@@ -410,12 +418,14 @@ final class AudioEngine {
   }
 
   func seek(toMs positionMs: Int64) {
+    settle()
     // A failed entry refuses the seek, as `player_seek` does.
     guard let index, !openFailed else { return }
     load(index, positionMs: positionMs)
   }
 
   func skip(to index: Int) {
+    settle()
     guard items.indices.contains(index) else { return }
     startCount += 1
     load(index, positionMs: 0, automatic: false)
@@ -425,6 +435,7 @@ final class AudioEngine {
   /// under repeat all the wrap, otherwise stop (idle, the queue and the
   /// index kept, no error, the play intent dropped).
   func skipToNext() {
+    settle()
     guard let index else { return }
     guard let follow = nextMove(from: index) else {
       stopAtEnd()
@@ -439,6 +450,7 @@ final class AudioEngine {
   /// otherwise go to the previous one. The first track restarts, and never
   /// wraps to the last, even under repeat all.
   func skipToPrevious() {
+    settle()
     guard let index else { return }
     // A restart is a new start too (the firmware's begin_track "restart").
     startCount += 1
@@ -571,6 +583,12 @@ final class AudioEngine {
         openFailed = true
         status = .idle
         errorMessage = error.localizedDescription
+        // Nothing to play: stop, as the firmware does on an error. A retry
+        // or a skip starts the engine and activates the session again
+        // (startRendering).
+        anchorTime = nil
+        engine.stop()
+        deactivateSession()
         notify()
         return
       }
@@ -663,17 +681,7 @@ final class AudioEngine {
     #endif
     scheduled.removeFirst()
     if let next = scheduled.first, items.contains(where: { $0.id == next.id }) {
-      // The pre-scheduled entry is already playing: a gapless join (an
-      // advance, a repeat-one restart, or a wrap).
-      if next.kind == .wrap { _ = take(.wrap(next.id)) }
-      currentId = next.id
-      currentSource = next.source
-      automatic = true
-      skips = 0
-      startCount += 1
-      heldPositionMs = 0
-      setAnchor(0)
-      scheduleNext()
+      completeJoin(to: next)
       notify()
     } else if let follow = autoMove() {
       // Not pre-scheduled (gapless off, a different format, or the queue
@@ -686,8 +694,11 @@ final class AudioEngine {
       status = .ended
       node.stop()
       #if DEBUG
-        // A capture keeps the engine running until it stops, so the tap
-        // still delivers the last buffers rendered (stopPcmCapture).
+        // Debug builds, while a PCM capture runs: the engine is left
+        // running (rendering silence) at the end of the queue, because the
+        // tap delivers its buffers a little after they are rendered and
+        // stopping the engine now would lose the last of them. The capture
+        // stops it once it has drained (stopPcmCapture, stopEngineIfEnded).
         if recorder != nil {
           notify()
           return
@@ -697,6 +708,46 @@ final class AudioEngine {
       deactivateSession()
       notify()
     }
+  }
+
+  /// The pre-scheduled entry [next] is already playing: a gapless join (an
+  /// advance, a repeat-one restart, or a wrap). The finished segment has
+  /// been removed from [scheduled].
+  private func completeJoin(to next: Segment) {
+    if next.kind == .wrap { _ = take(.wrap(next.id)) }
+    currentId = next.id
+    currentSource = next.source
+    automatic = true
+    skips = 0
+    startCount += 1
+    heldPositionMs = 0
+    setAnchor(0)
+    scheduleNext()
+  }
+
+  /// Settles a gapless join the node has already made before a command acts,
+  /// as the firmware's `service()` does first in `player_next`, `player_prev`
+  /// and `player_seek` (app/runtime/player.c). The completion callback
+  /// (`.dataPlayedBack`) reaches the main actor a little after the next
+  /// segment is sounding; without this, a command in that gap would act on
+  /// the entry that has just ended (Next restarting the new one, a seek
+  /// landing in the old one, repeat one reloading the old one). The late
+  /// callback then finds its segment gone and is ignored.
+  private func settle() {
+    guard status == .ready, !needsReload, scheduled.count > 1, engine.isRunning, node.isPlaying,
+      let renderTime = node.lastRenderTime,
+      let playerTime = node.playerTime(forNodeTime: renderTime)
+    else { return }
+    let current = scheduled[0]
+    guard playerTime.sampleTime >= current.timelineStart + AVAudioFramePosition(current.frameCount)
+    else { return }
+    #if DEBUG
+      recorder?.noteOffset(node: node)
+    #endif
+    scheduled.removeFirst()
+    let next = scheduled[0]
+    guard items.contains(where: { $0.id == next.id }) else { return }
+    completeJoin(to: next)
   }
 
   /// Keeps the pre-scheduled segment in step with an edited queue or a
@@ -826,7 +877,12 @@ final class AudioEngine {
   /// long as `currentRoute` already shows the new route when the first one
   /// runs.
   private func engineConfigurationChanged() {
-    guard status == .ready, index != nil else { return }
+    // The session's rate may have changed: an event carries the new one
+    // (RouteMonitor reads it afresh), even with nothing playing.
+    guard status == .ready, index != nil else {
+      notify()
+      return
+    }
     heldPositionMs = positionMs
     anchorTime = nil
     connectedFormat = nil
@@ -876,7 +932,9 @@ final class AudioEngine {
   /// the next play reloads from here. Resuming on its own when the
   /// interruption ends is phase 4.
   private func interrupted() {
-    // Even when paused: the system stops the engine either way.
+    // Even when paused: the system stops the engine either way, and the
+    // session is no longer active (no achieved rate is reported).
+    sessionActive = false
     heldPositionMs = positionMs
     anchorTime = nil
     playWhenReady = false

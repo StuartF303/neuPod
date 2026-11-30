@@ -66,8 +66,11 @@
       self.path = path
       // Only into the app's own temporary folder (a test's file), never
       // anywhere else, a music folder least of all (the read-only guard).
-      let url = URL(fileURLWithPath: path).standardizedFileURL
-      let temp = URL(fileURLWithPath: NSTemporaryDirectory()).standardizedFileURL
+      // Symlinks resolved on both sides (/var is /private/var on iOS), so
+      // neither a link out of the folder nor the system's own spelling of
+      // it decides the check.
+      let url = Self.resolved(URL(fileURLWithPath: path))
+      let temp = Self.resolved(URL(fileURLWithPath: NSTemporaryDirectory()))
       guard url.path.hasPrefix(temp.path + "/") else {
         throw NSError(
           domain: "neupod_audio", code: 3,
@@ -142,6 +145,11 @@
     /// Main thread.
     func finish(drain: Bool) -> PcmCapture {
       if drain {
+        // A debug-only busy wait on the main thread, bounded at one second:
+        // the tap's blocks run on the engine's own messenger queue, not the
+        // main thread, so they keep arriving while this polls. Two more
+        // buffers after the call means every buffer rendered before it has
+        // been written (they are delivered in order).
         lock.lock()
         let target = buffers + 2
         lock.unlock()
@@ -266,6 +274,21 @@
       }
       handle.write(data)
       frames += count
+    }
+
+    /// [url] standardized, with every symlink in the part of it that exists
+    /// resolved (`resolvingSymlinksInPath` leaves a path that does not exist
+    /// yet, such as a capture's new file, as it is).
+    private static func resolved(_ url: URL) -> URL {
+      var existing = url.standardizedFileURL
+      var rest: [String] = []
+      while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+        rest.insert(existing.lastPathComponent, at: 0)
+        existing.deleteLastPathComponent()
+      }
+      var out = existing.resolvingSymlinksInPath()
+      for component in rest { out.appendPathComponent(component) }
+      return out
     }
 
     /// A canonical 44-byte WAV header for IEEE float (format 3), 32 bits.

@@ -113,8 +113,11 @@ void main() {
       );
       expect(again.index, 0);
       expect(again.round, 0);
-      // Let the third play reach the capture.
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      // Pause at once, early in the third play (each is 0.3 s): the count is
+      // then exactly two restarts, one start each.
+      await audio.pause();
+      expect((await audio.getState()).startCount, first.startCount + 2);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     } finally {
       cap = await audio.stopPcmCapture();
     }
@@ -129,7 +132,9 @@ void main() {
     expect(cap.isFloat, isTrue);
     expect(cap.bitsPerSample, 32);
     expect(cap.sampleRate, _rate);
-    expect(marks.length, greaterThanOrEqualTo(3));
+    // Three plays reached the capture (the first and two restarts), and
+    // nothing after the pause.
+    expect(marks.length, 3);
     final length = marks[1].frame - marks[0].frame;
     expect(length, greaterThan(0));
     expect(
@@ -238,7 +243,8 @@ void main() {
       (e) => e.round == 1 && e.index == 0 && e.errorMessage == null,
       reason: 'skipped by the wrap',
     );
-    expect(skipped.startCount, greaterThan(failed.startCount));
+    // One start: the skip into the next round, which opens on entry 0.
+    expect(skipped.startCount, failed.startCount + 1);
   });
 
   testWidgets('the output names the route and the achieved rate', (

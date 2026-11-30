@@ -257,5 +257,9 @@ void main() {
       reason: 'the error on the chosen entry',
     );
     expect(failed.isPlaying, isFalse);
+    // And it stays failed: no skip comes later.
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(player.state.index, 0, reason: 'a chosen entry is not skipped');
+    expect(player.state.error, isNotNull, reason: 'the error stays');
   });
 }
