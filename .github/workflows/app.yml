@@ -123,6 +123,19 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - name: Format
         run: dart format --output=none --set-exit-if-changed lib test integration_test
       - run: flutter analyze
@@ -257,6 +270,19 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - run: flutter build apk --debug
       # JVM unit tests of the app module's Kotlin (the scan service's session and engine keeper, decision 0009).
       - name: Android unit tests
@@ -353,6 +379,19 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       # Build the app and the instrumentation test APK before the emulator starts, so Gradle's downloads and first
       # compile don't compete with it. `flutter build` also writes android/local.properties for ./gradlew.
       - run: flutter build apk --debug
@@ -431,6 +470,19 @@ jobs:
           xcrun simctl boot "$udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - run: flutter build ios --simulator --debug --no-codesign
       # One app build per test file: `flutter build ios --config-only <file>` makes that file the app's Dart entry
       # point, and xcodebuild builds Runner.app with it plus RunnerTests.xctest. Debug, simulator, ad-hoc signed by
@@ -511,6 +563,19 @@ jobs:
           sw_vers
           echo "Goldens $([ "$UPDATE_GOLDENS" = true ] && echo made || echo compared) on ${ImageOS:-?} ${ImageVersion:-?} ($(sw_vers -productVersion))" >> "$GITHUB_STEP_SUMMARY"
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - name: Compare goldens
         if: env.UPDATE_GOLDENS != 'true'
         run: |
