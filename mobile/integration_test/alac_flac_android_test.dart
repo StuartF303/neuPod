@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// Android only: ALAC through Apple's decoder (the engine's AlacAudioRenderer)
+// and 24-bit/192 kHz FLAC through Media3's own path, on a device or emulator
+// (decision 0016; phase 4 "Each format decodes"). Each file plays at its own
+// rate and depth, as the engine reports it, lasts as long as its frames say,
+// and ends on time. The exact samples are checked by the package's
+// instrumented test (AlacFlacDecodeTest.kt), which sees the decoded PCM.
+// Every test is skipped on iOS, which plays ALAC and FLAC with AVAudioFile.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:neupod/audio/neupod_player.dart';
+import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_item.dart';
+import 'package:neupod_audio/neupod_audio.dart';
+
+const _timeout = Duration(seconds: 30);
+const _assets = 'integration_test/assets/audio';
+
+/// Wall-clock slack for "ends on time": the engine reports `ended` once the
+/// audio track has played out, and the event then crosses the session and
+/// the platform channel.
+const _lateBy = Duration(milliseconds: 1500);
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final skip = !Platform.isAndroid;
+
+  final player = NeupodPlayer(NeupodAudio());
+
+  Future<PlayerState> until(
+    bool Function(PlayerState s) test, {
+    String? reason,
+  }) => player.states
+      .firstWhere(test)
+      .timeout(
+        _timeout,
+        onTimeout: () => throw TimeoutException(
+          '${reason ?? 'state'} not reached; last: ${player.state}',
+        ),
+      );
+
+  Future<Map<String, Object?>> manifest(String name) async {
+    final json = jsonDecode(
+      await rootBundle.loadString('$_assets/manifest.json'),
+    ) as Map<String, Object?>;
+    return (json['files']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .firstWhere((f) => f['path'] == name);
+  }
+
+  /// Copies a fixture out of the asset bundle: the engine plays file URIs.
+  Future<File> copy(String name, {String? as}) async {
+    final file = File(
+      '${Directory.systemTemp.path}/neupod_alac_flac/${as ?? name}',
+    );
+    final data = await rootBundle.load('$_assets/$name');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      flush: true,
+    );
+    return file;
+  }
+
+  Future<QueueItem> item(String name, {String? id}) async => QueueItem(
+    id: id ?? 'fixture:$name',
+    uri: (await copy(name)).uri.toString(),
+    title: name,
+  );
+
+  setUp(() => player.setQueue(const []));
+
+  /// Plays [name] alone and checks the format, the duration and the end.
+  Future<void> playsToItsEnd(String name, String codec) async {
+    final entry = await manifest(name);
+    final rate = entry['rate']! as int;
+    final frames = entry['frames']! as int;
+    final expected = Duration(microseconds: frames * 1000000 ~/ rate);
+
+    await player.setQueue([await item(name)]);
+    await player.play();
+    final playing = await until((s) => s.isPlaying, reason: '$name playing');
+    final clock = Stopwatch()..start();
+    expect(playing.error, isNull);
+    expect(playing.format?.codec, codec);
+    expect(playing.format?.sampleRate, rate);
+    expect(playing.format?.channelCount, entry['channels']);
+    expect(playing.format?.bitsPerSample, entry['bits']);
+
+    final ended = await until(
+      (s) => s.status == PlaybackStatus.ended,
+      reason: '$name ended',
+    );
+    clock.stop();
+    expect(ended.error, isNull);
+    expect(
+      ended.duration?.inMilliseconds,
+      closeTo(expected.inMilliseconds, 5),
+      reason: 'duration of $frames frames at $rate Hz',
+    );
+    // Not cut short (the sink played every frame), and not stalled.
+    expect(
+      clock.elapsed,
+      greaterThanOrEqualTo(expected - const Duration(milliseconds: 150)),
+    );
+    expect(clock.elapsed, lessThanOrEqualTo(expected + _lateBy));
+  }
+
+  testWidgets('ALAC 16-bit 44.1 kHz plays to its end', skip: skip, (
+    tester,
+  ) async {
+    await playsToItsEnd('alac16_44k_st.m4a', 'audio/alac');
+  });
+
+  testWidgets('ALAC 24-bit 48 kHz plays to its end', skip: skip, (
+    tester,
+  ) async {
+    await playsToItsEnd('alac24_48k_st.m4a', 'audio/alac');
+  });
+
+  testWidgets('FLAC 24-bit 192 kHz plays to its end', skip: skip, (
+    tester,
+  ) async {
+    await playsToItsEnd('flac24_192k_st.flac', 'audio/flac');
+  });
+
+  testWidgets('two ALAC tracks play back to back and end on time', skip: skip, (
+    tester,
+  ) async {
+    final indexes = <int>[];
+    final sub = player.states.listen((s) {
+      final i = s.index;
+      if (i != null && (indexes.isEmpty || indexes.last != i)) indexes.add(i);
+    });
+    await player.setQueue([
+      await item('alac16_44k_st.m4a', id: 'a'),
+      await item('alac16_44k_st.m4a', id: 'b'),
+    ]);
+    await player.play();
+    await until((s) => s.isPlaying, reason: 'playing');
+    final clock = Stopwatch()..start();
+    final ended = await until(
+      (s) => s.status == PlaybackStatus.ended,
+      reason: 'ended',
+    );
+    clock.stop();
+    await sub.cancel();
+    expect(ended.error, isNull);
+    expect(indexes, [0, 1]);
+    // 2 x 44100 frames: 2.0 s, with no stop and start between them.
+    expect(
+      clock.elapsed,
+      greaterThanOrEqualTo(
+        const Duration(seconds: 2) - const Duration(milliseconds: 150),
+      ),
+    );
+    expect(
+      clock.elapsed,
+      lessThanOrEqualTo(const Duration(seconds: 2) + _lateBy),
+    );
+  });
+
+  testWidgets('a damaged ALAC file is reported, not played', skip: skip, (
+    tester,
+  ) async {
+    final good = await copy('alac24_48k_st.m4a');
+    final bytes = await good.readAsBytes();
+    // The packets start after the 4 KB header (the moov is first): scramble them.
+    for (var i = 4200; i < bytes.length; i += 7) {
+      bytes[i] ^= 0x5a;
+    }
+    final damaged = File('${good.parent.path}/alac_damaged.m4a');
+    await damaged.writeAsBytes(bytes, flush: true);
+    await player.setQueue([
+      QueueItem(id: 'damaged', uri: damaged.uri.toString(), title: 'Damaged'),
+    ]);
+    await player.play();
+    final failed = await until((s) => s.error != null, reason: 'error');
+    expect(failed.isPlaying, isFalse);
+  });
+}

@@ -312,8 +312,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-24.04
-    # The builds (about 12 min) plus the integration step's limit (64 min).
-    timeout-minutes: 83
+    # The builds (about 14 min) plus the integration step's limit (84 min).
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -356,7 +356,8 @@ jobs:
       # Build the app and the instrumentation test APK before the emulator starts, so Gradle's downloads and first
       # compile don't compete with it. `flutter build` also writes android/local.properties for ./gradlew.
       - run: flutter build apk --debug
-      - run: (cd android && ./gradlew app:assembleDebugAndroidTest)
+      # The app's instrumentation APK, and the audio package's own (the ALAC and FLAC decode test, decision 0016).
+      - run: (cd android && ./gradlew app:assembleDebugAndroidTest :neupod_audio:assembleDebugAndroidTest)
       # The folder-access test app (tool/android_integration_tests.sh runs it through its adb-driven script).
       - run: |
           flutter build apk --debug -t integration_test/folder_access_test.dart --dart-define=NEUPOD_FOLDER_IT=true
@@ -364,9 +365,10 @@ jobs:
       # One instrumentation run per test file (tool/android_integration_tests.sh). No retry: a Dart test failure fails
       # the instrumentation test, which fails Gradle, which fails the step; a hang is caught by the script's per-file
       # timeout, then by the step timeout. The script is one line because the action runs each script line on its own.
-      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (7 files x 8 min:
-      # album_art, app_launch, backup_paths, folder_access, media_store, playback, scan_service), plus 3 min of margin,
-      # so a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
+      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (9 files x 8 min:
+      # alac_flac_android, album_art, app_launch, backup_paths, folder_access, media_store, playback, playback_contract,
+      # scan_service), the audio package's instrumented decode test (about 2 min, 4 allowed), plus 3 min of margin, so
+      # a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
       # added.
       #
       # -feature RefCountPipe: the API 29 emulator's graphics stack sometimes deadlocks on the first frame (RenderThread
@@ -374,7 +376,7 @@ jobs:
       # Run 45039175170 (25 cold launches per job): 75/75 ok with RefCountPipe across 3 jobs, against 7/75 hung on the
       # earlier baseline without it. Keep -gpu swiftshader_indirect; -gpu guest timed out.
       - name: Integration tests
-        timeout-minutes: 64
+        timeout-minutes: 84
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 29
@@ -384,7 +386,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -feature RefCountPipe -noaudio -no-boot-anim -camera-back none -no-snapshot
           working-directory: mobile
-          script: FOLDER_IT_APK=build/folder_it/app-debug.apk bash tool/android_integration_tests.sh
+          script: FOLDER_IT_APK=build/folder_it/app-debug.apk bash tool/android_integration_tests.sh && (cd android && ./gradlew --no-daemon :neupod_audio:connectedDebugAndroidTest)
 
   # iOS: simulator build without signing, then the integration tests on an iPhone simulator. macos-26 is Apple
   # silicon; Xcode 26.5 is the version on the owner's Mac (docs/app/ENVIRONMENT.md) and ships the iOS 26.5 simulator.
