@@ -114,9 +114,10 @@ platform codec's float output is the source exactly on both, so no API-level gua
   leaves silence; `iTunSMPB`'s length ends `AlacDecoder`'s output, mid-packet too, and an edit list's padding leaves
   it alone.
 - CI runs both after the Dart integration tests on the API 29 emulator, under a 5 minute `timeout`.
-- `mobile/integration_test/alac_flac_test.dart` (Android and iOS; on iOS through AVAudioFile): the three files play through the app's engine
-  with the reported codec, rate, channels and depth, the duration their frames give, and end on time; two ALAC tracks
-  play back to back in 2 s; a damaged ALAC file reports an error.
+- `mobile/integration_test/alac_flac_test.dart` (Android and iOS; on iOS through AVAudioFile): the three files play
+  through the app's engine with the reported codec, rate, channels and depth, the duration their frames give, and end
+  on time; two ALAC tracks play back to back in 2 s; a damaged ALAC file reports an error (Android only, see "Not
+  verified").
 - Results on `neupod_api36` (2026-11-30, after the review fixes): instrumented 10 of 10 passed; Dart 5 of 5 passed.
   The damaged file fails with `ERROR_CODE_DECODING_FAILED` (`AlacDecoderException`, error -3); of the 36,000 fuzzed
   packets 6,277 decoded and 29,723 were rejected, with no crash. On CI's API 29 emulator the first version's 6 of 6 and
@@ -145,6 +146,13 @@ Recorded from the review of 2026-11-30; none of these has a fixture or test yet.
   rounded from another timescale. The fixtures' timescale is their sample rate.
 - When `iTunSMPB` gives the delay and padding but no length (or 0), the sink is still given no padding, and the
   decoder outputs every decoded frame: right when the last packet is short, as Apple's encoder writes it; untested.
+
+**iOS, found while making the integration test run there** (CI's iOS 26.5 simulator, 2026-11-30): the scrambled
+`alac24_48k_st.m4a` plays to its end through AVAudioFile with no error (status `ended`, error null), where Android's
+decoder fails it. So on iOS a damaged ALAC file is not reported as the spec's unplayable file. Left to the iOS engine
+(a decode error from AVAudioFile, or a check of the converter's status, would be needed); the integration test skips
+that case on iOS until then. ALAC 16/44.1 and 24/48 and FLAC 24/192 report their own codec, rate, two channels and
+16/24 bits there, and play and end on time.
 
 ## Alternatives considered
 
