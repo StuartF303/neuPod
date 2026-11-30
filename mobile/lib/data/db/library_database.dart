@@ -19,6 +19,12 @@ class Sources extends Table {
   /// The folder id from neupod_storage (tree URI or bookmark id).
   TextColumn get uriOrBookmark => text().unique()();
   TextColumn get displayName => text()();
+
+  /// When a scan last listed this source in full (every file, the walk not
+  /// cut short), in milliseconds since the epoch; null until one has. Until
+  /// then its tracks may be only the first batches of a scan, so a song not
+  /// found under it is not known to be gone (resume, decision 0014).
+  IntColumn get lastCompleteScan => integer().nullable()();
 }
 
 /// One row per audio file, unique on (source, relative path).
@@ -170,7 +176,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   /// `_testVersion ?? n`: write the bare number while it runs, then put the
   /// `_testVersion ??` back.
   @override
-  int get schemaVersion => _testVersion ?? 5;
+  int get schemaVersion => _testVersion ?? 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -231,6 +237,9 @@ class LibraryDatabase extends _$LibraryDatabase {
   ///   so the next scan reads every file again for it. Ratings and play
   ///   counts are not here: they are in their own database, which phone
   ///   backups keep (owner decision 20, `stats_database.dart`).
+  /// - 5 to 6: [Sources.lastCompleteScan]. Existing sources get null (never
+  ///   completed), so resume treats their songs as not known yet until the
+  ///   next complete scan sets it; no file is read again for it.
   OnUpgrade get _upgrade => stepByStep(
     from1To2: (m, schema) async {
       await m.addColumn(schema.tracks, schema.tracks.artistKeyText);
@@ -260,6 +269,9 @@ class LibraryDatabase extends _$LibraryDatabase {
     },
     from4To5: (m, schema) async {
       await m.addColumn(schema.tracks, schema.tracks.audioFingerprint);
+    },
+    from5To6: (m, schema) async {
+      await m.addColumn(schema.sources, schema.sources.lastCompleteScan);
     },
   );
 }

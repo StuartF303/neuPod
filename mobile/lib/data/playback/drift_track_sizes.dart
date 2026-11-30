@@ -6,6 +6,13 @@ import 'package:neupod/data/db/library_database.dart';
 /// A track's id and file size as the library database has them.
 typedef TrackFile = ({String id, int size});
 
+/// Tracks found by file, and whether every source has been listed in full
+/// (only then is a file not found known to be gone).
+typedef TrackLookup = ({
+  Map<String, TrackFile> files,
+  bool everySourceComplete,
+});
+
 /// Tracks' files in the library database, for the resume record
 /// (`resume_state_t.size`: a different size means the file was replaced).
 class DriftTrackSizes {
@@ -36,8 +43,19 @@ class DriftTrackSizes {
 
   /// The tracks whose file is one of [uris], by URI: their ids and sizes,
   /// in a few queries however many there are. A URI not in the library is
-  /// not in the answer. Throws if the database cannot be read.
-  Future<Map<String, TrackFile>> byUris(List<String> uris) async {
+  /// not in the answer. Also whether every source has had a complete scan
+  /// (and there is one). Throws if the database cannot be read.
+  Future<TrackLookup> byUris(List<String> uris) async {
+    final incomplete = await db
+        .customSelect(
+          'SELECT COUNT(*) AS n, '
+          'SUM(CASE WHEN last_complete_scan IS NULL THEN 1 ELSE 0 END) AS open '
+          'FROM sources',
+          readsFrom: {db.sources},
+        )
+        .getSingle();
+    final sources = incomplete.read<int>('n');
+    final open = incomplete.read<int?>('open') ?? 0;
     final out = <String, TrackFile>{};
     final distinct = uris.toSet().toList();
     for (var i = 0; i < distinct.length; i += _chunk) {
@@ -60,6 +78,6 @@ class DriftTrackSizes {
         );
       }
     }
-    return out;
+    return (files: out, everySourceComplete: sources > 0 && open == 0);
   }
 }

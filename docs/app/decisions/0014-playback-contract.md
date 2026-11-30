@@ -144,6 +144,20 @@ and the simulator:
 - the 3.9 s and 4.0 s Previous boundary;
 - the next round's refusals.
 
+### Resume (the queue controller, PRs #190 and the scan-complete follow-up)
+
+The resume rules are written down in `mobile/lib/domain/playback/resume.dart` (the firmware's `resume.c` rules and
+where the app keeps more). The parts that depend on the library:
+
+- The record keeps each entry's file; songs are found again by file, not by library id.
+- `sources.last_complete_scan` (library schema 6) is set when a scan lists that folder in full. Until every folder has
+  one, a song not found is not known yet, never gone; `ScanProgress.complete` is true only when every folder was listed
+  in full, and `firstComplete` marks a folder's first complete scan, after which the app tries the restore again if
+  nothing is playing.
+- A song there but unplayable for now (an iCloud file not on the phone) is not gone either.
+- The record is cleared when the queue runs out, when every song in it is gone, or when its two parts do not match;
+  never because the library could not be read.
+
 ## Alternatives considered
 
 - **Keep repeat in Dart, and have the engine ask Dart at each track end.** Rejected: the lock screen, Bluetooth and the

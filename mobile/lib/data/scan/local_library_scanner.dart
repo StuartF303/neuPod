@@ -152,8 +152,14 @@ final class LocalLibraryScanner implements LibraryScanner {
       _db.sources,
     )..where((s) => s.kind.isIn(_kinds) & s.uriOrBookmark.isNotIn(held))).go();
 
+    // Every folder listed in full (none unavailable, no walk cut short).
+    var everyFolder = true;
+    var firstComplete = false;
     for (final folder in folders) {
-      if (!folder.available) continue; // its tracks stay until it is removed
+      if (!folder.available) {
+        everyFolder = false;
+        continue; // its tracks stay until it is removed
+      }
       final sourceId = await _sourceFor(folder);
       final collection = folder.kind == FolderKind.sharedCollection;
       final known = {
@@ -201,7 +207,13 @@ final class LocalLibraryScanner implements LibraryScanner {
 
       await _storeCovers(sourceId, covers, complete: complete);
 
+      if (!complete) everyFolder = false;
       if (complete) {
+        // Listed in full: its tracks are now the whole folder.
+        final before = await (_db.select(
+          _db.sources,
+        )..where((s) => s.id.equals(sourceId))).getSingle();
+        if (before.lastCompleteScan == null) firstComplete = true;
         final gone = known.keys.where((p) => !seen.contains(p)).toList();
         for (final p in gone) {
           moves.gone(known[p]!);
@@ -214,6 +226,14 @@ final class LocalLibraryScanner implements LibraryScanner {
               ))
               .go();
         }
+        // Marked once its gone tracks are gone too.
+        await (_db.update(
+          _db.sources,
+        )..where((s) => s.id.equals(sourceId))).write(
+          SourcesCompanion(
+            lastCompleteScan: Value(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
       }
       yield ScanProgress(filesFound: found, filesRead: read);
     }
@@ -233,7 +253,13 @@ final class LocalLibraryScanner implements LibraryScanner {
         // itself worked.
       }
     }
-    yield ScanProgress(filesFound: found, filesRead: read, done: true);
+    yield ScanProgress(
+      filesFound: found,
+      filesRead: read,
+      done: true,
+      complete: everyFolder,
+      firstComplete: firstComplete,
+    );
   }
 
   /// Notes each track's folder cover file (`art_folder_pick` over the

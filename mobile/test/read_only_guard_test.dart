@@ -117,16 +117,6 @@ class _Allowed {
 /// download request. Nothing else.
 const _allowed = <_Allowed>[
   _Allowed(
-    'lib/data/playback/library_scan_marker.dart',
-    'await file.parent.create(recursive: true);',
-    "the library database's own folder in the app's data directory, never a music folder",
-  ),
-  _Allowed(
-    'lib/data/playback/library_scan_marker.dart',
-    "await file.writeAsString('1', flush: true);",
-    'the library_scanned mark beside the library database, never a music file',
-  ),
-  _Allowed(
     'lib/data/playback/file_resume_store.dart',
     'if (await file.exists()) await file.delete();',
     "the resume record's own files (resume_*.json) in the app's settings folder, never a music file",

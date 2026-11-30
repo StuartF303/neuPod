@@ -102,6 +102,9 @@ final class QueueController {
   /// Runs while playing: the periodic resume update.
   Timer? _tick;
 
+  /// One look at the engine's repeat once [repeatSettle] has passed.
+  Timer? _repeatRecheck;
+
   /// When repeat was last sent to the engine (null: never). For
   /// [repeatSettle] after it, a different engine report is one of ours
   /// still in flight (several quick taps send several), not a change from a
@@ -177,6 +180,10 @@ final class QueueController {
   /// The controller holds a queue of its own.
   bool get hasQueue => !_session.queue.isEmpty;
 
+  /// A queue is there, the controller's or one the player holds (set by
+  /// other code, or adopted): a record is never restored over it.
+  bool get _busy => hasQueue || player.state.queue.isNotEmpty;
+
   /// The session (tests read its position and modes).
   QueueSession get session => _session;
 
@@ -227,11 +234,11 @@ final class QueueController {
   /// ready to look in.
   Future<void> restoreSaved() async {
     await start();
-    if (hasQueue || _disposed) return;
+    if (_busy || _disposed) return;
     final verdict = await _lookUp();
     if (verdict == null) return;
     await _serial(() async {
-      if (hasQueue) return; // the user played something meanwhile
+      if (_busy) return; // something was played meanwhile
       switch (verdict) {
         case _Found():
           await _restore(verdict);
@@ -250,6 +257,8 @@ final class QueueController {
     _disposed = true;
     _tick?.cancel();
     _tick = null;
+    _repeatRecheck?.cancel();
+    _repeatRecheck = null;
     await _sub?.cancel();
     _sub = null;
     await _modesOut.close();
@@ -487,7 +496,18 @@ final class QueueController {
     final engine = s.repeatMode;
     if (!_engineModesSet || engine == _modes.repeat) return;
     final sent = _repeatSentAt;
-    if (sent != null && nowMs() - sent < repeatSettle) return;
+    if (sent != null && nowMs() - sent < repeatSettle) {
+      // Look again once the window has passed, so an engine change made
+      // inside it is not left waiting for the next state.
+      _repeatRecheck?.cancel();
+      _repeatRecheck = Timer(
+        Duration(milliseconds: repeatSettle - (nowMs() - sent)),
+        () => _serial(() async {
+          if (hasQueue) await _followRepeat(player.state);
+        }),
+      );
+      return;
+    }
     _setModes(_modes.copyWith(repeat: engine));
     _session.setRepeat(_pqRepeat(engine));
     await _handPlan();
@@ -839,7 +859,9 @@ final class QueueController {
     final now = await find(saved.entries);
     if (now == null || now.length != saved.trackIds.length) return null;
     final current = now[place.entry];
-    if (current != null && !current.playable) return null; // for now
+    // There but unplayable for now, or not known yet (a folder never listed
+    // in full): keep the record, restore later.
+    if (current != null && !current.playable) return null;
     final playable = [for (final t in now) t != null && t.playable ? t : null];
     if (resumePlan(place, playable).kind == ResumePlanKind.nothing) {
       // Songs there but unplayable for now are not gone: keep the record.

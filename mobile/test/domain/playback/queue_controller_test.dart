@@ -669,6 +669,26 @@ void main() {
       expect(c.modes.repeat, RepeatMode.all);
     });
 
+    test('an engine change inside the settle window is taken once it has '
+        'passed, with no further state', () async {
+      use(_Rig());
+      await c.play(_items(3), 0);
+      await rig.settle();
+      rig.now += QueueController.repeatSettle;
+      await c.setRepeat(RepeatMode.one);
+      // A real change on the engine's side, inside the window.
+      engine.state = engine.state.copyWith(repeatMode: RepeatMode.all);
+      await rig.settle();
+      expect(c.modes.repeat, RepeatMode.one);
+      final states = engine.stateChanges;
+      rig.now += QueueController.repeatSettle;
+      await Future<void>.delayed(
+        const Duration(milliseconds: QueueController.repeatSettle + 200),
+      );
+      expect(engine.stateChanges, states, reason: 'no new state was sent');
+      expect(c.modes.repeat, RepeatMode.all);
+    });
+
     test('quick taps Off, One, All, Off: late engine reports of the '
         'modes in between are not taken for its own changes', () async {
       use(_Rig());
@@ -730,11 +750,14 @@ void main() {
       int size = 100,
       Set<String> gone = const {},
       Set<String> unplayable = const {},
+      Set<String> unknown = const {},
     }) =>
         (entries) async => [
           for (final e in entries)
             gone.contains(e.trackId)
                 ? null
+                : unknown.contains(e.trackId)
+                ? ResumeTrack.unknown(e)
                 : ResumeTrack(
                     QueueItem(
                       id: 'new-${e.trackId}',
@@ -903,6 +926,53 @@ void main() {
       expect(engine.calls, contains('setQueue(2, 61000)'));
       // Not over a queue that plays.
       engine.calls.clear();
+      await c.restoreSaved();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+    });
+
+    test('the saved song not known yet (its folder never listed in full): '
+        'nothing restored, the record kept', () async {
+      use(_Rig(resolve: library(unknown: {'t2'})));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      await c.launch();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.clears, 0);
+    });
+
+    test('other songs not known yet are left out, never the reason a record '
+        'is dropped', () async {
+      use(_Rig(resolve: library(unknown: {'t0', 't4'})));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      await c.launch();
+      expect(_files(engine), ['t1', 't2', 't3']);
+      expect(_file(engine.state.current!), 't2');
+
+      use(
+        _Rig(
+          resolve: library(gone: {'t2'}, unknown: {'t0', 't1', 't3', 't4'}),
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      await c.launch();
+      expect(rig.resume.clears, 0, reason: 'unknown is not gone');
+    });
+
+    test('never restored over a queue the player already holds', () async {
+      use(
+        _Rig(
+          resolve: library(),
+          initial: PlayerState(queue: _items(2), index: 0),
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
       await c.restoreSaved();
       expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
     });

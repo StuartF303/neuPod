@@ -535,6 +535,56 @@ void main() {
     expect((await tracks()).map((t) => t.title), ['B']);
   });
 
+  group('a complete scan (resume trusts a song not found only after one)', () {
+    Future<List<int?>> marks() async => [
+      for (final s in await db.select(db.sources).get()) s.lastCompleteScan,
+    ];
+
+    test('every folder listed in full: complete, the folder marked, and the '
+        'first such scan says so once', () async {
+      put('a.flac', flac(['TITLE=A']));
+      final (_, _, scanner) = setUpScanner();
+      final first = (await scanner.scan().toList()).last;
+      expect(first.done, isTrue);
+      expect(first.complete, isTrue);
+      expect(first.firstComplete, isTrue);
+      expect((await marks()).single, isNotNull);
+      final again = (await scanner.scan().toList()).last;
+      expect(again.complete, isTrue);
+      expect(again.firstComplete, isFalse, reason: 'not the first any more');
+    });
+
+    test(
+      'a walk cut short is not complete, and does not mark the folder',
+      () async {
+        put('keep/a.flac', flac(['TITLE=A']));
+        put('b.flac', flac(['TITLE=B']));
+        final (api, _, scanner) = setUpScanner();
+        api.unreadablePrefix = 'keep/';
+        final last = (await scanner.scan().toList()).last;
+        expect(last.done, isTrue);
+        expect(last.error, isNull);
+        expect(last.complete, isFalse);
+        expect(last.firstComplete, isFalse);
+        expect((await marks()).single, isNull);
+      },
+    );
+
+    test('an unavailable folder skipped makes the scan not complete; the '
+        'others are still marked', () async {
+      put('a.flac', flac(['TITLE=A']));
+      final access = FakeFolderAccess([
+        folder('m'),
+        folder('away', available: false),
+      ]);
+      final (_, _, scanner) = setUpScanner(access: access);
+      final last = (await scanner.scan().toList()).last;
+      expect(last.complete, isFalse);
+      expect(last.firstComplete, isTrue, reason: 'm was listed in full');
+      expect(await marks(), [isNotNull]);
+    });
+  });
+
   test('a transient failure is retried on the next scan', () async {
     put('a.flac', flac(['TITLE=A']));
     final (_, storage, scanner) = setUpScanner();
