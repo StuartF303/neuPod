@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 
-// Android only: ALAC through Apple's decoder (the engine's AlacAudioRenderer)
-// and 24-bit/192 kHz FLAC through Media3's own path, on a device or emulator
-// (decision 0016; phase 4 "Each format decodes"). Each file plays at its own
-// rate and depth, as the engine reports it, lasts as long as its frames say,
-// and ends on time. The exact samples are checked by the package's
-// instrumented test (AlacFlacDecodeTest.kt), which sees the decoded PCM.
-// Every test is skipped on iOS, which plays ALAC and FLAC with AVAudioFile.
+// ALAC (16-bit 44.1 kHz, 24-bit 48 kHz) and 24-bit/192 kHz FLAC through the
+// app's engine (decision 0016; phase 4 "Each format decodes"). On Android,
+// ALAC goes through Apple's decoder (the engine's AlacAudioRenderer) and FLAC
+// through Media3's own path; on iOS both go through AVAudioFile. On both, each
+// file plays at its own rate and depth as the engine reports it, lasts as long
+// as its frames say, and ends on time; two ALAC tracks play back to back; a
+// damaged ALAC file reports an error. The codec names differ by platform
+// (Android's MIME types, iOS's short names). The exact samples are checked on
+// Android by the package's instrumented test (AlacFlacDecodeTest.kt), which
+// sees the decoded PCM.
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -29,8 +33,20 @@ const _assets = 'integration_test/assets/audio';
 const _lateBy = Duration(milliseconds: 1500);
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  final skip = !Platform.isAndroid;
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // Under `xcodebuild test` (ios/RunnerTests) the tests start as the app
+  // launches, and iOS turns accessibility on moments later; wait for it so
+  // the binding's SemanticsHandle does not open inside a test (as in
+  // playback_test.dart).
+  setUpAll(() async {
+    if (!Platform.isIOS) return;
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!binding.platformDispatcher.semanticsEnabled &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  });
 
   final player = NeupodPlayer(NeupodAudio());
 
@@ -89,7 +105,8 @@ void main() {
     final playing = await until((s) => s.isPlaying, reason: '$name playing');
     final clock = Stopwatch()..start();
     expect(playing.error, isNull);
-    expect(playing.format?.codec, codec);
+    debugPrint('$name playing: ${playing.format}');
+    expect(playing.format?.codec, Platform.isAndroid ? 'audio/$codec' : codec);
     expect(playing.format?.sampleRate, rate);
     expect(playing.format?.channelCount, entry['channels']);
     expect(playing.format?.bitsPerSample, entry['bits']);
@@ -113,25 +130,19 @@ void main() {
     expect(clock.elapsed, lessThanOrEqualTo(expected + _lateBy));
   }
 
-  testWidgets('ALAC 16-bit 44.1 kHz plays to its end', skip: skip, (
-    tester,
-  ) async {
-    await playsToItsEnd('alac16_44k_st.m4a', 'audio/alac');
+  testWidgets('ALAC 16-bit 44.1 kHz plays to its end', (tester) async {
+    await playsToItsEnd('alac16_44k_st.m4a', 'alac');
   });
 
-  testWidgets('ALAC 24-bit 48 kHz plays to its end', skip: skip, (
-    tester,
-  ) async {
-    await playsToItsEnd('alac24_48k_st.m4a', 'audio/alac');
+  testWidgets('ALAC 24-bit 48 kHz plays to its end', (tester) async {
+    await playsToItsEnd('alac24_48k_st.m4a', 'alac');
   });
 
-  testWidgets('FLAC 24-bit 192 kHz plays to its end', skip: skip, (
-    tester,
-  ) async {
-    await playsToItsEnd('flac24_192k_st.flac', 'audio/flac');
+  testWidgets('FLAC 24-bit 192 kHz plays to its end', (tester) async {
+    await playsToItsEnd('flac24_192k_st.flac', 'flac');
   });
 
-  testWidgets('two ALAC tracks play back to back and end on time', skip: skip, (
+  testWidgets('two ALAC tracks play back to back and end on time', (
     tester,
   ) async {
     final indexes = <int>[];
@@ -167,9 +178,7 @@ void main() {
     );
   });
 
-  testWidgets('a damaged ALAC file is reported, not played', skip: skip, (
-    tester,
-  ) async {
+  testWidgets('a damaged ALAC file is reported, not played', (tester) async {
     final good = await copy('alac24_48k_st.m4a');
     final bytes = await good.readAsBytes();
     // The packets start after the 4 KB header (the moov is first): scramble them.

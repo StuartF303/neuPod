@@ -114,7 +114,7 @@ platform codec's float output is the source exactly on both, so no API-level gua
   leaves silence; `iTunSMPB`'s length ends `AlacDecoder`'s output, mid-packet too, and an edit list's padding leaves
   it alone.
 - CI runs both after the Dart integration tests on the API 29 emulator, under a 5 minute `timeout`.
-- `mobile/integration_test/alac_flac_android_test.dart` (Android only): the three files play through the app's engine
+- `mobile/integration_test/alac_flac_test.dart` (Android and iOS; on iOS through AVAudioFile): the three files play through the app's engine
   with the reported codec, rate, channels and depth, the duration their frames give, and end on time; two ALAC tracks
   play back to back in 2 s; a damaged ALAC file reports an error.
 - Results on `neupod_api36` (2026-11-30, after the review fixes): instrumented 10 of 10 passed; Dart 5 of 5 passed.

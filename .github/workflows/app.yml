@@ -366,7 +366,7 @@ jobs:
       # the instrumentation test, which fails Gradle, which fails the step; a hang is caught by the script's per-file
       # timeout, then by the step timeout. The script is one line because the action runs each script line on its own.
       # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (9 files x 8 min:
-      # alac_flac_android, album_art, app_launch, backup_paths, folder_access, media_store, playback, playback_contract,
+      # alac_flac, album_art, app_launch, backup_paths, folder_access, media_store, playback, playback_contract,
       # scan_service), the audio package's instrumented decode test (about 2 min; killed at 5 min by its own timeout,
       # so a hang reports), plus 3 min of margin, so
       # a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
