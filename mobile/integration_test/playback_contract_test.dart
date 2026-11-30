@@ -144,26 +144,36 @@ void main() {
       EngineItem(id: '$q:1', uri: wav, trackId: 'w1'),
     ]);
     await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
-    // Let the new queue's own start (Android reports the media item
-    // transition separately) arrive before taking the count.
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    final ready = await audio.getState();
+    // Two seconds in, so a restart shows as the position going back to the
+    // top as well as the count going up (Android reports the new queue's
+    // own start separately, so the count alone could move late).
+    await audio.seekTo(2000);
+    final ready = await reaches(
+      q,
+      (e) => e.positionMs >= 2000,
+      reason: 'seeked to 2 s',
+    );
 
     // Previous on the first entry restarts it.
     await audio.skipToPrevious();
     final restarted = await reaches(
       q,
-      (e) => e.startCount > ready.startCount,
+      (e) => e.startCount > ready.startCount && e.positionMs < 1000,
       reason: 'a start after Previous',
     );
     expect(restarted.index, 0);
-    expect(restarted.startCount, ready.startCount + 1);
 
     // skipTo the entry that is current starts it again.
+    await audio.seekTo(2000);
+    final seeked = await reaches(
+      q,
+      (e) => e.positionMs >= 2000,
+      reason: 'seeked to 2 s again',
+    );
     await audio.skipTo(0);
     final again = await reaches(
       q,
-      (e) => e.startCount > restarted.startCount,
+      (e) => e.startCount > seeked.startCount && e.positionMs < 1000,
       reason: 'a start after skipTo the current entry',
     );
     expect(again.index, 0);
@@ -196,7 +206,8 @@ void main() {
       (e) => e.status == EngineStatus.ready && e.index == 1,
       reason: 'ready at 3.9 s',
     );
-    expect((await audio.getState()).positionMs, 3900);
+    // Three whole seconds, whatever the platform's rounding of 3.9 s.
+    expect((await audio.getState()).positionMs, inInclusiveRange(3000, 3999));
     await audio.skipToPrevious();
     await reaches(early, (e) => e.index == 0, reason: 'back to entry 0');
 
@@ -213,7 +224,8 @@ void main() {
       (e) => e.status == EngineStatus.ready && e.index == 1,
       reason: 'ready at 4.0 s',
     );
-    expect(ready.positionMs, 4000);
+    // Four whole seconds: the restart side of the boundary.
+    expect(ready.positionMs, inInclusiveRange(4000, 4999));
     await audio.skipToPrevious();
     final restarted = await reaches(
       late,

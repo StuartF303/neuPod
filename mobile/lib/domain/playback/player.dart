@@ -62,8 +62,9 @@ abstract interface class Player {
   /// [PlayerState.round].
   ///
   /// True when the engine took it for the wrap out of the current round;
-  /// false when that wrap already happened (give the following round's
-  /// order once [PlayerState.round] has moved). Throws [ArgumentError] if
+  /// false when that wrap already happened, or the queue was edited while
+  /// the call was in flight (give a new order: for the following round once
+  /// [PlayerState.round] has moved, or for the edited queue). Throws [ArgumentError] if
   /// [order] is not a permutation of the queue's indexes.
   Future<bool> setNextRound(List<int>? order);
 

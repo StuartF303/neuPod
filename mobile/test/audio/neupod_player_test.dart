@@ -1064,6 +1064,27 @@ void main() {
       );
     });
 
+    test('an edit while the next round is in flight makes it false', () async {
+      await player.setQueue([_flac, _mp3]);
+      final reply = Completer<void>();
+      audio.roundReply = reply;
+      final taking = player.setNextRound([1, 0]);
+      await player.insert(2, [const QueueItem(id: 't3', uri: 'content://x/3')]);
+      reply.complete();
+      expect(await taking, isFalse);
+      // Not the mirror's next round: a wrap does not reorder from it.
+      audio.emit(
+        _event(
+          queueId: 'q1',
+          itemId: 'q1:0',
+          index: 0,
+          round: 1,
+          queueLength: 3,
+        ),
+      );
+      expect(player.state.queue.take(2), [_flac, _mp3]);
+    });
+
     test(
       'an engine that applies the skip rule is not second-guessed',
       () async {

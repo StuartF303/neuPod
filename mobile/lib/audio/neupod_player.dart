@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
@@ -271,9 +272,10 @@ class NeupodPlayer implements Player {
       rethrow;
     }
     // Taken; unless the round or the queue changed while the call was in
-    // flight (the engine then dropped it, or used it at the wrap, which the
-    // read-back after a wrap sorts out).
-    if (_round != round || _edits != edits) return _round == round;
+    // flight: the engine then dropped it (an edit) or used it at the wrap
+    // (sorted out by the read-back after a wrap). Either way it is not the
+    // next round any more: false, and the caller gives a new one.
+    if (_round != round || _edits != edits) return false;
     _nextRound = ids;
     return true;
   }
@@ -480,6 +482,15 @@ class NeupodPlayer implements Player {
         _applyEngineQueue(q);
         if (!_reconcileAgain) return;
       }
+      // Every read-back crossed an edit of ours: give up until the next
+      // event that needs one. Rare enough to be worth a line in debug.
+      assert(() {
+        debugPrint(
+          'NeupodPlayer: queue read-back gave up after $_maxReadBacks '
+          'out-of-date answers (queue $_queueId)',
+        );
+        return true;
+      }());
     } finally {
       _reconciling = false;
     }
@@ -490,6 +501,11 @@ class NeupodPlayer implements Player {
 
   /// Makes the mirror the engine's queue [q]: entries this player knows
   /// keep their [QueueItem]; others are rebuilt from the engine's items.
+  ///
+  /// It also clears the mirror's next round ([_nextRound]): the read-back
+  /// does not say whether the engine still holds one, so until the next
+  /// wrap the mirror does not reorder from it, and that wrap is placed by
+  /// its own read-back instead (the engine's order may still be in force).
   void _applyEngineQueue(EngineQueue q) {
     final known = {
       for (final (i, id) in _entryIds.indexed) id: _state.queue[i],
