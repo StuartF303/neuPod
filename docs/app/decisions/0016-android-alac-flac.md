@@ -60,8 +60,36 @@ whose sample-rate range is 1 to 655350 Hz on the Pixel 7):
   keys above), and a phone's codec may hand over 16-bit. One decoder everywhere is the tested behaviour.
 - Output: the file's own rate and depth. 16-bit stays 16-bit; 20-bit and 24-bit are 24-bit PCM (20-bit left-aligned,
   as Apple's decoder writes it, the low 4 bits zero). Never truncated in the decoder.
-- Gapless: the decoder only decodes. Media3's MP4 extractor turns an edit list or `iTunSMPB` into the format's encoder
-  delay and padding, the renderer passes them to the sink, and the sink trims them, as for AAC.
+- Gapless: Media3's MP4 extractor turns an edit list or `iTunSMPB` into the format's encoder delay and padding,
+  `DecoderAudioRenderer` passes both to the sink, and the sink trims them, as for AAC. That is right for the delay and
+  for an edit list's padding (counted from the sample table, which holds the short last packet's real length), but
+  **not for `iTunSMPB`'s padding**. Apple's tools count it in whole packets: the fixtures' `iTunSMPB` reads delay 0,
+  padding 956 (0x3BC), length 44,100 for `alac16_44k_st.m4a` (11 x 4096 = 45,056 = 44,100 + 956), and padding 576,
+  length 24,000 for `alac24_48k_st.m4a`, and `afinfo` reports "24000 valid frames + 0 priming + 576 remainder". The
+  decoder already returns the last packet short (the packet header's partial-frame count: 3140 and 3520 frames), so the
+  sink would cut 956 and 576 real frames, 21.7 ms and 12 ms, from the end of every such track, and break the join to
+  the next. Media3's contract has no hook for this (the renderer's delay and padding are private), so:
+  - `AlacGapless` reads `iTunSMPB` from the format's metadata. Media3 uses `iTunSMPB` unless an edit list it can apply
+    wins (`BoxParser`), so the padding came from `iTunSMPB` exactly when the format's delay and padding equal
+    `iTunSMPB`'s;
+  - then the decoder ends its output at `iTunSMPB`'s delay + length (counted by each packet's timestamp, so it holds
+    after a seek; less the stream's renderer-time offset, which `onStreamChanged` gives and ExoPlayer starts large), and
+    the renderer's own sink wrapper configures the real sink with no padding. The delay is still
+    trimmed by the sink;
+  - an edit list's padding, or none, is left as Media3 gives it.
+
+  Measured on the emulator (`AlacFlacDecodeTest`): the extractor's format has padding 956 and 576, the decoder hands
+  over 44,100 and 24,000 frames, and the sink is now configured with padding 0, so 44,100 and 24,000 frames play.
+  Before the change `DecoderAudioRenderer` handed the sink the extractor's 956 and 576, so 43,144 and 23,424 played.
+- Damaged packets: Apple's bit reader does not check its bounds on every read, and a damaged packet can make it read
+  far past the packet (the escape path reads frames x channels x depth bits unchecked, the shift-buffer skip can move
+  2 x channels x frameLength bytes, and `dyn_decomp` measures its limit from where it starts, not from the packet's
+  start). The vendored sources stay as the firmware has them; `alac_jni.c` copies every packet into a zeroed scratch
+  buffer of 2 x packet + 4 x channels x frameLength + 1024 bytes, above the furthest read any packet can cause (the
+  bound is worked out in the file's comment), and zeroes the output first, so a packet that decodes no channel (one
+  that starts with `ID_END`; the decoder's own zero fill has no 20-bit case) is silence, never the last packet's audio.
+  `AlacNativeTest` feeds 36,000 truncated, bit-flipped and random packets, each in a buffer exactly its own size. The
+  firmware's copy has the same reads; the lead logs that separately.
 - A packet that does not decode fails the renderer, so a damaged file fails as other unplayable files do
   (`EngineEvent.errorMessage`), rather than playing on with holes. (Media3's FFmpeg renderer skips bad packets
   instead.)
@@ -69,20 +97,33 @@ whose sample-rate range is 1 to 655350 Hz on the Pixel 7):
 
 **FLAC 24/192: Media3's own path, no libflac extension.** It decodes the source exactly when the sink has float
 output. The sink work (float output in `buildAudioSink`) must land for 24-bit FLAC and ALAC to reach the output intact;
-until it does, both are reduced to 16-bit by `DefaultAudioSink`. The instrumented test records both cases.
+until it does, both are reduced to 16-bit by `DefaultAudioSink`. The instrumented test records both cases. Checked on
+API 29 too (CI's emulator, `flac24_192_mediaCodecWithFloatOutput_isLossless` passed on 2026-11-30) and API 36: the
+platform codec's float output is the source exactly on both, so no API-level guard is needed.
 
 ## Tests
 
 - `mobile/packages/neupod_audio/android/src/androidTest/.../AlacFlacDecodeTest.kt` (instrumented, the fixtures read
   from `mobile/integration_test/assets/audio` as its assets): ALAC 16/44.1 and 24/48 decode to the manifest's PCM MD5
   and frame count, as 16-bit and 24-bit PCM, by `neupod-alac`; the app's factory picks our decoder; a damaged ALAC file
-  fails; FLAC 24/192 through MediaCodec with float output is the source exactly, and without it is 16-bit. CI runs it
-  after the Dart integration tests on the API 29 emulator.
+  fails; FLAC 24/192 through MediaCodec with float output is the source exactly, and without it is 16-bit; the frames
+  that play after the sink's trim (decoded, less the delay and padding the sink is configured with) equal the
+  manifest's.
+- `AlacNativeTest.kt` (instrumented): the packets, read from the fixtures' MP4 boxes, decode through `AlacNative` to the
+  manifest's PCM; 36,000 damaged, truncated and random packets never crash the process; a packet with no channel
+  leaves silence; `iTunSMPB`'s length ends `AlacDecoder`'s output, mid-packet too, and an edit list's padding leaves
+  it alone.
+- CI runs both after the Dart integration tests on the API 29 emulator, under a 5 minute `timeout`.
 - `mobile/integration_test/alac_flac_android_test.dart` (Android only): the three files play through the app's engine
   with the reported codec, rate, channels and depth, the duration their frames give, and end on time; two ALAC tracks
   play back to back in 2 s; a damaged ALAC file reports an error.
-- Results on `neupod_api36` (2026-11-30): instrumented 6 of 6 passed; Dart 5 of 5 passed. The damaged file fails with
-  `ERROR_CODE_DECODING_FAILED` (`AlacDecoderException`, error -3).
+- Results on `neupod_api36` (2026-11-30, after the review fixes): instrumented 10 of 10 passed; Dart 5 of 5 passed.
+  The damaged file fails with `ERROR_CODE_DECODING_FAILED` (`AlacDecoderException`, error -3); of the 36,000 fuzzed
+  packets 6,277 decoded and 29,723 were rejected, with no crash. On CI's API 29 emulator the first version's 6 of 6 and
+  5 of 5 passed.
+- The Dart test cannot see silence: once the audio renderer ends, ExoPlayer runs its own clock to the period's end, so
+  a track that decodes to nothing still "plays" for its duration. Only the instrumented test, which sees the PCM,
+  checks the samples and the frames that play.
 - Size: `libneupod_alac.so` is 15,448 bytes (arm64-v8a), 11,496 (armeabi-v7a) and 19,584 (x86_64), stored
   uncompressed in the APK: about 46 KB in the universal release APK, about 15 KB on an arm64 phone from a store
   bundle, plus a few KB of dex.

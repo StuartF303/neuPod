@@ -22,31 +22,51 @@ import java.nio.ByteBuffer
  * (20-bit left-aligned, as Apple's decoder writes it). Nothing is resampled, dithered or truncated
  * here; whether 24-bit reaches the output intact is the audio sink's business (float output).
  *
+ * [endFrame], when set, is the frame (counted from the stream's first, priming included) where the
+ * audio ends: output past it is dropped. [AlacAudioRenderer] sets it from `iTunSMPB` (see
+ * [AlacGapless]), because that padding counts whole packets while the decoder already returns a
+ * short last packet.
+ *
  * A packet that does not decode fails the decoder, so a damaged file fails as other unplayable
  * files do (EngineEvent.errorMessage), rather than playing on with holes.
  */
 @OptIn(UnstableApi::class)
-class AlacDecoder(
+class AlacDecoder private constructor(
+    private var handle: Long,
+    /** The stream's configuration, from the cookie. */
+    val config: AlacConfig,
     format: Format,
     numInputBuffers: Int,
     numOutputBuffers: Int,
+    private val endFrame: Long,
+    private val streamOffsetUs: Long,
 ) : SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, AlacDecoderException>(
         // SimpleDecoder fills the arrays itself (createInputBuffer, createOutputBuffer).
         @Suppress("UNCHECKED_CAST") (arrayOfNulls<DecoderInputBuffer>(numInputBuffers) as Array<DecoderInputBuffer>),
         @Suppress("UNCHECKED_CAST") (arrayOfNulls<SimpleDecoderOutputBuffer>(numOutputBuffers) as Array<SimpleDecoderOutputBuffer>),
     ) {
-    /** The stream's configuration, from the cookie. */
-    val config: AlacConfig
+    /**
+     * Opens the native decoder before [SimpleDecoder] starts its decode thread, so a stream that
+     * cannot be opened throws without leaving a thread behind.
+     */
+    constructor(
+        format: Format,
+        numInputBuffers: Int,
+        numOutputBuffers: Int,
+        endFrame: Long = NO_END,
+        streamOffsetUs: Long = 0,
+    ) : this(open(format), format, numInputBuffers, numOutputBuffers, endFrame, streamOffsetUs)
 
-    private var handle: Long
+    private constructor(
+        opened: Pair<Long, AlacConfig>,
+        format: Format,
+        numInputBuffers: Int,
+        numOutputBuffers: Int,
+        endFrame: Long,
+        streamOffsetUs: Long,
+    ) : this(opened.first, opened.second, format, numInputBuffers, numOutputBuffers, endFrame, streamOffsetUs)
 
     init {
-        if (!AlacNative.isAvailable) throw AlacDecoderException("The ALAC library did not load")
-        val cookie = format.initializationData.firstOrNull()
-            ?: throw AlacDecoderException("No ALAC magic cookie")
-        handle = AlacNative.nativeOpen(cookie)
-        if (handle == 0L) throw AlacDecoderException("Unsupported ALAC configuration")
-        config = AlacConfig.of(AlacNative.nativeConfig(handle))
         val maxInput = if (format.maxInputSize != Format.NO_VALUE) format.maxInputSize else DEFAULT_INPUT_SIZE
         setInitialInputBufferSize(maxInput)
     }
@@ -55,10 +75,10 @@ class AlacDecoder(
     val outputFormat: Format
         get() = Util.getPcmFormat(config.pcmEncoding, config.channels, config.sampleRate)
 
-    override fun getName(): String = "neupod-alac"
+    override fun getName(): String = NAME
 
     override fun createInputBuffer(): DecoderInputBuffer =
-        DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT, INPUT_PADDING)
+        DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT)
 
     override fun createOutputBuffer(): SimpleDecoderOutputBuffer =
         SimpleDecoderOutputBuffer { releaseOutputBuffer(it) }
@@ -76,10 +96,22 @@ class AlacDecoder(
         val output = outputBuffer.init(inputBuffer.timeUs, config.frameLength * config.bytesPerFrame)
         val result = AlacNative.nativeDecode(handle, input, input.limit(), output)
         if (result < 0) return AlacDecoderException("ALAC packet did not decode (error $result)")
+        val bytes = bytesBeforeEnd(inputBuffer.timeUs, result)
         output.position(0)
-        output.limit(result)
-        if (result == 0) outputBuffer.shouldBeSkipped = true
+        output.limit(bytes)
+        if (bytes == 0) outputBuffer.shouldBeSkipped = true
         return null
+    }
+
+    /**
+     * The bytes of a packet starting at [timeUs] that lie before [endFrame]. Input timestamps are the player's
+     * renderer time: the stream's own time plus [streamOffsetUs] (ExoPlayer starts its renderers at a large offset).
+     */
+    private fun bytesBeforeEnd(timeUs: Long, decodedBytes: Int): Int {
+        if (endFrame == NO_END) return decodedBytes
+        val startFrame = Math.round((timeUs - streamOffsetUs).toDouble() * config.sampleRate / C.MICROS_PER_SECOND)
+        val frames = (endFrame - startFrame).coerceIn(0L, (decodedBytes / config.bytesPerFrame).toLong())
+        return frames.toInt() * config.bytesPerFrame
     }
 
     override fun release() {
@@ -88,12 +120,24 @@ class AlacDecoder(
         handle = 0L
     }
 
-    private companion object {
-        /** Bytes the native bit reader may read past a packet's end. */
-        const val INPUT_PADDING = 16
+    companion object {
+        /** The decoder's name, as Media3 reports it. */
+        const val NAME = "neupod-alac"
+
+        /** No [endFrame]: every decoded frame is output. */
+        const val NO_END = -1L
 
         /** Used when the extractor gives no maximum sample size. */
-        const val DEFAULT_INPUT_SIZE = 64 * 1024
+        private const val DEFAULT_INPUT_SIZE = 64 * 1024
+
+        private fun open(format: Format): Pair<Long, AlacConfig> {
+            if (!AlacNative.isAvailable) throw AlacDecoderException("The ALAC library did not load")
+            val cookie = format.initializationData.firstOrNull()
+                ?: throw AlacDecoderException("No ALAC magic cookie")
+            val handle = AlacNative.nativeOpen(cookie)
+            if (handle == 0L) throw AlacDecoderException("Unsupported ALAC configuration")
+            return handle to AlacConfig.of(AlacNative.nativeConfig(handle))
+        }
     }
 }
 
@@ -136,7 +180,11 @@ object AlacNative {
     /** Sample rate, channels, bit depth, frame length, output bytes per frame. */
     @JvmStatic external fun nativeConfig(handle: Long): IntArray
 
-    /** Decodes one packet from direct [input] into direct [output]; PCM bytes written, or negative. */
+    /**
+     * Decodes one packet of [inSize] bytes from direct [input] into direct [output] (zeroed first); PCM bytes
+     * written, or negative. The packet is copied into a bounded scratch buffer first (alac_jni.c), so any bytes,
+     * however damaged, are safe to pass.
+     */
     @JvmStatic external fun nativeDecode(handle: Long, input: ByteBuffer, inSize: Int, output: ByteBuffer): Int
 
     @JvmStatic external fun nativeClose(handle: Long)

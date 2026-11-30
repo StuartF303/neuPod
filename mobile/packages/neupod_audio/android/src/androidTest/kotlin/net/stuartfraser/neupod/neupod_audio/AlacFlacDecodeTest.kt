@@ -14,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
@@ -63,7 +64,7 @@ class AlacFlacDecodeTest {
         val decoders = mutableListOf<String>()
         val result = play("alac16_44k_st.m4a", { NeupodRenderersFactory(context) }) { decoders += it }
         assertNull(result.error, "playback error")
-        assertEquals(listOf("neupod-alac"), decoders)
+        assertEquals(listOf(AlacDecoder.NAME), decoders)
     }
 
     /** A damaged ALAC file fails, as other unplayable files do. */
@@ -115,16 +116,26 @@ class AlacFlacDecodeTest {
         val bits = entry.getInt("bits")
         val capture = Capture()
         val decoders = mutableListOf<String>()
-        val result = play(asset(name), alacOnly(float = true, capture)) { decoders += it }
+        var input: Format? = null
+        val result = play(asset(name), alacOnly(float = true, capture), { decoders += it }) { input = it }
         assertNull(result.error, "playback error")
-        assertEquals(listOf("neupod-alac"), decoders)
+        assertEquals(listOf(AlacDecoder.NAME), decoders)
         val format = capture.format!!
         assertEquals(entry.getInt("rate"), format.sampleRate)
         assertEquals(entry.getInt("channels"), format.channelCount)
         assertEquals(if (bits == 16) C.ENCODING_PCM_16BIT else C.ENCODING_PCM_24BIT, format.pcmEncoding)
         val pcm = capture.bytes()
-        assertEquals(entry.getInt("frames"), pcm.size / (bits / 8 * format.channelCount), "frames")
+        val frames = pcm.size / (bits / 8 * format.channelCount)
+        assertEquals(entry.getInt("frames"), frames, "frames decoded")
         assertEquals(entry.getString("pcm_md5"), md5(pcm))
+        // What plays is what the sink keeps after trimming the delay and padding it was configured with.
+        val extracted = input!!
+        Log.i(
+            TAG,
+            "$name: extractor delay ${extracted.encoderDelay} padding ${extracted.encoderPadding}; decoded $frames " +
+                "frames; sink trims delay ${format.encoderDelay} padding ${format.encoderPadding}",
+        )
+        assertEquals(entry.getInt("frames"), frames - format.encoderDelay - format.encoderPadding, "frames played")
     }
 
     // --- Playback harness -------------------------------------------------------------------------------------
@@ -185,7 +196,12 @@ class AlacFlacDecodeTest {
         play(asset(name), factory, onDecoder)
 
     /** Plays [uri] to its end (or an error) on a player thread of its own. */
-    private fun play(uri: Uri, factory: () -> RenderersFactory, onDecoder: (String) -> Unit = {}): Result {
+    private fun play(
+        uri: Uri,
+        factory: () -> RenderersFactory,
+        onDecoder: (String) -> Unit = {},
+        onInputFormat: (Format) -> Unit = {},
+    ): Result {
         val thread = HandlerThread("AlacFlacDecodeTest").apply { start() }
         val handler = Handler(thread.looper)
         val done = CountDownLatch(1)
@@ -201,6 +217,12 @@ class AlacFlacDecodeTest {
                     initializedTimestampMs: Long,
                     initializationDurationMs: Long,
                 ) = onDecoder(decoderName)
+
+                override fun onAudioInputFormatChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    format: Format,
+                    decoderReuseEvaluation: DecoderReuseEvaluation?,
+                ) = onInputFormat(format)
             })
             p.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
