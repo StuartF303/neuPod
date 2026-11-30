@@ -97,9 +97,18 @@ void main() {
     final path = await capturePath(q);
     await audio.startPcmCapture(path, maxDuration: const Duration(seconds: 10));
     PcmCapture? cap;
+    late EngineEvent first;
+    late int startsBefore;
+    late int startsAfter;
+    final counts = <int>[];
+    final sub = audio.events.listen((e) {
+      if (e.queueId == q && (counts.isEmpty || counts.last != e.startCount)) {
+        counts.add(e.startCount);
+      }
+    });
     try {
       await audio.setQueue(q, [EngineItem(id: '$q:0', uri: flac.uri)]);
-      final first = await reaches(
+      first = await reaches(
         q,
         (e) => e.status == EngineStatus.ready,
         reason: 'ready',
@@ -113,13 +122,16 @@ void main() {
       );
       expect(again.index, 0);
       expect(again.round, 0);
-      // Pause at once, early in the third play (each is 0.3 s): the count is
-      // then exactly two restarts, one start each.
-      await audio.pause();
-      expect((await audio.getState()).startCount, first.startCount + 2);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    } finally {
+      // Stop the capture while playing (it drains what was rendered), with
+      // the count read on either side: every start counted before the stop
+      // is in the capture; one counted during it may be.
+      startsBefore = (await audio.getState()).startCount - first.startCount;
       cap = await audio.stopPcmCapture();
+      startsAfter = (await audio.getState()).startCount - first.startCount;
+    } finally {
+      cap ??= await audio.stopPcmCapture();
+      await audio.pause();
+      await sub.cancel();
     }
     expect(cap, isNotNull);
     final marks = cap!.marks.where((m) => m.itemId == '$q:0').toList();
@@ -132,9 +144,21 @@ void main() {
     expect(cap.isFloat, isTrue);
     expect(cap.bitsPerSample, 32);
     expect(cap.sampleRate, _rate);
-    // Three plays reached the capture (the first and two restarts), and
-    // nothing after the pause.
-    expect(marks.length, 3);
+    // Exactly one start per restart: the count moved one at a time, and
+    // each start is one play in the capture (the first play is no restart:
+    // play only resumes a loaded entry).
+    expect(startsBefore, greaterThanOrEqualTo(2));
+    for (var i = 1; i < counts.length; i++) {
+      expect(counts[i] - counts[i - 1], 1, reason: 'start counts $counts');
+    }
+    // The upper bound allows one play more than counted: a play's start is
+    // counted when the one before it has played out (`.dataPlayedBack`),
+    // a little after its first buffer has reached the capture.
+    expect(
+      marks.length - 1,
+      inInclusiveRange(startsBefore, startsAfter + 1),
+      reason: 'one play per start ($startsBefore to $startsAfter starts)',
+    );
     final length = marks[1].frame - marks[0].frame;
     expect(length, greaterThan(0));
     expect(
