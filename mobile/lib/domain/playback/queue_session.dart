@@ -21,7 +21,8 @@
 ///   without repeat, stop and empty the queue (`player_next`, `track_over`,
 ///   `go_idle`); the modes are kept.
 /// - A seek to or past the end of the track is the end of the track, as if
-///   it had played out (`player_seek`): repeat one restarts it.
+///   it had played out (`player_seek`): repeat one restarts it. A track that
+///   cannot seek, or whose length is not known, refuses the seek.
 /// - Previous compares whole seconds played (`player_prev`: frames / rate).
 /// - A song the queue moved on to by itself (the end of a track, a skip)
 ///   that cannot be played is skipped with a press of Next's move, not
@@ -30,7 +31,13 @@
 ///   row (the queue's length in skips), so an all-broken queue ends in the
 ///   error. A song the user chose (a new queue, Next, Previous) that cannot
 ///   be played is not skipped: the error shows. Any successful start resets
-///   the count.
+///   the count. The firmware tests this on every poll while the error
+///   shows, so a later mode change (shuffle on gives the failed song a next
+///   slot; repeat all) starts the skip then: [QueueSession.service].
+///
+/// Where the app differs from the firmware: the skip count is not 16 bits
+/// (see [QueueSession.skips]); the firmware's is a bug beyond 65,535
+/// unplayable songs under repeat all.
 ///
 /// Where this disagrees with the spec (`docs/app/README.md`), the C is
 /// ported and the difference noted:
@@ -127,6 +134,18 @@ final class StayFailed extends QueueStep {
   const StayFailed();
 }
 
+/// Seek the current track to [to]; the queue does not move ("seek").
+final class SeekWithinTrack extends QueueStep {
+  const SeekWithinTrack(this.to);
+  final Duration to;
+}
+
+/// The seek is refused: the track cannot seek, its length is not known, or
+/// it failed. Nothing changes.
+final class SeekRefused extends QueueStep {
+  const SeekRefused();
+}
+
 /// The queue together with the player state its decisions read.
 final class QueueSession {
   QueueSession([PlayQueue? queue]) : queue = queue ?? PlayQueue();
@@ -135,12 +154,20 @@ final class QueueSession {
 
   bool _automatic = false; // g_auto
   int _skips = 0; // g_skips
+  bool _failed = false; // g_info.state == PLAYER_ERROR for the current song
 
   /// The current track was started by the queue, not chosen by the user.
   bool get automatic => _automatic;
 
-  /// Unplayable songs skipped in a row.
+  /// Unplayable songs skipped in a row. A Dart int: the firmware's
+  /// `g_skips` is a `uint16_t`, which wraps after 65,535 skips, so under
+  /// repeat all a queue of more than 65,535 unplayable songs would skip
+  /// forever there (a firmware bug). Here the lap ends as the rule says.
   int get skips => _skips;
+
+  /// The song being played could not be started ([failed]) and nothing has
+  /// started since.
+  bool get isFailed => _failed;
 
   /// `player.c` `reseed()`.
   void _reseed(int entropy) => queue.seed(reseedValue(entropy, queue.rngState));
@@ -185,17 +212,45 @@ final class QueueSession {
   }
 
   /// `player_set_shuffle`: reseed and switch; the track playing stays
-  /// current. The caller saves the setting.
-  void setShuffle(ShuffleMode mode, {required int entropy}) {
+  /// current. The caller saves the setting. While a song the queue reached
+  /// stays failed, the switch can make it skippable: the skip the firmware's
+  /// next `service()` poll would start is returned ([service]).
+  StartEntry? setShuffle(ShuffleMode mode, {required int entropy}) {
     _reseed(entropy);
     queue.setShuffle(mode);
+    return service();
   }
 
-  /// `player_set_repeat`. The caller saves the setting.
-  void setRepeat(RepeatMode mode) => queue.setRepeat(mode);
+  /// `player_set_repeat`. The caller saves the setting. As [setShuffle],
+  /// returns the skip a failed song may now get (repeat all).
+  StartEntry? setRepeat(RepeatMode mode) {
+    queue.setRepeat(mode);
+    return service();
+  }
+
+  /// `service()`'s skip branch (`player.c:412-424`), which the firmware runs
+  /// on every poll and first thing in `player_next`, `player_prev` and
+  /// `player_seek`: while the song being played failed and the queue had
+  /// moved to it by itself, skip to the next one when the rule allows. Null
+  /// when there is nothing to do. [failed], [setShuffle], [setRepeat] and
+  /// [seek] call it; a controller that learns of a failure or a gapless
+  /// handoff late must deliver it ([failed], [gaplessAdvanced]), or call this,
+  /// before it passes on a key press ([next], [previous]), which, unlike the
+  /// firmware's, do not call it themselves.
+  StartEntry? service() {
+    final again = queue.repeat == RepeatMode.all
+        ? _skips < queue.length
+        : queue.hasNext;
+    if (_failed && _automatic && !queue.isEmpty && again) {
+      _skips++;
+      queue.next();
+      return _begin(StartReason.skip, automatic: true);
+    }
+    return null;
+  }
 
   /// `player_next`: a press of Next (or the headset's). Null when there is no
-  /// queue.
+  /// queue. See [service] for what must be delivered first.
   QueueStep? next() {
     if (queue.isEmpty) return null;
     final mv = queue.next();
@@ -207,10 +262,12 @@ final class QueueSession {
   }
 
   /// `player_prev`: [elapsed] is how far into the track; only whole seconds
-  /// count. Null when there is no queue.
+  /// count (the firmware's count is unsigned: a negative [elapsed] is taken
+  /// as 0). Null when there is no queue. See [service] for what must be
+  /// delivered first.
   StartEntry? previous(Duration elapsed) {
     if (queue.isEmpty) return null;
-    final mv = queue.prev(elapsed.inSeconds);
+    final mv = queue.prev(elapsed.isNegative ? 0 : elapsed.inSeconds);
     return _begin(
       mv == QueueMove.moved ? StartReason.previous : StartReason.restart,
       automatic: false,
@@ -229,27 +286,35 @@ final class QueueSession {
     }, automatic: true);
   }
 
-  /// `player_seek`: a seek to [to] in a track of [length]. To or past the end
-  /// it is the end of the track ([trackEnded]); otherwise null, the queue
-  /// does not move (the engine seeks).
-  QueueStep? seek(Duration to, Duration length) =>
-      to >= length ? trackEnded() : null;
-
-  /// The entry being started cannot be played (`service`, the skip).
-  QueueStep failed() {
-    final again = queue.repeat == RepeatMode.all
-        ? _skips < queue.length
-        : queue.hasNext;
-    if (_automatic && !queue.isEmpty && again) {
-      _skips++;
-      queue.next();
-      return _begin(StartReason.skip, automatic: true);
+  /// `player_seek`: a seek to [to] in a track of [length] (null or zero: not
+  /// known). First [service] (a skip it starts wins, and the seek is
+  /// dropped). The seek is refused ([SeekRefused]) while a failed song shows,
+  /// when [seekable] is false (the track cannot seek) or the length is not
+  /// known; to or past the end it is the end of the track ([trackEnded]);
+  /// otherwise [SeekWithinTrack], the queue does not move (the engine seeks).
+  /// The controller calls this only while a track is playing or paused (or
+  /// a seek is still opening), as `player_seek` checks.
+  QueueStep seek(Duration to, Duration? length, {bool seekable = true}) {
+    final skip = service();
+    if (skip != null) return skip;
+    if (_failed || !seekable || length == null || length <= Duration.zero) {
+      return const SeekRefused();
     }
-    return const StayFailed();
+    return to >= length ? trackEnded() : SeekWithinTrack(to);
+  }
+
+  /// The entry being started cannot be played: the error shows, and
+  /// [service] skips it when the rule allows.
+  QueueStep failed() {
+    _failed = true;
+    return service() ?? const StayFailed();
   }
 
   /// `player_file_started`: the entry being started is playing.
-  void started() => _skips = 0;
+  void started() {
+    _failed = false;
+    _skips = 0;
+  }
 
   /// `pq_peek_auto`: what to offer the engine to follow gaplessly.
   int? lookAhead() => queue.peekAuto();
@@ -268,6 +333,7 @@ final class QueueSession {
 
   /// `begin_track`.
   StartEntry _begin(StartReason reason, {required bool automatic}) {
+    _failed = false;
     _automatic = automatic;
     if (!automatic) _skips = 0;
     return StartEntry(queue.current!, reason, automatic: automatic);
@@ -276,6 +342,7 @@ final class QueueSession {
   /// `go_idle`.
   EndOfQueue _end() {
     queue.clear();
+    _failed = false;
     _automatic = false;
     return const EndOfQueue();
   }

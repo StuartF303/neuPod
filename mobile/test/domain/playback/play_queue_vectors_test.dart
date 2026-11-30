@@ -49,6 +49,8 @@ Object? _step(QueueStep? s) => switch (s) {
   StartEntry(:final reason) => _cReason[reason],
   EndOfQueue() => 'end',
   StayFailed() => 'error',
+  SeekWithinTrack() => 'seek',
+  SeekRefused() => 'refused',
 };
 
 enum _Status { idle, opening, playing, error }
@@ -140,12 +142,10 @@ final class _Replay {
         );
       case 'p_shuffle':
         savedShuffle = ShuffleMode.values[a(1)];
-        session.setShuffle(savedShuffle, entropy: a(2));
-        return null;
+        return _started(session.setShuffle(savedShuffle, entropy: a(2)));
       case 'p_repeat':
         savedRepeat = RepeatMode.values[a(1)];
-        session.setRepeat(savedRepeat);
-        return null;
+        return _started(session.setRepeat(savedRepeat));
       case 'p_next':
         if (status == _Status.idle) return null;
         return _started(session.next());
@@ -157,12 +157,18 @@ final class _Replay {
         if (status != _Status.playing) return null;
         return _started(session.trackEnded());
       case 'p_seek':
-        if (status != _Status.playing) return null;
-        final s = session.seek(
-          Duration(microseconds: a(1)),
-          Duration(microseconds: a(2)),
+        // The controller seeks only while a track plays (or shows its
+        // error); opening or idle, the firmware refuses.
+        if (status != _Status.playing && status != _Status.error) {
+          return 'refused';
+        }
+        return _started(
+          session.seek(
+            Duration(microseconds: a(1)),
+            Duration(microseconds: a(2)),
+            seekable: a(3) != 0,
+          ),
         );
-        return s == null ? 'seek' : _started(s);
       case 'p_settle':
         final out = <String>[];
         while (status == _Status.opening) {
@@ -243,7 +249,7 @@ void main() {
     test('the vectors cover every rule', () {
       final names = scenarios.map((s) => s['name']! as String).toList();
       expect(names.where((n) => n.startsWith('generated')), hasLength(48));
-      expect(names.where((n) => !n.startsWith('generated')).length, 41);
+      expect(names.where((n) => !n.startsWith('generated')).length, 45);
       final steps = scenarios.expand((s) => s['steps']! as List).toList();
       expect(steps.length, greaterThan(4000));
       Iterable<Object?> results(String op) => steps
@@ -260,6 +266,9 @@ void main() {
       final settled = results('p_settle').expand((r) => r! as List).toSet();
       expect(settled, containsAll(['started', 'skip', 'error']));
       expect(results('p_over'), containsAll(['auto', 'repeat', 'wrap', 'end']));
+      expect(results('p_seek'), containsAll(['seek', 'refused', 'auto']));
+      expect(results('p_shuffle'), contains('skip'));
+      expect(results('p_repeat'), contains('skip'));
     });
     for (final s in scenarios) {
       test(s['name']! as String, () {
@@ -274,6 +283,11 @@ void main() {
           slots = want[9] ?? slots;
           want[9] = slots;
           expect(r.state(), want, reason: why);
+          expect(
+            r.session.isFailed,
+            r.status == _Status.error,
+            reason: '$why: the session\'s failed flag',
+          );
           if (step['p'] case final List<Object?> p) {
             expect(
               [r.session.automatic ? 1 : 0, r.session.skips],

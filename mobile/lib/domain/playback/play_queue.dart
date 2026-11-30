@@ -63,8 +63,8 @@
 ///   (the spec does not say).
 ///
 /// Play Next and Add to Queue: their exact semantics are an open owner
-/// question (the device has neither yet). [insert] is only the plain
-/// operation they would be built on; it invents no rule.
+/// question (the device has neither yet), so they are not modelled; a
+/// comment in [PlayQueue] marks where they would plug in.
 library;
 
 import 'package:neupod/domain/playback/shuffle.dart';
@@ -274,8 +274,10 @@ final class PlayQueue {
   /// `pq_prev`: more than [restartAfterSeconds] whole seconds into the track,
   /// or on the first slot, [QueueMove.restart] (position unchanged); else
   /// [QueueMove.moved] back one slot. [elapsedSeconds] is whole seconds, as
-  /// the firmware counts them (see the library comment).
+  /// the firmware counts them (see the library comment), and not negative
+  /// (`uint32_t` there).
   QueueMove prev(int elapsedSeconds) {
+    RangeError.checkNotNegative(elapsedSeconds, 'elapsedSeconds');
     if (_pos == 0 || elapsedSeconds > restartAfterSeconds) {
       return QueueMove.restart;
     }
@@ -351,7 +353,7 @@ final class PlayQueue {
   );
 
   /// `pq_restore`: put back a snapshot of this same queue (taken since it
-  /// was last built or [insert]ed into).
+  /// was last built).
   void restore(PlayQueueSnapshot s) {
     if (!_range && s._order != null) {
       _order
@@ -365,39 +367,12 @@ final class PlayQueue {
     _libRot = s._libRot;
   }
 
-  /// A plain insert into a list queue, with no rule of its own: a new entry
-  /// at list index [entry] (later entries are renumbered up by one) placed
-  /// at play-order [slot] (later slots move up by one; the current track
-  /// stays current). Returns nothing; the caller inserts its track at the
-  /// same list index.
-  ///
-  /// This is where Play Next and Add to Queue plug in once the owner has
-  /// decided what they do (open question; the firmware has neither). The
-  /// choices that are theirs, not this method's: which list index and slot
-  /// each uses (for example the slot after the current one, or the end), what
-  /// happens to the inserted entries when shuffle is switched off (the list
-  /// order then decides) or on (they are reshuffled with the rest), and
-  /// whether a range queue becomes a list queue first. A range queue holds no
-  /// array, so it cannot take an insert: [StateError].
-  void insert({required int entry, required int slot}) {
-    if (_range) {
-      throw StateError('a range queue cannot take an insert');
-    }
-    RangeError.checkValueInInterval(entry, 0, _count, 'entry');
-    RangeError.checkValueInInterval(slot, 0, _count, 'slot');
-    if (_count == 0) {
-      _order.clear(); // a cleared queue keeps its old order, as the C does
-      _pos = 0;
-    }
-    for (var i = 0; i < _count; i++) {
-      if (_order[i] >= entry) _order[i]++;
-    }
-    final w = _wrapFirst;
-    if (w != null && w >= entry) _wrapFirst = w + 1;
-    _order.insert(slot, entry);
-    if (_count != 0 && slot <= _pos) _pos++;
-    _count++;
-  }
+  // Play Next and Add to Queue plug in here, once the owner has decided what
+  // they do (an open question; the firmware has neither). They would add
+  // entries to a list queue's list order and its play order (_order), with
+  // _count, _pos and _wrapFirst kept in step; what is theirs to decide: the
+  // slot each uses, what shuffle on and off does to added songs, and whether
+  // a range queue (which holds no array) becomes a list queue first.
 
   /* ---- internals, named after the C ---- */
 

@@ -36,7 +36,7 @@ static void sep(void) {
 static play_queue_t g_q;
 static pq_snapshot_t g_snap;
 static bool g_auto;      /* player.c:33 */
-static uint32_t g_skips; /* player.c:43 (uint16_t there; the queues here are far shorter) */
+static uint32_t g_skips; /* player.c:43 (uint16_t there, which wraps past 65,535 skips: a firmware bug; the queues here are far shorter) */
 static int g_status;     /* 0 idle, 1 opening, 2 playing, 3 error: g_info.state, as far as the queue decisions read it */
 static uint8_t g_set_shuffle, g_set_repeat; /* SETTING_SHUFFLE, SETTING_REPEAT */
 
@@ -85,7 +85,7 @@ static void dump_q(void) {
 // player.c:137 reseed(): the tick count at the user's action (here an injected value), mixed with the generator's state.
 static void p_reseed(uint32_t entropy) { pq_seed(&g_q, entropy * 2654435761u ^ g_q.rng); }
 
-// player.c:254 go_idle()
+// player.c:255 go_idle()
 static void go_idle(void) {
     g_status = 0;
     pq_clear(&g_q);
@@ -112,19 +112,27 @@ static const char *track_over(void) {
     return "end";
 }
 
-// player.c:412-424: a track the queue moved on to cannot be played (the state is the error the start left).
-static const char *failed(void) {
-    g_status = 3;
-    if (g_auto && g_q.count != 0 && (g_q.repeat == PQ_REPEAT_ALL ? g_skips < g_q.count : pq_has_next(&g_q))) {
+// player.c:412-424, the skip branch of service(): a track the queue moved on to cannot be played (the state is the error the start
+// left). service() runs on every poll (player_service, player.c:471) and first thing in player_next, player_prev and player_seek, so the
+// test is made again while the error stays: a mode change can make a skip possible later. NULL when it does not skip.
+static const char *service_failed(void) {
+    if (g_status == 3 && g_auto && g_q.count != 0 && (g_q.repeat == PQ_REPEAT_ALL ? g_skips < g_q.count : pq_has_next(&g_q))) {
         g_skips++;
         (void)pq_next(&g_q);
         begin_track(true);
         return "skip";
     }
-    return "error";
+    return NULL;
 }
 
-// player.c:944 player_file_started()
+// The start failed: the state is the error, and service() looks at it.
+static const char *failed(void) {
+    g_status = 3;
+    const char *r = service_failed();
+    return r != NULL ? r : "error";
+}
+
+// player.c:945 player_file_started()
 static void started(void) {
     g_status = 2;
     g_skips = 0;
@@ -149,14 +157,14 @@ enum {
     RESTORE,  /* pq_restore */
     CLEAR,    /* pq_clear */
     P_SETTINGS, /* the saved modes: SETTING_SHUFFLE = a, SETTING_REPEAT = b */
-    P_LIST,   /* player.c:593 player_play_folder: count a, index b, tick c */
+    P_LIST,   /* player.c:592 player_play_folder: count a, index b, tick c */
     P_RANGE,  /* player.c:577 player_play_library: count a, start b (-1 random), shuffle_all c, tick d */
     P_SHUF,   /* player.c:139 player_set_shuffle(a), tick b */
     P_REP,    /* player.c:147 player_set_repeat(a) */
     P_NEXT,   /* player.c:646 player_next */
     P_PREV,   /* player.c:667 player_prev: a frames played at rate b */
-    P_OVER,   /* player.c:403 the track played to its end: track_over */
-    P_SEEK,   /* player.c:686 player_seek to frame a of b */
+    P_OVER,   /* player.c:404 service(): the track played to its end: track_over */
+    P_SEEK,   /* player.c:684 player_seek to frame a of b, seekable c (b = 0: the length is unknown) */
     P_SETTLE, /* the track being opened starts, or fails when its entry is in mask a; repeated while a skip opens another */
     P_GAPLESS, /* player.c:346 apply_next: the audio core went on to entry a by itself */
 };
@@ -165,7 +173,7 @@ static const char *const k_names[] = {"",       "seed",   "prep",    "build",   
                                       "next",   "auto",   "prev",    "has_next", "peek",    "commit",  "snapshot",
                                       "restore", "clear", "p_settings", "p_list", "p_range", "p_shuffle", "p_repeat",
                                       "p_next", "p_prev", "p_over",  "p_seek",   "p_settle", "p_gapless"};
-static const int k_args[] = {0, 1, 2, 2, 2, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 2, 3, 4, 2, 1, 0, 2, 0, 2, 1, 1};
+static const int k_args[] = {0, 1, 2, 2, 2, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 2, 3, 4, 2, 1, 0, 2, 0, 3, 1, 1};
 
 typedef struct {
     int op;
@@ -260,12 +268,18 @@ static void run_op(const op_t *o) {
         g_set_shuffle = (uint8_t)o->a;
         p_reseed((uint32_t)o->b);
         pq_set_shuffle(&g_q, (pq_shuffle_t)o->a);
-        printf("null");
+        { /* the next service() poll: a failed track may now be skippable */
+            const char *r = service_failed();
+            printf("%s", r != NULL ? "\"skip\"" : "null");
+        }
         break;
     case P_REP: // player_set_repeat
         g_set_repeat = (uint8_t)o->a;
         pq_set_repeat(&g_q, (pq_repeat_t)o->a);
-        printf("null");
+        { /* the next service() poll, as for P_SHUF */
+            const char *r = service_failed();
+            printf("%s", r != NULL ? "\"skip\"" : "null");
+        }
         break;
     case P_NEXT: // player_next
         if (g_status != 0 && g_q.count != 0) {
@@ -298,17 +312,23 @@ static void run_op(const op_t *o) {
             printf("null");
         }
         break;
-    case P_SEEK: // player_seek: past the end is the end of the track, as if it had played out
-        if (g_status == 2) {
-            if ((uint64_t)o->a >= (uint64_t)o->b) {
-                printf("\"%s\"", track_over());
-            } else {
-                printf("\"seek\""); /* a restart of the same track at the frame: the queue does not move */
-            }
+    case P_SEEK: { // player_seek
+        /* service() first: a skip it starts (a.start) refuses the seek */
+        const char *r = service_failed();
+        /* ok: not a start or stop from service(), seekable, a known rate and length, playing or paused (the second seek of a seek
+         * still opening is not modelled; g_path is set while a track is current). The rate is implied: frames are given. */
+        bool ok = r == NULL && o->c != 0 && o->b != 0 && g_status == 2;
+        if (r != NULL) {
+            printf("\"%s\"", r);
+        } else if (ok && (uint64_t)o->a >= (uint64_t)o->b) {
+            printf("\"%s\"", track_over()); /* the end of the track, as if it had played out */
+        } else if (ok) {
+            printf("\"seek\""); /* a restart of the same track at the frame: the queue does not move */
         } else {
-            printf("null");
+            printf("\"refused\"");
         }
         break;
+    }
     case P_SETTLE: { // the start answers: player_file_started(), or a failure and service()'s skip
         printf("[");
         bool first = true;
@@ -464,7 +484,7 @@ static void generated(int index, bool player) {
             case 4: case 5: o.op = P_NEXT; break;
             case 6: o.op = P_PREV; o.a = grnd(6 * 44100); o.b = 44100; break;
             case 7: case 8: o.op = P_OVER; break;
-            case 9: o.op = P_SEEK; o.b = 44100 * 200; o.a = grnd(4) == 0 ? o.b + grnd(3) : grnd((uint32_t)o.b); break;
+            case 9: o.op = P_SEEK; o.b = grnd(8) == 0 ? 0 : 44100 * 200; o.a = grnd(4) == 0 ? o.b + grnd(3) : grnd(44100 * 200); o.c = grnd(8) != 0; break;
             case 10: case 11: case 12: o.op = P_SETTLE; o.a = grnd(3) == 0 ? (long long)(grnd(0xFFFFFFFFu) & grnd(0xFFFFFFFFu)) : 0; break;
             case 13: o.op = PEEK; break;
             case 14: o.op = P_GAPLESS; o.a = grnd(count); break;
@@ -629,9 +649,18 @@ int main(void) {
       {P_PREV, 0, 44100}, {P_SETTLE, 0}, {P_PREV, 0, 44100});
     S("player: Previous on the first song restarts, even under repeat all", {P_SETTINGS, 0, 2}, {P_LIST, 4, 0, 50}, {P_SETTLE, 0},
       {P_PREV, 0, 44100}, {P_SETTLE, 0}, {P_PREV, 44100 * 10, 44100}, {P_SETTLE, 0}, {P_SHUF, 1, 51}, {P_PREV, 0, 44100}, {P_SETTLE, 0});
-    S("player: a seek to or past the end is the end of the track", {P_LIST, 3, 0, 50}, {P_SETTLE, 0}, {P_SEEK, 100, 1000}, {P_SEEK, 999, 1000},
-      {P_SEEK, 1000, 1000}, {P_SETTLE, 0}, {P_REP, 1}, {P_SEEK, 5000, 1000}, {P_SETTLE, 0}, {P_REP, 0}, {P_NEXT}, {P_SETTLE, 0},
-      {P_SEEK, 1001, 1000});
+    S("player: a seek to or past the end is the end of the track", {P_LIST, 3, 0, 50}, {P_SETTLE, 0}, {P_SEEK, 100, 1000, 1}, {P_SEEK, 999, 1000, 1},
+      {P_SEEK, 1000, 1000, 1}, {P_SETTLE, 0}, {P_REP, 1}, {P_SEEK, 5000, 1000, 1}, {P_SETTLE, 0}, {P_REP, 0}, {P_NEXT}, {P_SETTLE, 0},
+      {P_SEEK, 1001, 1000, 1});
+    S("player: a seek with an unknown length, or in a track that cannot seek, is refused", {P_LIST, 3, 0, 50}, {P_SETTLE, 0},
+      {P_SEEK, 0, 0, 1}, {P_SEEK, 10, 0, 1}, {P_SEEK, 10, 1000, 0}, {P_SEEK, 1000, 1000, 0}, {P_SEEK, 10, 1000, 1}, {P_SETTLE, 0},
+      {P_NEXT}, {P_SEEK, 10, 1000, 1}, {P_SETTLE, 0x02}, {P_SEEK, 1000, 1000, 1});
+    S("player: a failed song the queue reached is skipped once shuffle gives it a next one", {P_LIST, 3, 1, 50}, {P_SETTLE, 0},
+      {P_OVER}, {P_SETTLE, 0x04}, {P_SHUF, 0, 60}, {P_REP, 1}, {P_SHUF, 1, 61}, {P_SETTLE, 0});
+    S("player: a failed song the queue reached is skipped once repeat all is on", {P_LIST, 3, 1, 50}, {P_SETTLE, 0}, {P_OVER},
+      {P_SETTLE, 0x04}, {P_REP, 0}, {P_REP, 1}, {P_REP, 2}, {P_SETTLE, 0x04}, {P_SEEK, 10, 1000, 1}, {P_SETTLE, 0});
+    S("player: a failed song the user chose is not skipped by a mode change", {P_LIST, 3, 1, 50}, {P_SETTLE, 0x02}, {P_REP, 2},
+      {P_SHUF, 1, 60}, {P_SEEK, 10, 1000, 1});
     S("player: unplayable songs reached by the queue are skipped", {P_LIST, 6, 0, 50}, {P_SETTLE, 0}, {P_OVER}, {P_SETTLE, 0x0E},
       {P_OVER}, {P_SETTLE, 0x20});
     S("player: a song the user chose that cannot play is not skipped", {P_LIST, 6, 1, 50}, {P_SETTLE, 0x02}, {P_NEXT}, {P_SETTLE, 0x04},

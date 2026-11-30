@@ -2,7 +2,7 @@
 
 // The play queue's rules in plain words. The exact behaviour is checked
 // against the firmware in play_queue_vectors_test.dart; these read as the
-// rules, and cover what the firmware does not have (the plain insert).
+// rules.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/domain/playback/play_queue.dart';
@@ -170,7 +170,7 @@ void main() {
           entropy: 1,
         );
       const len = Duration(minutes: 3);
-      expect(s.seek(const Duration(minutes: 1), len), isNull);
+      expect(s.seek(const Duration(minutes: 1), len), isA<SeekWithinTrack>());
       final step = s.seek(len, len) as StartEntry;
       expect(step.reason, StartReason.repeat);
       expect(step.entry, 0);
@@ -207,41 +207,78 @@ void main() {
           entropy: 1,
         );
       expect(s.failed(), isA<StayFailed>());
-    });
-  });
-
-  group('insert (the plain operation Play Next and Add to Queue need)', () {
-    test('a new entry at a list index and a slot; the current one stays', () {
-      final q = PlayQueue()..buildList(4, 1);
-      q.insert(entry: 2, slot: 2);
-      expect(q.length, 5);
-      expect(_slots(q), [0, 1, 2, 3, 4]);
-      expect(q.current, 1);
-      q.insert(entry: 0, slot: 0);
-      expect(_slots(q), [0, 1, 2, 3, 4, 5]);
-      expect(q.position, 2);
-      expect(q.current, 2, reason: 'the old entry 1, renumbered');
+      expect(s.setRepeat(RepeatMode.all), isNull);
+      expect(s.setShuffle(ShuffleMode.songs, entropy: 2), isNull);
     });
 
-    test('under shuffle the play order keeps its permutation', () {
-      final q = PlayQueue()
-        ..seed(3)
-        ..prepare(shuffle: ShuffleMode.songs, repeat: RepeatMode.off)
-        ..buildList(6, 2);
-      final before = _slots(q);
-      q.insert(entry: 6, slot: 1);
-      expect(_slots(q), [before.first, 6, ...before.skip(1)]);
-      expect(q.next(), QueueMove.moved);
-      expect(q.current, 6);
+    QueueSession failedAtTheEnd() {
+      final s = QueueSession()
+        ..playList(
+          3,
+          1,
+          shuffle: ShuffleMode.off,
+          repeat: RepeatMode.off,
+          entropy: 1,
+        )
+        ..started();
+      expect(s.trackEnded(), isA<StartEntry>());
+      expect(s.failed(), isA<StayFailed>(), reason: 'nothing follows');
+      return s;
+    }
+
+    test('a failed song the queue reached is skipped once repeat all is '
+        'on', () {
+      final s = failedAtTheEnd();
+      expect(s.setRepeat(RepeatMode.one), isNull);
+      final step = s.setRepeat(RepeatMode.all)!;
+      expect(step.reason, StartReason.skip);
+      expect(step.entry, 0);
+      expect(s.isFailed, isFalse);
     });
 
-    test('into an empty queue, and not into a range queue', () {
-      final q = PlayQueue()..insert(entry: 0, slot: 0);
-      expect(q.length, 1);
-      expect(q.current, 0);
-      final r = PlayQueue()..buildRange(10, 0);
-      expect(() => r.insert(entry: 0, slot: 1), throwsStateError);
-      expect(() => q.insert(entry: 3, slot: 0), throwsRangeError);
+    test('... or once shuffle gives it a next song', () {
+      final s = failedAtTheEnd();
+      final step = s.setShuffle(ShuffleMode.songs, entropy: 61)!;
+      expect(step.reason, StartReason.skip);
+      expect(s.queue.position, 1);
+    });
+
+    test('a seek is refused with an unknown length, an unseekable track '
+        'or a failed song', () {
+      final s = QueueSession()
+        ..playList(
+          3,
+          0,
+          shuffle: ShuffleMode.off,
+          repeat: RepeatMode.off,
+          entropy: 1,
+        )
+        ..started();
+      const to = Duration(seconds: 10);
+      expect(s.seek(to, null), isA<SeekRefused>());
+      expect(s.seek(to, Duration.zero), isA<SeekRefused>());
+      expect(
+        s.seek(to, const Duration(minutes: 3), seekable: false),
+        isA<SeekRefused>(),
+      );
+      expect(s.seek(to, const Duration(minutes: 3)), isA<SeekWithinTrack>());
+      s.next();
+      s.failed();
+      expect(s.seek(to, const Duration(minutes: 3)), isA<SeekRefused>());
+    });
+
+    test('Previous with a negative time counts it as 0', () {
+      final s = QueueSession()
+        ..playList(
+          3,
+          2,
+          shuffle: ShuffleMode.off,
+          repeat: RepeatMode.off,
+          entropy: 1,
+        );
+      final step = s.previous(const Duration(seconds: -5))!;
+      expect(step.reason, StartReason.previous);
+      expect(() => s.queue.prev(-1), throwsRangeError);
     });
   });
 }
