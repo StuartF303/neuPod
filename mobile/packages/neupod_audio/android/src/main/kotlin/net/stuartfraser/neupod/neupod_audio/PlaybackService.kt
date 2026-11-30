@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlayer
@@ -22,15 +23,19 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Owns the ExoPlayer and its MediaSession (decision 0002). Media3 runs it as a foreground service
- * while playing and posts the media notification from the session's state, which also drives the
- * lock screen, Bluetooth and headset buttons. The Flutter side talks to it through a MediaController
- * (NeupodAudioPlugin), so the notification, the buttons and the app all see one player.
+ * Owns the ExoPlayer, the engine around it ([NeupodPlayer]) and its MediaSession (decision 0002).
+ * Media3 runs it as a foreground service while playing and posts the media notification from the
+ * session's state, which also drives the lock screen, Bluetooth and headset buttons. The session
+ * wraps the engine, so the notification, the buttons and the app all follow the same rules, and
+ * the engine's modes and counters live as long as the service, with or without a Flutter engine.
+ * NeupodAudioPlugin keeps a MediaController connected (which keeps the service bound) and calls
+ * the engine directly ([engine]: the same process, the main thread).
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var artExecutor: ExecutorService? = null
+    private var routes: RouteMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -53,21 +58,38 @@ class PlaybackService : MediaSessionService() {
             // The skip-back rule: previous restarts the track from 4.0 s (SKIP_BACK_MAX_PREVIOUS_MS).
             .setMaxSeekToPreviousPositionMs(SKIP_BACK_MAX_PREVIOUS_MS)
             .build()
-        // Moving on from a track that failed restarts playback (ErrorRecovery.kt).
-        player.addListener(ErrorRecovery(player))
+        // The engine: the firmware's queue rules, the modes and the counters (NeupodPlayer.kt).
+        val neupod = NeupodPlayer(player)
+        routes = RouteMonitor(this, player) { neupod.notifyChanged() }
 
         val executor = Executors.newSingleThreadExecutor().also { artExecutor = it }
         val artLoader = DataSourceBitmapLoader(MoreExecutors.listeningDecorator(executor), dataSources)
-        val builder = MediaSession.Builder(this, player)
+        val builder = MediaSession.Builder(this, neupod)
             .setCallback(SessionCallback())
             .setBitmapLoader(CacheBitmapLoader(artLoader))
         launchIntent()?.let(builder::setSessionActivity)
         session = builder.build()
+        current = this
     }
+
+    /** The engine, while the service runs. */
+    val engine: NeupodPlayer?
+        get() = session?.player as? NeupodPlayer
+
+    /** The platform session's token: what the system UI and Bluetooth control it through. */
+    val platformToken: android.media.session.MediaSession.Token?
+        get() = session?.platformToken
+
+    /** What the output is (route, rate, depth). */
+    val output: EngineOutput
+        get() = routes?.output ?: EngineOutput(route = EngineRoute.UNKNOWN)
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        if (current === this) current = null
+        routes?.release()
+        routes = null
         session?.run {
             player.release()
             release()
@@ -91,6 +113,28 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class SessionCallback : MediaSession.Callback {
+        /**
+         * Other apps' controllers (the system UI, Bluetooth, Android Auto) may play, pause, seek,
+         * skip and set repeat, but not edit the queue or shuffle it: the queue is the app's, and
+         * shuffle is a Dart rule (the engine reports shuffle off).
+         */
+        override fun onConnectAsync(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
+            val commands = base.availablePlayerCommands.buildUpon().remove(Player.COMMAND_SET_SHUFFLE_MODE)
+            if (controller.packageName != packageName) {
+                commands.removeAll(Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SET_MEDIA_ITEM)
+            }
+            return Futures.immediateFuture(
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                    .setAvailableSessionCommands(base.availableSessionCommands)
+                    .setAvailablePlayerCommands(commands.build())
+                    .build(),
+            )
+        }
+
         /**
          * A MediaController's items arrive without their URI (Media3 strips the local configuration
          * when it crosses the session boundary), so the plugin carries it in the request metadata
@@ -118,9 +162,14 @@ class PlaybackService : MediaSessionService() {
          * The firmware's skip-back rule (`pq_prev`) counts whole seconds: it restarts when
          * floor(position s) > 3, so from 4.0 s. Media3 goes to the previous item while the position
          * is at most this, and restarts above it: 3999 ms makes 3.999 s go back and 4.000 s restart.
-         * On the first item Media3 restarts too, as long as repeat all is not set on the ExoPlayer
-         * (it would wrap to the last item; the engine package must keep it from doing so).
+         * NeupodPlayer applies the rule itself with this boundary (on the first item it always
+         * restarts, never wrapping, whatever the repeat mode).
          */
         const val SKIP_BACK_MAX_PREVIOUS_MS = 3999L
+
+        /** The running service (one per process), for the plugin; null when there is none. */
+        @Volatile
+        var current: PlaybackService? = null
+            private set
     }
 }

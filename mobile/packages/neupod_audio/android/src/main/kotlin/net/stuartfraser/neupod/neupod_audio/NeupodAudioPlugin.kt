@@ -18,92 +18,123 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
 
 /**
- * The Flutter side of the engine. It holds a MediaController connected to [PlaybackService], so
- * every command goes through the same session the notification and the buttons use, and the
- * player keeps running in the service when the Flutter engine goes away.
- *
- * Phase 4 contract (decision 0014): queue editing and [getQueue] are real; repeat, gapless and the
- * next round are stored here but not yet applied, the route is reported as unknown, and the start
- * count is kept here, from what this controller sees. The Android engine package moves them into
- * the service (so the lock screen, Bluetooth and a service with no Flutter engine follow them) and
- * acts on them: the package README, "Phase 4 contract".
+ * The Flutter side of the engine. It keeps a MediaController connected to [PlaybackService],
+ * which binds the service (and so keeps it, and the session the notification and the buttons
+ * use, alive), and calls the service's engine ([NeupodPlayer]) directly: the same process and
+ * the main thread. Every rule, mode and counter lives in the engine, so a new Flutter engine's
+ * plugin reads back what the service kept, and the lock screen and Bluetooth follow the same
+ * rules with no Flutter engine at all.
  */
 @OptIn(UnstableApi::class)
 class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
+    private var context: Context? = null
     private var scope: CoroutineScope? = null
     private var flutterApi: AudioFlutterApi? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
-
-    /**
-     * The queue id of an empty queue set by [setQueue]. A non-empty queue carries its id in each
-     * item's metadata extras, which live in the session and so outlast this plugin instance.
-     */
-    private var emptyQueueId: String? = null
-
-    /** Stored, not yet applied (phase 4 contract). */
-    private var repeatMode = EngineRepeatMode.OFF
-    private var gapless = true
-    private var nextRound: List<String>? = null
-
-    /**
-     * Track starts this controller has seen ([EngineEvent.startCount]): every media item transition
-     * (a new queue, a skip, an automatic or gapless advance, Media3's own repeat), plus the restarts
-     * of the same item the plugin makes itself. A restart from the lock screen is not seen yet. It
-     * starts again at 0 with each new Flutter engine (a new plugin instance) while the service plays
-     * on, so a consumer must never count a drop as a start.
-     */
-    private var startCount = 0L
-
     private var debuggable = false
+    private var testChannel: MethodChannel? = null
 
-    private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) {
-            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) startCount++
-            emit(player)
-        }
-    }
+    /** The engine this plugin listens to. */
+    private var attached: NeupodPlayer? = null
+    private val onChange: () -> Unit = { attached?.let(::emit) }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val context: Context = binding.applicationContext
+        this.context = context
         debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val scope = MainScope().also { scope = it }
         AudioHostApi.setUp(binding.binaryMessenger, this)
         flutterApi = AudioFlutterApi(binding.binaryMessenger)
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        controllerFuture = future
+        connect(context)
         scope.launch {
-            val controller = future.await()
-            controller.addListener(listener)
-            emit(controller)
+            try {
+                emit(engine())
+            } catch (_: FlutterError) {
+                // Detached before the service connected.
+            }
+        }
+        if (debuggable) {
+            testChannel = MethodChannel(binding.binaryMessenger, TEST_CHANNEL).also {
+                it.setMethodCallHandler(EngineTestHooks(this::engine, this::controller, this::reconnect, scope, context))
+            }
         }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         AudioHostApi.setUp(binding.binaryMessenger, null)
+        testChannel?.setMethodCallHandler(null)
+        testChannel = null
         flutterApi = null
-        controllerFuture?.let(MediaController::releaseFuture)
-        controllerFuture = null
+        disconnect()
         scope?.cancel()
         scope = null
+        context = null
     }
 
-    private suspend fun controller(): MediaController =
-        (controllerFuture ?: throw FlutterError("detached", "The audio engine is not attached", null)).await()
+    private fun connect(context: Context) {
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(context, token).buildAsync()
+    }
 
-    /** Sends the player's state to Dart, in the order the changes happened. */
-    private fun emit(player: Player) {
+    private fun disconnect() {
+        attached?.removeChangeListener(onChange)
+        attached = null
+        controllerFuture?.let(MediaController::releaseFuture)
+        controllerFuture = null
+    }
+
+    /** Drops the controller and connects again, as a new Flutter engine's plugin would (tests). */
+    private suspend fun reconnect() {
+        val context = context ?: throw FlutterError("detached", "The audio engine is not attached", null)
+        disconnect()
+        connect(context)
+        emit(engine())
+    }
+
+    private suspend fun controller(): MediaController {
+        val future = controllerFuture ?: throw FlutterError("detached", "The audio engine is not attached", null)
+        val controller = future.await()
+        if (controller.isConnected) return controller
+        // The service went away: connecting again creates it again.
+        val context = context ?: throw FlutterError("detached", "The audio engine is not attached", null)
+        disconnect()
+        connect(context)
+        val again = controllerFuture?.await()
+        if (again == null || !again.isConnected) {
+            throw FlutterError("detached", "The playback service is not running", null)
+        }
+        return again
+    }
+
+    /** The service's engine, listened to; connects to the service first. */
+    private suspend fun engine(): NeupodPlayer {
+        controller()
+        val engine = PlaybackService.current?.engine
+            ?: throw FlutterError("detached", "The playback service is not running", null)
+        if (engine !== attached) {
+            attached?.removeChangeListener(onChange)
+            engine.addChangeListener(onChange)
+            attached = engine
+        }
+        return engine
+    }
+
+    /** Sends the engine's state to Dart, in the order the changes happened. */
+    private fun emit(engine: NeupodPlayer) {
         val api = flutterApi ?: return
         val scope = scope ?: return
-        val event = snapshot(player)
+        val event = snapshot(engine)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 api.onEvent(event)
@@ -119,150 +150,110 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         startIndex: Long,
         startPositionMs: Long,
     ) {
-        val c = controller()
-        nextRound = null
-        if (items.isEmpty()) {
-            clear()
-            emptyQueueId = queueId
-            emit(c)
-            return
-        }
-        emptyQueueId = null
-        c.setMediaItems(items.map { toMediaItem(it, queueId) }, startIndex.toInt(), startPositionMs)
-        c.prepare()
+        engine().setQueue(queueId, items.map { toMediaItem(it, queueId) }, startIndex.toInt(), startPositionMs)
     }
 
     override suspend fun insert(index: Long, items: List<EngineItem>) {
-        val c = controller()
-        val queueId = queueIdOf(c)
-        nextRound = null
-        c.addMediaItems(index.toInt(), items.map { toMediaItem(it, queueId) })
+        val e = engine()
+        val queueId = e.queueId
+        e.insert(index.toInt(), items.map { toMediaItem(it, queueId) })
     }
 
     override suspend fun remove(index: Long) {
-        val c = controller()
-        // Removing the last item empties the queue: keep its id, as iOS does.
-        if (c.mediaItemCount == 1) emptyQueueId = queueIdOf(c)
-        nextRound = null
-        c.removeMediaItem(index.toInt())
+        engine().remove(index.toInt())
     }
 
     override suspend fun move(from: Long, to: Long) {
-        val c = controller()
-        nextRound = null
-        c.moveMediaItem(from.toInt(), to.toInt())
+        engine().move(from.toInt(), to.toInt())
     }
 
-    /** Empties the queue and drops the play intent, as on iOS (ExoPlayer's stop() keeps it). */
     override suspend fun clear() {
-        val c = controller()
-        emptyQueueId = null
-        nextRound = null
-        c.pause()
-        c.stop()
-        c.clearMediaItems()
+        engine().clearQueue()
     }
 
     override suspend fun play() {
-        val c = controller()
-        if (c.mediaItemCount == 0) return
-        when (c.playbackState) {
-            // After an error the player is idle; preparing again retries the current item.
-            Player.STATE_IDLE -> {
-                startCount++
-                c.prepare()
-            }
-            // Play after the end starts the last track again.
-            Player.STATE_ENDED -> {
-                startCount++
-                c.seekTo(c.currentMediaItemIndex, 0)
-            }
-        }
-        c.play()
+        engine().play()
     }
 
     override suspend fun pause() {
-        controller().pause()
+        engine().pause()
     }
 
     override suspend fun seekTo(positionMs: Long) {
-        controller().seekTo(positionMs)
+        engine().seekTo(positionMs)
     }
 
+    /** The start of [index]; the entry that is current starts again (a start). */
     override suspend fun skipTo(index: Long) {
-        val c = controller()
-        // The same entry again is a start with no media item transition.
-        if (index.toInt() == c.currentMediaItemIndex) startCount++
-        c.seekTo(index.toInt(), 0)
-        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        engine().seekTo(index.toInt(), 0)
     }
 
     override suspend fun skipToNext() {
-        val c = controller()
-        c.seekToNextMediaItem()
-        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        engine().seekToNext()
     }
 
     override suspend fun skipToPrevious() {
-        val c = controller()
-        val before = c.currentMediaItemIndex
-        c.seekToPrevious()
-        // A restart (after three seconds, or on the first entry) has no media item transition.
-        if (c.currentMediaItemIndex == before) {
-            startCount++
-            emit(c)
-        }
-        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        engine().seekToPrevious()
     }
 
-    override suspend fun getState(): EngineEvent = snapshot(controller())
+    override suspend fun getState(): EngineEvent = snapshot(engine())
 
     override suspend fun getQueue(): EngineQueue {
-        val c = controller()
-        val count = c.mediaItemCount
+        val e = engine()
+        val count = e.mediaItemCount
         return EngineQueue(
-            queueId = queueIdOf(c),
-            items = (0 until count).map { toEngineItem(c.getMediaItemAt(it)) },
-            index = if (count > 0) c.currentMediaItemIndex.toLong() else null,
-            round = 0,
-            repeatMode = repeatMode,
-            gapless = gapless,
+            queueId = e.queueId,
+            items = (0 until count).map { toEngineItem(e.getMediaItemAt(it)) },
+            index = if (count > 0) e.currentMediaItemIndex.toLong() else null,
+            round = e.round,
+            repeatMode = repeatOf(e.repeatMode),
+            gapless = e.gapless,
         )
     }
 
     override suspend fun setRepeatMode(mode: EngineRepeatMode) {
-        val c = controller()
-        if (mode == repeatMode) return
-        repeatMode = mode
-        emit(c)
+        engine().repeatMode = when (mode) {
+            EngineRepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            EngineRepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            EngineRepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        }
     }
 
     override suspend fun setNextRound(afterRound: Long, itemIds: List<String>?) {
-        val c = controller()
-        // No wrap yet (phase 4 contract stub): the round is always 0.
-        if (afterRound != 0L) throw FlutterError("stale-round", "The round has moved on; give the next one", null)
-        if (itemIds == null) {
-            nextRound = null
-            return
+        when (engine().setNextRound(afterRound, itemIds)) {
+            null -> Unit
+            "stale-round" -> throw FlutterError("stale-round", "The round has moved on; give the next one", null)
+            else -> throw FlutterError("bad-round", "The next round must list every entry of the queue once", null)
         }
-        val ids = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
-        if (itemIds.size != ids.size || itemIds.toSet() != ids.toSet() || itemIds.toSet().size != ids.size) {
-            throw FlutterError("bad-round", "The next round must list every entry of the queue once", null)
-        }
-        nextRound = itemIds
     }
 
     override suspend fun setGapless(on: Boolean) {
-        gapless = on
+        engine().setGapless(on)
     }
 
-    /** Debug builds only. Phase 4 contract stub: the capture is the Android engine package's. */
+    /**
+     * Debug builds only ([PcmRecorder]). While something is loaded, the capture starts at a seek
+     * to where the player is, so that audio the sink already took is not captured as if new.
+     */
     override suspend fun startPcmCapture(path: String, maxDurationMs: Long) {
         if (!debuggable) throw FlutterError("unavailable", "PCM capture is debug-only", null)
-        throw FlutterError("unimplemented", "PCM capture is not built yet", null)
+        // Only into the app's own data folder (a test's temporary file), never beside the music.
+        val app = context ?: throw FlutterError("detached", "The audio engine is not attached", null)
+        if (!File(path).canonicalFile.startsWith(app.dataDir.canonicalFile)) {
+            throw FlutterError("bad-path", "The capture goes in the app's own data folder", null)
+        }
+        val e = engine()
+        val loaded = e.mediaItemCount > 0 &&
+            (e.playbackState == Player.STATE_READY || e.playbackState == Player.STATE_BUFFERING)
+        try {
+            PcmRecorder.start(path, maxDurationMs, afterFlush = loaded)
+        } catch (err: IOException) {
+            throw FlutterError("io", "Cannot write the capture: ${err.message}", null)
+        }
+        if (loaded) e.seekTo(e.currentPosition)
     }
 
-    override suspend fun stopPcmCapture(): PcmCapture? = null
+    override suspend fun stopPcmCapture(): PcmCapture? = if (debuggable) PcmRecorder.stop() else null
 
     override suspend fun getSessionInfo(): SessionInfo {
         val c = controller()
@@ -290,8 +281,8 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         val metadata = MediaMetadata.Builder()
             .setExtras(
                 Bundle().apply {
-                    putString(QUEUE_ID, queueId)
-                    putString(TRACK_ID, item.trackId)
+                    putString(NeupodPlayer.QUEUE_ID, queueId)
+                    putString(NeupodPlayer.TRACK_ID, item.trackId)
                 },
             )
             .setTitle(item.title)
@@ -305,7 +296,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         return MediaItem.Builder()
             .setMediaId(item.id)
             .setUri(uri)
-            // Survives the trip to the session, which drops the URI (PlaybackService.onAddMediaItems).
+            // Survives a trip through the session, which drops the URI (PlaybackService.onAddMediaItems).
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(metadata)
             .build()
@@ -317,7 +308,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         return EngineItem(
             id = m.mediaId,
             uri = (m.requestMetadata.mediaUri ?: m.localConfiguration?.uri)?.toString() ?: "",
-            trackId = metadata.extras?.getString(TRACK_ID),
+            trackId = metadata.extras?.getString(NeupodPlayer.TRACK_ID),
             title = metadata.title?.toString(),
             artist = metadata.artist?.toString(),
             album = metadata.albumTitle?.toString(),
@@ -326,44 +317,35 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         )
     }
 
-    private fun snapshot(p: Player): EngineEvent {
-        val hasItems = p.mediaItemCount > 0
-        val status = when (p.playbackState) {
+    private fun snapshot(e: NeupodPlayer): EngineEvent {
+        val hasItems = e.mediaItemCount > 0
+        val status = when (e.playbackState) {
             Player.STATE_BUFFERING -> EngineStatus.LOADING
             Player.STATE_READY -> EngineStatus.READY
             Player.STATE_ENDED -> EngineStatus.ENDED
             else -> EngineStatus.IDLE
         }
         return EngineEvent(
-            queueId = queueIdOf(p),
+            queueId = e.queueId,
             status = status,
-            playWhenReady = p.playWhenReady,
+            playWhenReady = e.playWhenReady,
             // False while playback is suppressed (a transient loss of audio focus).
-            isPlaying = p.isPlaying,
-            index = if (hasItems) p.currentMediaItemIndex.toLong() else null,
-            itemId = p.currentMediaItem?.mediaId,
-            positionMs = if (hasItems) p.currentPosition else 0,
-            durationMs = p.duration.takeIf { hasItems && it != C.TIME_UNSET },
-            queueLength = p.mediaItemCount.toLong(),
-            format = audioFormat(p),
-            errorMessage = p.playerError?.let { "${it.errorCodeName}: ${it.message}" },
-            // Not applied here yet (phase 4 contract stub): the Dart player's interim skip acts.
-            skipsUnplayable = false,
-            startCount = startCount,
-            round = 0,
-            repeatMode = repeatMode,
-            // Not reported yet (phase 4 contract).
-            output = EngineOutput(route = EngineRoute.UNKNOWN),
+            isPlaying = e.isPlaying,
+            index = if (hasItems) e.currentMediaItemIndex.toLong() else null,
+            itemId = e.currentMediaItem?.mediaId,
+            positionMs = if (hasItems) e.currentPosition else 0,
+            durationMs = e.duration.takeIf { hasItems && it != C.TIME_UNSET },
+            queueLength = e.mediaItemCount.toLong(),
+            format = audioFormat(e),
+            errorMessage = e.playerError?.let { "${it.errorCodeName}: ${it.message}" },
+            // The engine applies the unplayable-entry rule itself (NeupodPlayer).
+            skipsUnplayable = true,
+            startCount = e.startCount,
+            round = e.round,
+            repeatMode = repeatOf(e.repeatMode),
+            output = PlaybackService.current?.output ?: EngineOutput(route = EngineRoute.UNKNOWN),
         )
     }
-
-    /** The current queue's id: from the items' metadata, or the id of an empty queue. */
-    private fun queueIdOf(p: Player): String? =
-        if (p.mediaItemCount == 0) {
-            emptyQueueId
-        } else {
-            p.getMediaItemAt(0).mediaMetadata.extras?.getString(QUEUE_ID)
-        }
 
     private fun audioFormat(p: Player): EngineFormat? {
         val group = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
@@ -386,8 +368,14 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         )
     }
 
+    private fun repeatOf(mode: Int): EngineRepeatMode = when (mode) {
+        Player.REPEAT_MODE_ONE -> EngineRepeatMode.ONE
+        Player.REPEAT_MODE_ALL -> EngineRepeatMode.ALL
+        else -> EngineRepeatMode.OFF
+    }
+
     private companion object {
-        const val QUEUE_ID = "net.stuartfraser.neupod.queueId"
-        const val TRACK_ID = "net.stuartfraser.neupod.trackId"
+        /** Debug builds only: the hooks the Android engine's own integration tests drive. */
+        const val TEST_CHANNEL = "net.stuartfraser.neupod/neupod_audio_test"
     }
 }

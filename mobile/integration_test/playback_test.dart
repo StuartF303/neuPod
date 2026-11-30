@@ -231,8 +231,16 @@ void main() {
     await player.setQueue([missing, mp3]);
     await player.play();
 
-    // The bad entry reports an error and the queue goes on to the MP3.
-    await until((s) => s.index == 1 && s.isPlaying, reason: 'skipped to next');
+    // The bad entry reports an error. The user chose it (setQueue), so an
+    // engine that applies the firmware's unplayable-entry rule keeps the
+    // error there (decision 0014) and Next moves on; until an engine does,
+    // the Dart player's interim skip goes on to the MP3 by itself.
+    final failedOrSkipped = await until(
+      (s) => (s.index == 0 && s.error != null) || (s.index == 1 && s.isPlaying),
+      reason: 'the error on the missing entry, or the skip past it',
+    );
+    if (failedOrSkipped.index == 0) await player.skipToNext();
+    await until((s) => s.index == 1 && s.isPlaying, reason: 'playing the MP3');
     await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
   });
 }

@@ -47,9 +47,23 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
         )
     }
 
+    /**
+     * Media3's DefaultAudioSink, with float output for high-resolution PCM (24-bit and 32-bit
+     * decodes reach the AudioTrack whole rather than cut to 16 bits; 16-bit stays 16-bit), and,
+     * only in a debuggable app, the PCM capture: a [TeeAudioProcessor] that copies what goes to
+     * the AudioTrack to [PcmRecorder], and a wrapper that tells it where streams start.
+     */
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): AudioSink? = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
+    ): AudioSink? {
+        val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val builder = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(true)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+        if (!debuggable) return builder.build()
+        builder.setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(PcmRecorder.bufferSink)))
+        return PcmRecorder.wrap(builder.build())
+    }
 }

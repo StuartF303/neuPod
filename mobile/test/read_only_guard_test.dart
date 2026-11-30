@@ -254,6 +254,20 @@ const _allowed = <_Allowed>[
     'removeRoot RELEASES a write grant the user might hold; the picker '
         'asks only for read (takePersistableUriPermission uses READ)',
   ),
+  _Allowed(
+    'packages/neupod_audio/android/src/main/kotlin/net/stuartfraser/'
+        'neupod/neupod_audio/PcmCapture.kt',
+    'val stream = BufferedOutputStream(java.io.FileOutputStream(file), 1 shl 16)',
+    'the debug-only PCM capture (decision 0014) writes a WAV a test asks '
+        "for; NeupodAudioPlugin refuses any path outside the app's own data "
+        'folder, and a release build refuses the call',
+  ),
+  _Allowed(
+    'packages/neupod_audio/android/src/main/kotlin/net/stuartfraser/'
+        'neupod/neupod_audio/PcmCapture.kt',
+    'RandomAccessFile(file, "rw").use { it.write(header()) }',
+    "the same capture file's WAV header, in the app's own data folder",
+  ),
 ];
 
 final _lineComment = RegExp(r'(?<!:)//.*$', multiLine: true);
