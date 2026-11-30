@@ -118,19 +118,25 @@ void main() {
             'A, the whole signal is $total',
       );
 
-      final lag = lagCorrelation(wav, window, base: markA);
-      // ignore: avoid_print
-      print('JOIN $name: window $lag');
-      expect(
-        lag.bestLag,
-        window['expected_lag'],
-        reason: '$name: the join window is ${lag.bestLag} frame(s) off; $lag',
-      );
-      expect(
-        lag.bestCorrelation,
-        greaterThanOrEqualTo(window['min_correlation'] as num),
-        reason: '$name: correlation at the join; $lag',
-      );
+      // Lossy pairs: alignment by correlation. The lossless pair's window
+      // has no lag fields; its exact-sample check below covers it.
+      if (!lossless) {
+        final lag = lagCorrelation(wav, window, base: markA);
+        // ignore: avoid_print
+        print('JOIN $name: window $lag');
+        expect(
+          lag.bestLag,
+          window['expected_lag'],
+          reason:
+              '$name: the join window is ${lag.bestLag} frame(s) off; '
+              '$lag',
+        );
+        expect(
+          lag.bestCorrelation,
+          greaterThanOrEqualTo(window['min_correlation'] as num),
+          reason: '$name: correlation at the join; $lag',
+        );
+      }
 
       if (lossless) {
         // Every sample of the window equals the source: max_abs_error 0.

@@ -34,6 +34,18 @@ LagResult lagCorrelation(
   Map<String, dynamic> window, {
   int base = 0,
 }) {
+  const needed = ['first_frame', 'length', 'lag_search', 'ch0', 'ch1'];
+  final missing = [
+    for (final k in needed)
+      if (window[k] == null) k,
+  ];
+  if (missing.isNotEmpty) {
+    throw StateError(
+      'the manifest window has no $missing (has ${window.keys.toList()}): '
+      'only lossy windows carry the lag fields; a lossless one is compared '
+      'sample for sample',
+    );
+  }
   final first = window['first_frame'] as int;
   final length = window['length'] as int;
   final search = window['lag_search'] as int;
