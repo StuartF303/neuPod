@@ -29,6 +29,34 @@ is expected while the phone is not attached.
   without a terminal. It was run in a separate `tmux` window and the owner typed the password there.
 - iOS CI runs on GitHub-hosted macOS runners.
 
+## SQLite in CI
+
+The `sqlite3` package bundles SQLite through a build hook: during `flutter build` or `flutter test` it downloads a
+prebuilt library per target (for example `libsqlite3.arm64.android.so`) from the package's GitHub release, in one
+attempt, and checks it against a sha256 pinned in the package. On 2026-11-30 that download failed in every
+`android-integration` run from 20:42 UTC (runs 46508657382 and 46509737865, two attempts each, and 46518195702) with
+"Unexpected response code: 618 jwt:expired" from GitHub's release-asset redirect, one ABI per run (arm64 or arm), while
+the `android` job, building the same APK at the same minute, passed. The NDK download (needed since #188) was not the
+cause: the hook ran after the NDK was installed, under a minute after its request, and the redirect's signed URL is
+valid for 5 minutes; the runner clocks matched GitHub's job timestamps. The 618 came from GitHub's side.
+
+So no CI job lets the hook download. In `check`, `android`, `android-integration`, `ios` and `goldens`, after
+`flutter pub get`, `mobile/tool/ci_sqlite_prebuilt.sh`:
+
+1. fetches the `libsqlite3` files for the runner's targets (Linux: `android` and `linux`; macOS: `ios`, `ios_sim`,
+   `macos`) with `curl --retry-all-errors` and three outer attempts, each asking github.com for a fresh redirect, and
+   checks each file against the sha256 in the package's `lib/src/hook/asset_hashes.dart` in the pub cache (the same
+   check the hook makes). `actions/cache` keeps the folder (`~/.cache/neupod-sqlite3`) per OS and `sqlite3` version, so
+   most runs download nothing;
+2. serves the folder on `127.0.0.1:8787` and adds the package's documented `url_pattern` user-define to the job's working
+   copy of `mobile/pubspec.yaml` (`hooks: user_defines: sqlite3: url_pattern: http://127.0.0.1:8787/$FILENAME`). The hook
+   then "downloads" the same bytes locally and checks the hash again.
+
+The committed `pubspec.yaml` has no `hooks:` section, so local and release builds are unchanged and the bundled SQLite is
+byte for byte the same. This is build time only; the app makes no network connection (R1). When `sqlite3` is upgraded
+the cache key changes and the script fetches the new release's files. If `pubspec.yaml` ever gets a `hooks:` section,
+the script stops with an error: merge the `url_pattern` into it there.
+
 ## Goldens (screenshot tests)
 
 The golden PNGs under `mobile/test/ui/{components,screens,device}/goldens` are made and compared on one machine only:
