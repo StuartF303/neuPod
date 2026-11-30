@@ -16,8 +16,10 @@ next shuffled round, gapless), transport (play, pause, seek, skip), a stream of 
 is extrapolated on the Dart side), and a debug-only PCM capture. The contract is `pigeon/messages.dart`; regenerate
 with `dart run pigeon --input pigeon/messages.dart` then `dart format lib`.
 
-Not yet: Ogg Opus and Vorbis on iOS (bundled Xiph decoders, phase 4), ALAC on Android (Apple's decoder as a Media3
-decoder, phase 4), playback resumption from the system UI, interruption resume rules, and what the phase 4 contract
+ALAC on Android plays through Apple's decoder as a Media3 decoder (`AlacDecoder.kt`, `AlacAudioRenderer.kt`,
+`src/main/cpp/`; decision [0016](../../../docs/app/decisions/0016-android-alac-flac.md)).
+
+Not yet: Ogg Opus and Vorbis on iOS (bundled Xiph decoders, phase 4), playback resumption from the system UI, interruption resume rules, and what the phase 4 contract
 below leaves to the engine packages.
 
 ## Phase 4 contract
@@ -151,8 +153,9 @@ actor a little after the next entry is sounding, and a command in that gap must 
 8. **PCM capture.** Add a `TeeAudioProcessor` with a `WavFileAudioBufferSink`-style sink in
    `NeupodRenderersFactory.buildAudioSink`, only when the app is debuggable. Record the marks from media item
    transitions and the frames written.
-9. **ALAC.** Add the renderer in `NeupodRenderersFactory.buildAudioRenderers`, ahead of the MediaCodec renderer, from
-   its own file.
+9. **ALAC.** Done (decision 0016): `AlacAudioRenderer` in `NeupodRenderersFactory.buildAudioRenderers`, ahead of the
+   MediaCodec renderer. 24-bit ALAC and FLAC reach the output intact only with float output in `buildAudioSink`
+   (decision 0014's seam; not yet a numbered item above): without it `DefaultAudioSink` cuts them to 16-bit.
 10. **Unplayable entries.** Apply the same rule as iOS item 9, in the service, so it also holds with no Flutter
     engine:
     - It replaces the Dart skip and `ErrorRecovery.kt`'s re-prepare for automatic advances.
