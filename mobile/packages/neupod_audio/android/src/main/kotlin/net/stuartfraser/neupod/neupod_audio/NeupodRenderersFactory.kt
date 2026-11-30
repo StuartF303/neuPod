@@ -35,6 +35,9 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>,
     ) {
+        // ALAC with Apple's decoder first, so it wins over a phone's own ALAC codec (decision 0016);
+        // a stream it declines falls through to the MediaCodec renderer that super adds.
+        out.add(AlacAudioRenderer(eventHandler, eventListener, audioSink))
         super.buildAudioRenderers(
             context,
             extensionRendererMode,
