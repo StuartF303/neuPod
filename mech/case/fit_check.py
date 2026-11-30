@@ -1,4 +1,4 @@
-"""Mid-frame v0.4 in the back shell v0.1: interference and side clearance -> fit_check.{json,png}"""
+"""Mid-frame v0.5 in the back shell v0.1: interference and side clearance -> fit_check.{json,png}"""
 import json, pathlib, sys
 import numpy as np, trimesh, cadquery as cq, matplotlib
 matplotlib.use("Agg")

@@ -1,7 +1,8 @@
 # Back shell (case base): parametric model from the scans, v0.1
 
-`back_shell_v0_1.step` is the stainless back shell as one CadQuery solid. It uses the mid-frame datum
-(`../frame/README.md`): Z = 0 at the mid-frame's front-most face, and −Z points toward the back.
+`back_shell_v0_1.step` is the stainless back shell as one CadQuery solid. It uses the mid-frame v0.5 datum
+(`../frame/parametric/`): Z = 0 at the inside face of the front panel (the crossbar top), and −Z points
+toward the back.
 
 Fit to the scans (`deviation_back_shell_v0_1.json`):
 
@@ -24,9 +25,9 @@ Most of the inside misses are the end blocks (dock and jack/insert), which aren'
 | side wall thickness | ≈1.0–1.1 | inside scan (outer and inner face) |
 | flat back | ≈49 × 91, rising into a curved edge ≈R6 over the first 3.5 mm | outside scan, scaled +1.3 % X / +0.7 % Y to meet the inside scan |
 | back face to rim | 8.3 | `params.py`; check with calipers |
-| rim position | Z = −1.4, i.e. 1.4 mm behind the frame's front face | `params.py` stack; check with calipers |
+| rim position | Z = −0.7, i.e. 0.7 mm behind the front panel's inside face | inferred: puts the frame's clip ridges in the latch windows; check with calipers |
 | floor thickness | 0.5 | estimate: the polished floor didn't scan |
-| dock hole | 21 × 3, fully rounded ends, centre X 0.4, centre 3.6 mm below the rim | `params.py` |
+| dock hole | 21 × 3, fully rounded ends, centre X 0.4, centre 3.6 mm below the rim | `params.py`, which used the old stack; check the height |
 
 **Latch features on the inner side walls** (inside scan):
 - **Windows:** recesses out to x ±30.5, from the rim down to 1.6 mm, at y −25.5…−22, −4…−0.5 and
@@ -38,24 +39,22 @@ Most of the inside misses are the end blocks (dock and jack/insert), which aren'
 
 ## Mid-frame fit (`fit_check.py` → `fit_check.json`, `fit_check.png`)
 
-With the current `params.py` stack (rim at Z = −1.4):
+Mid-frame v0.5 with the crossbar facing the front panel and the rim at Z = −0.7:
 
 | region | gap to the shell wall (median) |
 |---|---|
-| plain side walls | 1.44 |
-| side pads | 0.58 |
-| clip pads | 0.51 |
-| ends | 0.72 |
-| clip ridges | **−0.35, i.e. they clash with the tabs under the windows** (7.8 mm³ total) |
+| clip pads, against the tabs under the windows | 0.20 |
+| clip ridges, inside the windows | 0.45 to the back of the window (they hook under the window's edge) |
+| other side pads | 0.57 |
+| plain side walls | 1.36 |
+| ends | 0.87 |
 
-In this stack the ridges land in the tab band, not in the windows, so either the frame-to-rim height or
-which way round the frame faces is wrong. If the ridges latch into the windows, the frame's ridged end has
-to sit at the rim. The answer is a measurement on the donor (see below).
+There's no interference. The fit is snug at the clips and pads, and the plain walls stand clear.
 
 ## Needs calipers or a look at the donor
 
-1. Which windows the frame's clip ridges latch into, and how far the frame's front face stands above the
-   shell rim when it's clipped in.
+1. With the front panel off and the frame clipped in, the height from the shell rim to the top of the
+   crossbar. The model says 0.7.
 2. Shell outer width and length at the rim, inner width 2 mm below the rim, depth from back face to rim.
 3. Jack/hold openings and the plastic top insert: these are in `params.py` but not modelled here.
 

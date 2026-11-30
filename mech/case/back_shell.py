@@ -1,9 +1,9 @@
 """
 iPod Classic 6G (A1238) stainless back shell: parametric CadQuery model from the Metro X scans, v0.1
 
-Datum: same as mech/frame (and frame/parametric/midframe.py). Units are mm, X/Y are centred, +Y points
-toward the LCD / hold-switch end, +X is right viewed from the front, Z = 0 is the front-most face of the
-mid-frame and -Z points toward the back.
+Datum: same as frame/parametric/midframe.py (v0.5). Units are mm, X/Y are centred, +Y points toward the
+LCD / hold-switch end, +X is right viewed from the front, Z = 0 is the inside face of the front panel
+(= mid-frame crossbar top, level with the display top) and -Z points toward the back.
 
 The shell is two lofts through rounded-rectangle sections, outer minus inner, plus the dock hole.
 
@@ -13,10 +13,11 @@ Where the numbers come from:
     therefore scaled by OUT_SCALE so they meet the inside scan's outer wall.
   * The straight sides, rim and inner wall come from back_in_mesh, which was levelled on the rim. Its
     outer size, 62.1 x 103.5, agrees with Apple's 61.8 x 103.5.
-  * Depth back-to-rim and where the rim sits against the frame (Z_RIM) come from mech/params.py
-    (back face to rim 8.3, rim 1.4 behind the frame's front face). Both need calipers.
+  * Depth back-to-rim (8.3) comes from mech/params.py. The rim position (Z_RIM) is inferred: it puts the
+    mid-frame's clip ridges in the shell's latch windows. Both need calipers.
   * The inside of the curved back (floor) did not scan (polished steel), so the floor is an estimate.
-  * The dock hole comes from mech/params.py (W 21 measured, H 3, centre X 0.4, centre 3.6 below the rim).
+  * The dock hole comes from mech/params.py (W 21 measured, H 3, centre X 0.4, centre 3.6 below the rim);
+    its height came from the old stack, so check it.
 """
 import pathlib
 import cadquery as cq
@@ -24,7 +25,7 @@ import cadquery as cq
 HERE = pathlib.Path(__file__).parent
 
 # ---------------------------------------------------------------- placement / depth   (CALIPER)
-Z_RIM = -1.4          # rim plane in the frame datum (params: Z_RIM 2.1 - Z_FRONT_IN 3.5)
+Z_RIM = -0.7          # rim plane: inferred so the frame's clip ridges (Z -0.85..-2.2) sit in the windows
 DEPTH = 8.3           # outer back face to rim (params BACK_SHELL_SIDE_H 7.8 + 0.5)
 FLOOR_T = 0.5         # back thickness: estimate, floor did not scan
 Z_BACK = Z_RIM - DEPTH

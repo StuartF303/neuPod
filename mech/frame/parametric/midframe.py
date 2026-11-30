@@ -1,15 +1,21 @@
 """
-iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.4
+iPod Classic 6G (A1238) mid-frame — parametric CadQuery model from the Metro X scans, v0.5
 
 Unlike ../frame_from_scan.step (a stack of Z-slabs, stepped walls), every wall here is a flat face:
 the outside is built from a table of wall runs, so the faces that matter for the case fit are clean
 planes joined at proper edges.
 
-Output datum (same as mech/frame/README.md): mm; X/Y centred on the outer walls; +Y toward the LCD
-(hold-switch end); +X right viewed from the front; Z = 0 at the front-most face, -Z toward the back shell.
+Datum (v0.5): mm; X/Y centred on the outer walls; +Y toward the LCD / hold-switch end; +X right viewed
+from the front; Z = 0 at the top of the crossbar = the inside (back) face of the front panel, which is
+also level with the top of the display (Stuart, calipers); -Z toward the back shell.
 
-Internally the parts are built in the SCAN frame (see params_measured.json): Z = 0 on the rear face of
-the rib web, +Z toward the back shell, X mirrored. to_datum() rotates 180 deg about Y and shifts Z.
+Orientation: the crossbar side faces the FRONT (it touches the back of the front panel), so the scan
+half "1106_03frame_top" is the front face and "frame-new1-btm" the rear. The scan frame (params_measured.json)
+already has +Z toward the front, so to_datum() only shifts Z. (mech/params.py and ../frame_from_scan.step
+assume the opposite way round.)
+
+Caliper checks: 6.75 over the crossbar (sets CROSSBAR_TOP), 5.30 elsewhere (dock strap to rib web), dock
+strap 0.75.
 
 Construction (2.5D):
   * long side rails  – table of runs along Y (outer/inner wall, Z range), mirrored L/R
@@ -35,7 +41,7 @@ ENV_L = 100.5         # outer envelope length                   CALIPER
 ENV_R = 4.4           # plan corner radius
 WEB_T = 0.35          # rib web thickness: the halves only overlap on vertical walls, so this
                       # sets the front/rear registration. frame_from_scan got 0.6.  CALIPER
-LIP_TOP = M["lip_levels"][0]            # crossbar lip top
+CROSSBAR_TOP = 1.45    # crossbar top above the web face: 6.75 overall by calipers (scan read 1.55)
 # Dock end (scan frame). The end wall is one continuous band across the full width, and the dock strap
 # spans between the pocket walls, 0.75 thick (caliper), with its front face as the frame's front-most face.
 END_Y_IN = 47.3                 # inner edge of the end band (scan: 47.3-47.5)
@@ -43,19 +49,19 @@ END_Z = (-4.25, 0.1)            # end band front / rear faces
 STRAP = dict(x=13.2, y0=-49.45, y1=-44.45, z_front=-5.30, t=0.75)   # t: CALIPER 0.75
 # Asymmetric / one-off features (x0, x1, y0, y1, z0, z1) — measured from height maps
 # Side clips: inside each of the three "intermediate" runs sits a clip pad (x 29.5) carrying a
-# catch ridge (x 30.05) at the rear end of the wall; the ridge is what grips the back shell
-# (shell inner wall ~29.9).  Scan frame: (y0, y1), mirrored L/R.
+# catch ridge (x 30.05) at the FRONT end of the wall; the ridges line up with the latch windows just
+# under the back shell's rim.  Scan frame: (y0, y1), mirrored L/R.
 CLIP_Y = [(-25.4, -22.7), (-3.6, -0.5), (19.6, 23.0)]
 CLIP_PAD_X, CLIP_RIDGE_X = 29.5, 30.05
 CLIP_PAD_Z, CLIP_RIDGE_Z = (-3.9, 0.6), (-0.75, 0.6)
 
-# (scan-frame x0, x1, y0, y1, z0, z1); names give the side as seen from the FRONT
+# (scan-frame x0, x1, y0, y1, z0, z1); left/right as seen from the front
 FEATURES = {
     "top_end_bar":            (-29.45, 29.45, 48.3, 50.25, -0.30, 0.40),
-    "upper_ledge_front_right": (-29.45, -27.8, 40.5, 48.3, -0.40, 0.30),
-    "upper_block_front_left":  (27.8, 29.45, 40.5, 48.3, -2.05, 0.10),
-    "upper_flange_front_left": (26.0, 27.8, 43.5, 48.3, -2.10, -1.70),
-    "latch_tab_front_left":    (23.5, 27.8, 28.0, 29.6, -4.00, -1.80),
+    "upper_ledge_left":       (-29.45, -27.8, 40.5, 48.3, -0.40, 0.30),
+    "upper_block_right":      (27.8, 29.45, 40.5, 48.3, -2.05, 0.10),
+    "upper_flange_right":     (26.0, 27.8, 43.5, 48.3, -2.10, -1.70),
+    "latch_tab_right":        (23.5, 27.8, 28.0, 29.6, -4.00, -1.80),
     "dock_pocket_wall_a":      (-13.2, -12.4, -49.45, -44.45, -5.30, 0.10),
     "dock_pocket_wall_b":      (12.4, 13.2, -49.45, -44.45, -5.30, 0.10),
 }
@@ -110,7 +116,7 @@ def build():
     for p in OUT["web"]:
         parts.append(outline_solid(p, -WEB_T, 0.0))
     for p in OUT["lip"]:
-        parts.append(outline_solid(p, -WEB_T, LIP_TOP))
+        parts.append(outline_solid(p, -WEB_T, CROSSBAR_TOP))
 
     body = parts[0]
     for p in parts[1:]:
@@ -127,15 +133,14 @@ def build():
 
 
 def to_datum(body):
-    """scan frame -> mech/frame datum: rotate 180 deg about Y, then Z = 0 at the front-most face."""
-    body = body.rotate((0, 0, 0), (0, 1, 0), 180)
-    return body.translate((0, 0, -body.val().BoundingBox().zmax))
+    """scan frame -> datum: Z = 0 at the crossbar top (inside face of the front panel)."""
+    return body.translate((0, 0, -CROSSBAR_TOP))
 
 
 if __name__ == "__main__":
     frame = to_datum(build())
-    cq.exporters.export(frame, str(HERE / "midframe_v0_4.step"))
-    cq.exporters.export(frame, str(HERE / "midframe_v0_4.stl"), tolerance=0.01, angularTolerance=0.1)
+    cq.exporters.export(frame, str(HERE / "midframe_v0_5.step"))
+    cq.exporters.export(frame, str(HERE / "midframe_v0_5.stl"), tolerance=0.01, angularTolerance=0.1)
     bb = frame.val().BoundingBox()
     print(f"bbox {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}  z {bb.zmin:.2f}..{bb.zmax:.2f}  "
           f"vol {frame.val().Volume():.0f} mm3  valid {frame.val().isValid()}")
