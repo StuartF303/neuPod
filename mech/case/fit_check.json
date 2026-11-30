@@ -2,33 +2,33 @@
  "interference_volume_mm3": 0.0,
  "rim_z": 0.74,
  "clip_ridges": {
-  "n": 308,
-  "min": 0.021,
+  "n": 302,
+  "min": 0.104,
   "median": 0.45,
   "max": 0.53
  },
  "clip_pads": {
-  "n": 766,
+  "n": 713,
   "min": 0.2,
   "median": 0.2,
-  "max": 0.964
+  "max": 0.948
  },
  "side_pads_other": {
-  "n": 2571,
-  "min": 0.117,
-  "median": 0.566,
+  "n": 2576,
+  "min": 0.068,
+  "median": 0.571,
   "max": 1.1
  },
  "plain_side_walls": {
-  "n": 5674,
-  "min": 0.712,
-  "median": 1.36,
-  "max": 2.119
+  "n": 5648,
+  "min": 0.708,
+  "median": 1.359,
+  "max": 2.121
  },
  "ends": {
-  "n": 2191,
+  "n": 2208,
   "min": 0.113,
-  "median": 0.846,
-  "max": 1.81
+  "median": 0.832,
+  "max": 1.779
  }
 }

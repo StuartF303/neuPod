@@ -122,8 +122,8 @@ def build(centred=False):
     pocket = blk(DOCK_CX - INSERT_POCKET[0] / 2, DOCK_CX + INSERT_POCKET[0] / 2, y_pocket, y_pocket + 2.0,
                  DOCK_ZC - INSERT_POCKET[1] / 2, DOCK_ZC + INSERT_POCKET[1] / 2)
     shell = shell.cut(pocket)
-    for sx in (-1, 1):                                             # screw step-ups, 1.4 thick from the outside
-        boss = (cq.Workplane("XZ").circle(p.DOCK_BOSS_D / 2).extrude(-(p.DOCK_BOSS_T - p.DOCK_AP_WALL_T))
+    for sx in (-1, 1):                                             # screw tabs 2.5 x 4, 1.4 thick from the outside
+        boss = (cq.Workplane("XZ").rect(*p.DOCK_BOSS_WH).extrude(-(p.DOCK_BOSS_T - p.DOCK_AP_WALL_T))
                 .translate((DOCK_CX + sx * p.DOCK_INSERT_SCREW_PITCH / 2, y_pocket, DOCK_ZC)))
         tap = (cq.Workplane("XZ").circle(0.45).extrude(-2.0)
                .translate((DOCK_CX + sx * p.DOCK_INSERT_SCREW_PITCH / 2, END_OUT_Y + 0.2, DOCK_ZC)))

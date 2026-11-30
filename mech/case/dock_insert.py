@@ -5,7 +5,8 @@ Stuart's calipers (30 Nov 2026), original insert: 30 x 5 overall, 1.5 thick at t
 PH000 screws 27 apart threading into small step-ups on the shell (1.4 thick there). A lip passes through
 the 23 x 4 hole in the steel (0.3 thick there) and sits flush with the outside.
 Assumed: lip = hole less 0.1 a side, 0.3 deep; flange 1.2 thick behind the steel, cut back around the
-step-ups; screw ears (DOCK_INSERT_EAR_T) sit on the step-up faces.
+metal tabs (2.5 x ~4, indents in the plastic); the plastic behind each tab (DOCK_INSERT_EAR_T, a guess)
+is what the screw clamps.
 
 The USB-C opening clears a plug's metal shell (8.25 x 2.4) with ~0.3 a side. The receptacle mouth must sit
 flush with, or just behind, the insert's outer face, or the cable's moulded body has to fit in the hole too.
@@ -43,8 +44,10 @@ def build(centred=False):
     body = lip.union(flange)
     for sx in (-1, 1):                    # clear the step-ups, then an ear on each step-up face
         x = sx * p.DOCK_INSERT_SCREW_PITCH / 2
-        clear = cq.Workplane("XZ").circle(p.DOCK_BOSS_D / 2 + 0.15).extrude(-(p.DOCK_BOSS_T - L_T)).translate((x, y_out + L_T, 0))
-        ear = (cq.Workplane("XZ").circle(F_H / 2).extrude(-p.DOCK_INSERT_EAR_T)
+        bw, bh = p.DOCK_BOSS_WH
+        clear = (cq.Workplane("XZ").rect(bw + 0.2, min(bh + 0.2, F_H + 1)).extrude(-(p.DOCK_BOSS_T - L_T))
+                 .translate((x, y_out + L_T, 0)))                     # indent for the metal tab
+        ear = (cq.Workplane("XZ").rect(bw + 1.6, F_H).extrude(-p.DOCK_INSERT_EAR_T)
                .translate((x, y_out + p.DOCK_BOSS_T, 0))
                .intersect(cq.Workplane("XZ").rect(F_W, F_H).extrude(-5).translate((0, y_out, 0))))
         body = body.cut(clear).union(ear)
