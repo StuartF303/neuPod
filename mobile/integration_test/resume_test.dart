@@ -40,9 +40,10 @@ void main() {
     }
   });
 
-  // One engine per app, as in the app; each "launch" makes a new player and
-  // controller on it, as a new Dart side does.
-  final audio = NeupodAudio();
+  // One native engine; each "launch" makes a new plugin instance, player
+  // and controller on it, as a new Dart side does (the newest instance
+  // receives the engine's events).
+  NeupodPlayer newPlayer() => NeupodPlayer(NeupodAudio());
   const media = TestMedia();
   late Directory dir;
   late List<QueueItem> items;
@@ -55,7 +56,7 @@ void main() {
   });
 
   tearDown(() async {
-    final player = NeupodPlayer(audio);
+    final player = newPlayer();
     await player.clear();
     await player.dispose();
     await dir.delete(recursive: true);
@@ -128,7 +129,7 @@ void main() {
 
   testWidgets('from the saved record: the same queue, track and position, '
       'paused', (tester) async {
-    final first = NeupodPlayer(audio);
+    final first = newPlayer();
     final c1 = controllerOn(first);
     await c1.start();
     final position = await playAndLeave(first, c1);
@@ -146,7 +147,7 @@ void main() {
     await first.clear();
     await first.dispose();
 
-    final second = NeupodPlayer(audio);
+    final second = newPlayer();
     final c2 = controllerOn(second);
     addTearDown(c2.dispose);
     await c2.launch();
@@ -165,7 +166,7 @@ void main() {
   testWidgets('a queue the engine still holds is adopted, not restored', (
     tester,
   ) async {
-    final first = NeupodPlayer(audio);
+    final first = newPlayer();
     final c1 = controllerOn(first);
     await c1.start();
     final position = await playAndLeave(first, c1);
@@ -174,7 +175,7 @@ void main() {
     await c1.dispose();
     await first.dispose();
 
-    final second = NeupodPlayer(audio);
+    final second = newPlayer();
     final c2 = controllerOn(second);
     addTearDown(c2.dispose);
     await c2.launch();
@@ -190,7 +191,7 @@ void main() {
   });
 
   testWidgets('a queue that ran out leaves nothing to resume', (tester) async {
-    final first = NeupodPlayer(audio);
+    final first = newPlayer();
     final c1 = controllerOn(first);
     await c1.start();
     await c1.play(items, 1);
@@ -208,7 +209,7 @@ void main() {
     await c1.dispose();
     await first.dispose();
 
-    final second = NeupodPlayer(audio);
+    final second = newPlayer();
     final c2 = controllerOn(second);
     await c2.launch();
     expect(second.state.queue, isEmpty);

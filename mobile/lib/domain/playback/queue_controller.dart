@@ -138,8 +138,9 @@ final class QueueController {
   /// The ended state already handled: (round, index, startCount).
   (int, int?, int)? _endedSeen;
 
-  /// The player was opening or ready at the last state seen.
-  bool _wasActive = false;
+  /// At the last state seen, the player was playing (ready, asked to
+  /// play) this start of this entry: (index, startCount), else null.
+  (int?, int)? _wasPlaying;
 
   /// File sizes by URI, so a track's is read once.
   final Map<String, int> _sizes = {};
@@ -333,10 +334,10 @@ final class QueueController {
   Future<void> _follow() async {
     if (_disposed) return;
     final s = player.state;
-    final active =
-        s.status == PlaybackStatus.loading || s.status == PlaybackStatus.ready;
-    final wasActive = _wasActive;
-    _wasActive = active;
+    final wasPlaying = _wasPlaying;
+    _wasPlaying = s.status == PlaybackStatus.ready && s.playWhenReady
+        ? (s.index, s.startCount)
+        : null;
     if (!hasQueue) return;
     final queue = s.queue;
     if (queue.isEmpty || queue.length != _order.length) {
@@ -372,7 +373,11 @@ final class QueueController {
         return _trackOver();
       }
     }
-    if (wasActive &&
+    // Only straight from playing the same start of the same song, so that
+    // an engine passing through idle while it opens a queue is not taken
+    // for it.
+    if (wasPlaying == (index, s.startCount) &&
+        !s.playWhenReady &&
         s.status == PlaybackStatus.idle &&
         s.error == null &&
         index == queue.length - 1 &&
