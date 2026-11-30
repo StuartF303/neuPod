@@ -20,7 +20,8 @@ OUT = Path(__file__).resolve().parent / "out"
 
 
 def stock_parts(display="amoled", show_removed=False, donor_board=True):
-    parts = [shell.back_shell(), shell.rf_window(), shell.front_plate(), midframe.midframe(), front.jack_flex()]
+    parts = [shell.back_shell(), shell.dock_insert(), shell.rf_window(), shell.front_plate(), midframe.midframe(),
+             front.jack_flex()]
     parts += midframe.locating_pins()
     parts += front.click_wheel()
     parts += front.amoled() if display == "amoled" else front.stock_lcd()

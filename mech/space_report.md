@@ -66,16 +66,17 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 **505060 check:** footprint OK; needs 6.0 mm, has 6.4 (derived) / 6.7 (stated) → fits (derived), fits (stated).  
 **Best catalogue cell:** battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (derived); battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (stated).  
 **Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
-**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.66 → +1.03 mm (needs a sink/offset mount or spacer)  
 **FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 1
+**Clashes (derived model):** 2
 
 | candidate | against | overlap mm³ | min penetration mm |
 |---|---|---|---|
 | main_board | midframe | 5.2 | 1.0 |
+| usb_c | dock_insert_usbc | 1.9 | 0.72 |
 
-**Clashes (stated model):** 4 — main_board↔midframe, battery_505060↔back_shell, haptic_taptic↔back_shell, mcu↔midframe
+**Clashes (stated model):** 5 — main_board↔midframe, usb_c↔dock_insert_usbc, battery_505060↔back_shell, haptic_taptic↔back_shell, mcu↔midframe
 
 ### Layout B — A + second board in the HDD cavity, components toward the shell, mezzanine link
 
@@ -107,19 +108,20 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 **Best catalogue cell:** battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (derived); battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (stated).  
 **Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
 **Antenna:** radio centre is 64.8 mm (Manhattan) from the RF window centre  
-**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.66 → +1.03 mm (needs a sink/offset mount or spacer)  
 **FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 4
+**Clashes (derived model):** 5
 
 | candidate | against | overlap mm³ | min penetration mm |
 |---|---|---|---|
 | cavity_board | amoled_if | 29.9 | 0.35 |
 | cavity_board | wheel_if | 7.4 | 0.35 |
 | main_board | midframe | 5.2 | 1.0 |
+| usb_c | dock_insert_usbc | 1.9 | 0.72 |
 | cavity_board | jack_if | 1.4 | 0.5 |
 
-**Clashes (stated model):** 6 — main_board↔midframe, cavity_board↔wheel_if, cavity_board↔jack_if, cavity_board↔amoled_if, battery_503040↔back_shell, haptic_taptic↔back_shell
+**Clashes (stated model):** 7 — main_board↔midframe, cavity_board↔wheel_if, cavity_board↔jack_if, cavity_board↔amoled_if, usb_c↔dock_insert_usbc, battery_503040↔back_shell, haptic_taptic↔back_shell
 
 ### Layout C — L-shaped rigid board extending under the LCD backplate
 
@@ -146,23 +148,24 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 **505060 check:** footprint OK; needs 6.0 mm, has 6.4 (derived) / 6.7 (stated) → fits (derived), fits (stated).  
 **Best catalogue cell:** battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (derived); battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (stated).  
 **Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
-**USB-C:** on main_board_T, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**USB-C:** on main_board_T, top-mount, rear face; receptacle centre -1.63 vs hole -2.66 → +1.03 mm (needs a sink/offset mount or spacer)  
 **Taptic lead:** connector on main_board_T, ≈ 10.9 mm to the actuator  
 **FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 7
+**Clashes (derived model):** 8
 
 | candidate | against | overlap mm³ | min penetration mm |
 |---|---|---|---|
 | main_board_T | amoled | 990.3 | 0.75 |
 | main_board_T | lcd_backplate | 376.6 | 0.25 |
 | main_board_T | midframe | 119.3 | 1.0 |
+| usb_c | dock_insert_usbc | 1.9 | 0.72 |
 | batt_conn | lcd_backplate | 1.6 | 0.05 |
 | haptic_conn | lcd_backplate | 1.2 | 0.05 |
 | haptic_drv | lcd_backplate | 1.0 | 0.05 |
 | gauge | lcd_backplate | 1.0 | 0.05 |
 
-**Clashes (stated model):** 10 — main_board_T↔midframe, main_board_T↔amoled, main_board_T↔lcd_backplate, battery_505060↔back_shell, haptic_taptic↔back_shell, mcu↔midframe, mcu↔lcd_backplate, memory↔lcd_backplate
+**Clashes (stated model):** 11 — main_board_T↔midframe, main_board_T↔amoled, main_board_T↔lcd_backplate, usb_c↔dock_insert_usbc, battery_505060↔back_shell, haptic_taptic↔back_shell, mcu↔midframe, mcu↔lcd_backplate
 
 ### Layout D1 — full-size front board (switches) + main board behind the ribs (mechanically = B)
 
@@ -194,19 +197,20 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 **Best catalogue cell:** battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (derived); battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (stated).  
 **Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
 **Antenna:** radio centre is 64.8 mm (Manhattan) from the RF window centre  
-**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.66 → +1.03 mm (needs a sink/offset mount or spacer)  
 **FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 4
+**Clashes (derived model):** 5
 
 | candidate | against | overlap mm³ | min penetration mm |
 |---|---|---|---|
 | main_board | amoled_if | 29.9 | 0.35 |
 | main_board | wheel_if | 7.4 | 0.35 |
 | front_board | midframe | 5.2 | 1.0 |
+| usb_c | dock_insert_usbc | 1.9 | 0.72 |
 | main_board | jack_if | 1.4 | 0.5 |
 
-**Clashes (stated model):** 6 — front_board↔midframe, main_board↔wheel_if, main_board↔jack_if, main_board↔amoled_if, battery_503040↔back_shell, haptic_taptic↔back_shell
+**Clashes (stated model):** 7 — front_board↔midframe, main_board↔wheel_if, main_board↔jack_if, main_board↔amoled_if, usb_c↔dock_insert_usbc, battery_503040↔back_shell, haptic_taptic↔back_shell
 
 ### Layout D1-sd-lower — D1 with USB-C, USB mux, SD bridge and the card on the lower board
 
@@ -240,7 +244,7 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 **Best catalogue cell:** battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (derived); battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (stated).  
 **Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
 **Antenna:** radio centre is 64.8 mm (Manhattan) from the RF window centre  
-**USB-C:** on main_board, top-mount, rear face; receptacle centre -3.28 vs hole -2.86 → -0.42 mm (needs a sink/offset mount or spacer)  
+**USB-C:** on main_board, top-mount, rear face; receptacle centre -3.28 vs hole -2.66 → -0.62 mm (needs a sink/offset mount or spacer)  
 **FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
 **Clashes (derived model):** 7
@@ -253,9 +257,9 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 | main_board | wheel_if | 7.4 | 0.35 |
 | front_board | midframe | 5.2 | 1.0 |
 | main_board | midframe | 2.8 | 1.0 |
-| usb_c | back_shell | 0.4 | 3.26 |
+| usb_c | dock_insert_usbc | 1.4 | 0.72 |
 
-**Clashes (stated model):** 9 — front_board↔midframe, main_board↔midframe, main_board↔wheel_if, main_board↔jack_if, main_board↔amoled_if, usb_c↔back_shell, usb_c↔midframe, battery_503040↔back_shell
+**Clashes (stated model):** 9 — front_board↔midframe, main_board↔midframe, main_board↔wheel_if, main_board↔jack_if, main_board↔amoled_if, usb_c↔dock_insert_usbc, usb_c↔midframe, battery_503040↔back_shell
 
 ### Layout D2 — full-size front board (switches) + main board under the LCD, battery behind the ribs
 
@@ -287,11 +291,11 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 **Best catalogue cell:** battery_505060 = 2500 mAh, behind the ribs, under the divider (derived); battery_505060 = 2500 mAh, behind the ribs, under the divider (stated).  
 **Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
 **Antenna:** radio centre is 32.7 mm (Manhattan) from the RF window centre  
-**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.66 → +1.03 mm (needs a sink/offset mount or spacer)  
 **Taptic lead:** connector on main_board, ≈ 2.7 mm to the actuator  
 **FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 7.8 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 14
+**Clashes (derived model):** 15
 
 | candidate | against | overlap mm³ | min penetration mm |
 |---|---|---|---|
@@ -309,8 +313,9 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 | battery_505060 | power | 7.5 | 0.85 |
 | front_board | midframe | 5.2 | 1.0 |
 | jack_if | battery_505060 | 2.1 | 0.14 |
+| usb_c | dock_insert_usbc | 1.9 | 0.72 |
 
-**Clashes (stated model):** 15 — front_board↔midframe, main_board↔midframe, usb_c↔battery_505060, amoled_if↔battery_505060, battery_505060↔back_shell, battery_505060↔midframe, battery_505060↔radio, battery_505060↔microsd
+**Clashes (stated model):** 16 — front_board↔midframe, main_board↔midframe, usb_c↔dock_insert_usbc, usb_c↔battery_505060, amoled_if↔battery_505060, battery_505060↔back_shell, battery_505060↔midframe, battery_505060↔radio
 
 ## 3a. Circuit split — which circuits go on which board
 
@@ -440,6 +445,10 @@ except in D2).
 | PIN_PITCH | 26.4 | photo | pins stand where the lower vertical ribs meet the bottom wall, just outside each rib, either side of the dock (photo 16 scaled by the scanned strap width; too thin to scan). CALIPER |
 | PIN_H | 0.9 | estimate | pin height above the rib plane: through the 0.4 board, below the front panel (1.45 above the ribs) |
 | BOARD_CORNER_R | 1.5 | estimate |  |
+| DOCK_AP_R | 0.5 | estimate | small corner radius on the steel hole |
+| DOCK_INSERT_SCREW_D | 1.3 | estimate | clearance hole for an M1.0–M1.2 screw. CALIPER: screw size and length |
+| DOCK_BOSS_D | 2.4 | estimate | step-up diameter. CALIPER |
+| DOCK_INSERT_EAR_T | 0.6 | estimate | plastic screw ears sitting on the step-ups. CALIPER |
 | SCREW_D | 1.6 | estimate | board-to-frame screw hole dia (M1.4?) |
 | TOP_SCREW_POS | (13.0, 40.0) | photo | top screw holes at ±X, Y (photo 18, which is upside down): either side of the top tab |
 | FRAME_PIN_YF | -47.2 | photo | pin centres in frame coords: ~0.8 above the bottom-wall inner edge (photo 16) |

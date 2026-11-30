@@ -18,8 +18,9 @@ Where the numbers come from:
     frame crossbar top, calipers) come from mech/params.py. The rim position puts the mid-frame's clip
     ridges in the shell's latch windows, as expected.
   * The inside of the curved back (floor) did not scan (polished steel), so the floor is an estimate.
-  * The dock hole comes from mech/params.py (W 21 measured, H 3, centre X 0.4, centre 3.6 below the rim
-    from the back_in scan, +-1 mm).
+  * The dock hole comes from mech/params.py: 23 x 4 in the steel with small corner radii, top edge 1.4 below
+    the rim (calipers, insert removed), centre X 0.4 (scan). Around the hole the end wall is thinned to
+    0.3 from the inside, a pocket where the plastic dock insert's flange sits (see dock_insert.py).
 """
 import pathlib, sys
 import cadquery as cq
@@ -79,8 +80,10 @@ TAB_Y = [-34.5, -24.5, -14.5, -2.5, 11.0, 21.0, 31.5, 41.5]
 TAB_W, TAB_X, TAB_Z = 3.0, 29.7, (2.1, 5.1)    # TAB_Z = depth range below the rim
 
 # ---------------------------------------------------------------- dock hole (mech/params.py)
-DOCK_W, DOCK_H, DOCK_CX = p.DOCK_AP_W, p.DOCK_AP_H, p.DOCK_AP_CX
+DOCK_W, DOCK_H, DOCK_CX, DOCK_R = p.DOCK_AP_W, p.DOCK_AP_H, p.DOCK_AP_CX, p.DOCK_AP_R
 DOCK_ZC = p.DOCK_AP_ZC
+END_OUT_Y = -51.63              # outer face of the bottom end wall at the hole height (OUTER loft, case-centred)
+INSERT_POCKET = (p.DOCK_INSERT[0] + 0.4, p.DOCK_INSERT[1] + 0.4)   # flange recess, 0.2 clearance a side
 
 
 def _section(z, w, l, r):
@@ -112,9 +115,19 @@ def build(centred=False):
         for yc in TAB_Y:
             x0, x1 = sorted((sgn * TAB_X, sgn * 30.4))
             shell = shell.union(blk(x0, x1, yc - TAB_W / 2, yc + TAB_W / 2, Z_RIM - TAB_Z[1], Z_RIM - TAB_Z[0]))
-    dock = (cq.Workplane("XZ").slot2D(DOCK_W, DOCK_H).extrude(-6)
-            .translate((DOCK_CX, -51.75 - 3, DOCK_ZC)))
+    dock = (cq.Workplane("XZ").rect(DOCK_W, DOCK_H).extrude(-6).edges("|Y").fillet(DOCK_R)
+            .translate((DOCK_CX, END_OUT_Y - 3, DOCK_ZC)))
     shell = shell.cut(dock)
+    y_pocket = END_OUT_Y + p.DOCK_AP_WALL_T                           # leave 0.3 of steel around the hole
+    pocket = blk(DOCK_CX - INSERT_POCKET[0] / 2, DOCK_CX + INSERT_POCKET[0] / 2, y_pocket, y_pocket + 2.0,
+                 DOCK_ZC - INSERT_POCKET[1] / 2, DOCK_ZC + INSERT_POCKET[1] / 2)
+    shell = shell.cut(pocket)
+    for sx in (-1, 1):                                             # screw step-ups, 1.4 thick from the outside
+        boss = (cq.Workplane("XZ").circle(p.DOCK_BOSS_D / 2).extrude(-(p.DOCK_BOSS_T - p.DOCK_AP_WALL_T))
+                .translate((DOCK_CX + sx * p.DOCK_INSERT_SCREW_PITCH / 2, y_pocket, DOCK_ZC)))
+        tap = (cq.Workplane("XZ").circle(0.45).extrude(-2.0)
+               .translate((DOCK_CX + sx * p.DOCK_INSERT_SCREW_PITCH / 2, END_OUT_Y + 0.2, DOCK_ZC)))
+        shell = shell.union(boss).cut(tap)
     return shell if centred else shell.translate((0, p.FRAME_CY, 0))
 
 

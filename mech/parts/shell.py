@@ -27,6 +27,22 @@ def back_shell():
                 notes="stainless back shell from the scans; dock hole in the bottom end wall")
 
 
+@lru_cache(maxsize=1)
+def _insert_shape():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "case" / "dock_insert.py"
+    spec = importlib.util.spec_from_file_location("neupod_dock_insert", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.build()
+
+
+def dock_insert():
+    """Plastic dock bezel, redrawn with a USB-C opening (mech/case/dock_insert.py)."""
+    return Part("dock_insert_usbc", _insert_shape(), (0.08, 0.08, 0.09), "shell",
+                notes="replacement dock bezel: lip flush through the 23 x 4 steel hole, USB-C opening, 2 PH000 screws into the shell step-ups")
+
+
 def rf_window():
     """RF-transparent plastic window region on the inner face of the back shell (keep-out marker)."""
     w, l = p.RF_WINDOW
