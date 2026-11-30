@@ -6,11 +6,14 @@
 // gone; a library that could not be looked in gives no answer at all, so
 // the record is kept.
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/data/playback/drift_track_sizes.dart';
+import 'package:neupod/data/playback/library_scan_marker.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/resume.dart';
@@ -61,9 +64,21 @@ Song _song(String id, String uri, {String? reason}) => Song(
   unplayableReason: reason,
 );
 
-ProviderContainer _container(LibraryView? view, _Files files) {
+ProviderContainer _container(
+  LibraryView? view,
+  _Files files, {
+  bool scanned = true,
+}) {
+  final dir = Directory.systemTemp.createTempSync('neupod_marker_');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  if (scanned) {
+    File('${dir.path}/${LibraryScanMarker.fileName}').writeAsStringSync('1');
+  }
   final c = ProviderContainer.test(
     overrides: [
+      libraryScanMarkerProvider.overrideWithValue(
+        LibraryScanMarker(() async => dir.path),
+      ),
       libraryViewProvider.overrideWith(
         (ref) async => view ?? (throw StateError('no library')),
       ),
@@ -126,5 +141,27 @@ void main() {
     expect(await broken.read(resumeResolverProvider)(_entries), isNull);
     final empty = _container(_View([]), _Files({}));
     expect(await empty.read(resumeResolverProvider)(_entries), isNull);
+  });
+
+  test('a library that has not finished a full scan yet gives no answer: '
+      'songs not scanned yet are not gone', () async {
+    final view = _View([_song('11', 'file:///a.flac')]);
+    final files = _Files({'file:///a.flac': (id: '11', size: 100)});
+    final partial = _container(view, files, scanned: false);
+    expect(await partial.read(resumeResolverProvider)(_entries), isNull);
+    expect(files.calls, isEmpty, reason: 'not even looked in');
+  });
+
+  test('the scan mark is set once and read back', () async {
+    final dir = Directory.systemTemp.createTempSync('neupod_marker_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final marker = LibraryScanMarker(() async => dir.path);
+    expect(await marker.isSet(), isFalse);
+    await marker.set();
+    await marker.set();
+    expect(await marker.isSet(), isTrue);
+    final broken = LibraryScanMarker(() async => throw StateError('none'));
+    expect(await broken.isSet(), isFalse);
+    await broken.set();
   });
 }

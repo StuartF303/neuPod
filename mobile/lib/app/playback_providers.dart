@@ -10,10 +10,12 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:neupod/app/library_scan_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/data/playback/drift_track_sizes.dart';
 import 'package:neupod/data/playback/file_resume_store.dart';
+import 'package:neupod/data/playback/library_scan_marker.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/playback_modes.dart';
@@ -64,15 +66,25 @@ final trackFilesProvider = Provider<TrackFiles>(
       _DriftTrackFiles(DriftTrackSizes(ref.watch(libraryDatabaseProvider))),
 );
 
+/// Whether the library database has had a full scan: until then its tracks
+/// are only the first batches of one (or none, after a phone restore), and
+/// a song not in it is not gone.
+final libraryScanMarkerProvider = Provider<LibraryScanMarker>((ref) {
+  final storage = ref.watch(neupodStorageProvider);
+  return LibraryScanMarker(storage.appSupportPath);
+});
+
 /// Looks a saved queue's songs up in the library now, by file (the library
 /// database is not backed up, and a rebuild gives new ids): one query for
 /// every file's id and size, then the library's songs once. A song found
 /// that cannot play now is given as not playable, not gone. Null (nothing
-/// is gone) when the library could not be read, or holds no songs yet (its
-/// first scan, after the phone was restored from a backup).
+/// is gone) when the library could not be read, holds no songs, or has not
+/// finished a full scan yet (its first, after the phone was restored from a
+/// backup: the songs not scanned yet are not gone).
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
+      if (!await ref.read(libraryScanMarkerProvider).isSet()) return null;
       final view = await ref.read(libraryViewProvider.future);
       final all = await view.songs();
       if (all.isEmpty) return null;
@@ -148,5 +160,20 @@ final playbackLaunchProvider = FutureProvider<void>((ref) async {
     onDetach: () => unawaited(controller.saveNow()),
   );
   ref.onDispose(lifecycle.dispose);
+  // A full scan finished: the library is whole. Mark it, and restore now if
+  // launch could not look the record up before (nothing is playing).
+  ref.listen(libraryScanProvider, (was, now) {
+    final finished =
+        was != null &&
+        !was.done &&
+        now != null &&
+        now.done &&
+        now.error == null;
+    if (!finished) return;
+    unawaited(() async {
+      await ref.read(libraryScanMarkerProvider).set();
+      await controller.restoreSaved();
+    }());
+  });
   await controller.launch();
 });

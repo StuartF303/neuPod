@@ -93,6 +93,18 @@ void main() {
     title: name,
   );
 
+  // An untimed warm-up: the first file of a run starts on a simulator just
+  // booted, where the first play can stall for seconds (CI saw 7.3 s for a
+  // 1 s file) while iOS brings up audio. Playing one short ALAC fixture to
+  // its end first makes the timed checks below measure the engine, not the
+  // boot; the slack ([_lateBy]) stays as it was (decision 0016).
+  setUpAll(() async {
+    await player.setQueue([await item('alac24_48k_st.m4a', id: 'warm-up')]);
+    await player.play();
+    await until((s) => s.status == PlaybackStatus.ended, reason: 'warm-up');
+    await player.setQueue(const []);
+  });
+
   setUp(() => player.setQueue(const []));
 
   /// Plays [name] alone and checks the format, the duration and the end.

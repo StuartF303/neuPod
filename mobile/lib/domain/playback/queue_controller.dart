@@ -102,11 +102,21 @@ final class QueueController {
   /// Runs while playing: the periodic resume update.
   Timer? _tick;
 
-  /// The repeat mode the last [setRepeat] replaced, and when: an engine
-  /// report of it soon after is the old mode still in flight, not a change
-  /// from a Bluetooth or system control.
-  RepeatMode? _replacedRepeat;
-  int _repeatSetAt = 0;
+  /// When repeat was last sent to the engine (null: never). For
+  /// [repeatSettle] after it, a different engine report is one of ours
+  /// still in flight (several quick taps send several), not a change from a
+  /// Bluetooth or system control.
+  int? _repeatSentAt;
+
+  /// How long after the last repeat sent the engine's reports are not
+  /// taken as its own changes.
+  static const repeatSettle = 2000;
+
+  /// How often the timer looks whether a periodic resume update is due, so
+  /// one is never later than [resumeEvery] by more than this.
+  Duration get _tickEvery => resumeEvery < const Duration(seconds: 5)
+      ? resumeEvery
+      : const Duration(seconds: 5);
 
   /// The song start (index, startCount) a seek of the controller's is under
   /// way in, until it has opened (`g_seeking`); null when there is none.
@@ -208,11 +218,31 @@ final class QueueController {
       }
     });
     if (adopted || _disposed) return;
-    final found = await _lookUp();
-    if (found == null) return;
+    await restoreSaved();
+  }
+
+  /// Looks the saved record up and restores it, paused, unless the
+  /// controller has a queue by then. The app calls it again once the
+  /// library's first full scan is done, when launch found the library not
+  /// ready to look in.
+  Future<void> restoreSaved() async {
+    await start();
+    if (hasQueue || _disposed) return;
+    final verdict = await _lookUp();
+    if (verdict == null) return;
     await _serial(() async {
       if (hasQueue) return; // the user played something meanwhile
-      await _restore(found);
+      switch (verdict) {
+        case _Found():
+          await _restore(verdict);
+        case _Drop(:final generation):
+          // Only the record that was looked at: a queue played meanwhile
+          // has saved its own.
+          final (q, p) = await resume.load();
+          if (q?.generation == generation || p?.generation == generation) {
+            await resume.clear();
+          }
+      }
     });
   }
 
@@ -324,6 +354,9 @@ final class QueueController {
   /// Repeat off, one or all (`player_set_repeat`): saved, and applied to the
   /// queue playing and the engine.
   Future<void> setRepeat(RepeatMode mode) {
+    // From the tap: the engine's reports until it has the new mode, even
+    // those taken in before this command runs, are the old one's.
+    if (_engineModesSet) _repeatSentAt = nowMs();
     _setModes(_modes.copyWith(repeat: mode));
     return _command(() async {
       final q = _session.queue;
@@ -426,7 +459,7 @@ final class QueueController {
     await _followRepeat(s);
     if (s.isPlaying) {
       _tick ??= Timer.periodic(
-        resumeEvery,
+        _tickEvery,
         (_) => _serial(() => _savePlace(periodic: true)),
       );
     } else {
@@ -435,15 +468,9 @@ final class QueueController {
     await _savePlace();
   }
 
-  /// Gives the engine repeat [mode], noting the mode it replaces: a report
-  /// of that one soon after is still in flight, not a change of the
-  /// engine's own ([_followRepeat]).
+  /// Gives the engine repeat [mode], noting when ([_followRepeat]).
   Future<void> _sendRepeat(RepeatMode mode) async {
-    final was = player.state.repeatMode;
-    if (was != mode) {
-      _replacedRepeat = was;
-      _repeatSetAt = nowMs();
-    }
+    _repeatSentAt = nowMs();
     await player.setRepeatMode(mode);
   }
 
@@ -454,11 +481,13 @@ final class QueueController {
 
   /// Repeat changed on the engine's side (Android's session, from a
   /// Bluetooth or system control): it becomes the saved mode, as if set
-  /// here. The mode a recent [setRepeat] replaced is its echo, ignored.
+  /// here. Within [repeatSettle] of a mode sent from here, any other
+  /// report is one of ours still in flight, ignored.
   Future<void> _followRepeat(PlayerState s) async {
     final engine = s.repeatMode;
     if (!_engineModesSet || engine == _modes.repeat) return;
-    if (engine == _replacedRepeat && nowMs() - _repeatSetAt < 2000) return;
+    final sent = _repeatSentAt;
+    if (sent != null && nowMs() - sent < repeatSettle) return;
     _setModes(_modes.copyWith(repeat: engine));
     _session.setRepeat(_pqRepeat(engine));
     await _handPlan();
@@ -798,15 +827,14 @@ final class QueueController {
   /// dropped only when it cannot be used (half of a pair, or every song in
   /// it gone from a library that was looked in), never because the library
   /// could not be looked in or songs cannot play for the moment.
-  Future<_Found?> _lookUp() async {
+  Future<_Verdict?> _lookUp() async {
     final find = resolve;
     if (find == null) return null;
     final (saved, place) = await resume.load();
     if (saved == null || place == null) return null;
     if (place.generation != saved.generation ||
         place.entry >= saved.trackIds.length) {
-      await resume.clear();
-      return null;
+      return _Drop(place.generation);
     }
     final now = await find(saved.entries);
     if (now == null || now.length != saved.trackIds.length) return null;
@@ -815,8 +843,7 @@ final class QueueController {
     final playable = [for (final t in now) t != null && t.playable ? t : null];
     if (resumePlan(place, playable).kind == ResumePlanKind.nothing) {
       // Songs there but unplayable for now are not gone: keep the record.
-      if (now.every((t) => t == null)) await resume.clear();
-      return null;
+      return now.every((t) => t == null) ? _Drop(saved.generation) : null;
     }
     return _Found(saved, place, playable);
   }
@@ -912,9 +939,22 @@ final class QueueController {
   };
 }
 
+/// What looking the record up decided, applied in the command queue.
+sealed class _Verdict {
+  const _Verdict();
+}
+
+/// The record of [generation] cannot be used: drop it (if it is still the
+/// one on disk).
+final class _Drop extends _Verdict {
+  const _Drop(this.generation);
+
+  final int generation;
+}
+
 /// A record found, with its songs as the library has them now (null for one
 /// gone or not playable now).
-final class _Found {
+final class _Found extends _Verdict {
   const _Found(this.saved, this.place, this.now);
 
   final ResumeQueue saved;

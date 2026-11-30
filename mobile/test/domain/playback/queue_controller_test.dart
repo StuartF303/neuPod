@@ -647,6 +647,8 @@ void main() {
       use(_Rig());
       await c.play(_items(3), 0);
       await rig.settle();
+      // Past the settle time of the mode sent with the first queue.
+      rig.now += QueueController.repeatSettle;
       engine.state = engine.state.copyWith(repeatMode: RepeatMode.all);
       await rig.settle();
       expect(c.modes.repeat, RepeatMode.all);
@@ -665,6 +667,33 @@ void main() {
       engine.state = engine.state.copyWith(repeatMode: RepeatMode.all);
       await rig.settle();
       expect(c.modes.repeat, RepeatMode.all);
+    });
+
+    test('quick taps Off, One, All, Off: late engine reports of the '
+        'modes in between are not taken for its own changes', () async {
+      use(_Rig());
+      await c.play(_items(3), 0);
+      await rig.settle();
+      final writes = <Object?>[];
+      for (var i = 0; i < 3; i++) {
+        rig.now += 100;
+        await c.cycleRepeat();
+        writes.add(rig.settings.values['playback.repeat']);
+        // The engine's report of an earlier tap arrives after this one.
+        engine.state = engine.state.copyWith(
+          repeatMode: RepeatMode.values[(i + 1) % 3],
+        );
+        await rig.settle();
+      }
+      expect(writes, ['one', 'all', 'off']);
+      expect(c.modes.repeat, RepeatMode.off, reason: 'no flicker');
+      expect(rig.settings.values['playback.repeat'], 'off');
+      expect(rig.queue.repeat, pq.RepeatMode.off);
+      // Once settled, a different report is the engine's own change.
+      rig.now += QueueController.repeatSettle;
+      engine.state = engine.state.copyWith(repeatMode: RepeatMode.one);
+      await rig.settle();
+      expect(c.modes.repeat, RepeatMode.one);
     });
   });
 
@@ -833,6 +862,50 @@ void main() {
         expect(engine.calls, contains('setQueue(2, 61000)'));
       },
     );
+
+    test('a record dropped by a lookup that a Play overtook is not the new '
+        'one: the new record stays', () async {
+      final looking = Completer<void>();
+      use(
+        _Rig(
+          resolve: (entries) async {
+            await looking.future;
+            return [for (final _ in entries) null]; // every song gone
+          },
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      final launched = c.launch();
+      await rig.settle();
+      await c.play(_items(2), 1);
+      final mine = rig.resume.queue!.generation;
+      looking.complete();
+      await launched;
+      expect(rig.resume.clears, 0);
+      expect(rig.resume.queue!.generation, mine);
+      expect(rig.resume.place, isNotNull);
+    });
+
+    test('a record the library could not look up at launch is restored when '
+        'asked again (the first full scan done)', () async {
+      var ready = false;
+      final whole = library();
+      use(_Rig(resolve: (entries) async => ready ? whole(entries) : null));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      await c.launch();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      ready = true;
+      await c.restoreSaved();
+      expect(engine.calls, contains('setQueue(2, 61000)'));
+      // Not over a queue that plays.
+      engine.calls.clear();
+      await c.restoreSaved();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+    });
 
     test('a Play pressed while the library is looked up wins', () async {
       final looking = Completer<void>();
