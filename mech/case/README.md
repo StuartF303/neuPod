@@ -28,7 +28,7 @@ Most of the inside misses are the end blocks (dock and jack/insert), which aren'
 | rim position | 0.71 below the front panel's inside face (the crossbar top) | calipers (Stuart, 30 Nov): this puts the frame's clip ridges in the latch windows, as the fit check shows |
 | floor thickness | 0.5 | estimate: the polished floor didn't scan |
 | dock hole in the steel | 23 × 4, small corner radii, top edge 1.4 below the rim (centre 3.4 below), centre X 0.4 | calipers with the insert out (X from the scan) |
-| steel around the hole | 0.3, a recess on the inside for the insert's flange; two metal screw tabs 27 apart, 2.5 × ~4, 1.4 thick, for the PH000 screws | calipers |
+| steel around the hole | 0.3, a recess on the inside for the insert's flange; two metal screw tabs 27 apart, 2.5 × ~4, standing 0.75 behind the steel (1.05 from the outside), for the PH000 screws | tab size by calipers; depth from the 0.75 indents in the plastic (a ~1.4 reading in the shell was hard to take) |
 
 **Latch features on the inner side walls** (inside scan):
 - **Windows:** recesses out to x ±30.5, from the rim down to 1.6 mm, at y −25.5…−22, −4…−0.5 and
@@ -61,8 +61,8 @@ There's no interference. The fit is snug at the clips and pads, and the plain wa
 
 ## Dock insert (`dock_insert.py` → `dock_insert_usbc_v0_1.step`)
 
-This is a replacement for the black plastic bezel in the dock hole. It's 30 × 5, with a lip that fills the
-steel hole flush with the outside and a 1.2 mm flange behind the steel. It has a USB-C opening of
+This is a replacement for the black plastic bezel in the dock hole. It's 30 × 5, with a 0.3 lip that fills the
+steel hole flush with the outside and a 1.5 mm flange behind the steel (1.8 overall). It has a USB-C opening of
 8.9 × 3.2 (R1), and screw ears over the shell's two metal screw tabs (2.5 × ~4), which sit in indents in the plastic. Its overall height runs from Z 2.40 to
 7.40, with the hole centred at Z 4.9 (world).
 

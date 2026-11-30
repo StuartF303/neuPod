@@ -1,12 +1,10 @@
 """
 Dock insert (the black plastic bezel in the back shell's dock hole): replacement with a USB-C opening, v0.1
 
-Stuart's calipers (30 Nov 2026), original insert: 30 x 5 overall, 1.5 thick at the thickest point, two
-PH000 screws 27 apart threading into small step-ups on the shell (1.4 thick there). A lip passes through
-the 23 x 4 hole in the steel (0.3 thick there) and sits flush with the outside.
-Assumed: lip = hole less 0.1 a side, 0.3 deep; flange 1.2 thick behind the steel, cut back around the
-metal tabs (2.5 x ~4, indents in the plastic); the plastic behind each tab (DOCK_INSERT_EAR_T, a guess)
-is what the screw clamps.
+Stuart's calipers (30 Nov 2026), original insert: 30 x 5, flange 1.5 thick, 0.75 thick where the two PH000
+screws (27 apart) go through: indents in its front face take the shell's metal screw tabs (2.5 x ~4).
+A lip passes through the 23 x 4 hole in the steel (0.3 thick there) and sits flush with the outside.
+Assumed: lip = hole less 0.1 a side, 0.3 deep, in front of the 1.5 flange (1.8 deep overall at the lip).
 
 The USB-C opening clears a plug's metal shell (8.25 x 2.4) with ~0.3 a side. The receptacle mouth must sit
 flush with, or just behind, the insert's outer face, or the cable's moulded body has to fit in the hole too.
@@ -27,7 +25,7 @@ import back_shell as bs  # noqa: E402
 
 L_W, L_H, L_T, L_R = p.DOCK_AP_W - 0.2, p.DOCK_AP_H - 0.2, p.DOCK_AP_WALL_T, max(p.DOCK_AP_R - 0.1, 0.1)
 F_W, F_H = p.DOCK_INSERT[0], p.DOCK_INSERT[1]
-F_T = p.DOCK_INSERT[2] - L_T                        # 1.2
+F_T = p.DOCK_INSERT[2]                              # 1.5 flange behind the steel
 F_R = 0.5                                           # estimate
 USBC_OPEN = (8.9, 3.2, 1.0)                         # W, H, corner R
 USBC_CX, USBC_ZC = 0.0, 0.0                         # opening centre relative to the insert centre
@@ -47,10 +45,7 @@ def build(centred=False):
         bw, bh = p.DOCK_BOSS_WH
         clear = (cq.Workplane("XZ").rect(bw + 0.2, min(bh + 0.2, F_H + 1)).extrude(-(p.DOCK_BOSS_T - L_T))
                  .translate((x, y_out + L_T, 0)))                     # indent for the metal tab
-        ear = (cq.Workplane("XZ").rect(bw + 1.6, F_H).extrude(-p.DOCK_INSERT_EAR_T)
-               .translate((x, y_out + p.DOCK_BOSS_T, 0))
-               .intersect(cq.Workplane("XZ").rect(F_W, F_H).extrude(-5).translate((0, y_out, 0))))
-        body = body.cut(clear).union(ear)
+        body = body.cut(clear)                                        # 0.75 of plastic left for the screw
     w, h, r = USBC_OPEN
     opening = cq.Workplane("XZ").rect(w, h).extrude(-10).edges("|Y").fillet(r).translate((USBC_CX, y_out - 2, USBC_ZC))
     body = body.cut(opening)
