@@ -6,7 +6,8 @@ Status: Proposed (2026-11-21) · Owner: Audio engineer
 
 - Formats: FLAC up to 24/192, ALAC, MP3, AAC/M4A, WAV, Opus, Ogg Vorbis, on iOS and Android. A file the platform can't decode is listed greyed with the reason, and it never stops the queue.
 - True gapless between consecutive tracks, checked by a measured join test.
-- Queue: play, play next, add, reorder, clear. Seek. Shuffle and repeat stay in the Dart domain layer.
+- Queue: play, play next, add, reorder, clear. Seek. Shuffle and repeat stay in the Dart domain layer. (Changed by
+  [0014](0014-playback-contract.md): the engine now applies repeat and gapless, and the shuffle order stays in Dart.)
 - Background playback and interruptions: a call, headphones unplugged (becoming noisy), audio focus loss. The session side is in [0002](0002-media-session.md).
 - No resampling or DSP in the app. Pass the file's sample rate through to an external DAC where the platform allows, and report what was achieved.
 - Play from an Android SAF `content://` tree URI and from an iOS security-scoped bookmarked URL, not just plain paths.

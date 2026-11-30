@@ -5,11 +5,12 @@ import 'dart:math';
 
 import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_edits.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
 /// The [Player] port on the in-repo engine plugin `neupod_audio` (decisions
-/// 0001 and 0002).
+/// 0001, 0002 and 0014).
 ///
 /// The native queue mirrors [PlayerState.queue] index for index. Every
 /// [setQueue] gets a fresh random queue id, and only engine events carrying
@@ -17,6 +18,12 @@ import 'package:neupod_audio/neupod_audio.dart';
 /// to the current one: not one still in flight when the queue changed, not
 /// an empty-queue snapshot answering an earlier request, and not one about a
 /// queue an earlier Flutter engine set while the Android service lived on.
+///
+/// Each entry has an id, `<queueId>:<n>`, n counting every entry ever added
+/// to the queue, so it survives inserts, removes, moves and wraps. An event
+/// is placed in the mirror by its entry id; one naming an entry the mirror
+/// does not have, or a repeat-all wrap the mirror cannot follow, makes the
+/// player read the engine's queue back.
 class NeupodPlayer implements Player {
   NeupodPlayer(
     this._audio, {
@@ -38,6 +45,22 @@ class NeupodPlayer implements Player {
 
   /// The id of the queue this player last set; null until it sets one.
   String? _queueId;
+
+  /// The entry id of each entry of [PlayerState.queue], index for index.
+  List<String> _entryIds = const [];
+
+  /// The n of the next entry id of this queue.
+  int _nextEntry = 0;
+
+  /// The engine's repeat-all round for this queue, as last applied.
+  int _round = 0;
+
+  /// The next round's order (entry ids) as last handed to the engine; null
+  /// for the same order.
+  List<String>? _nextRound;
+
+  /// A read-back of the engine's queue is in flight.
+  bool _reconciling = false;
 
   /// When [_state] was taken, on [_clock]; the base of [currentPosition].
   Duration _stateTakenAt = Duration.zero;
@@ -85,7 +108,12 @@ class NeupodPlayer implements Player {
     if (items.isNotEmpty) RangeError.checkValidIndex(startIndex, items);
     final queueId = _newQueueId();
     _queueId = queueId;
+    _nextEntry = 0;
+    _round = 0;
+    _nextRound = null;
     _skippedAfterError = null;
+    final ids = _newEntryIds(items.length);
+    _entryIds = ids;
     _publish(
       _state.copyWith(
         queue: List.unmodifiable(items),
@@ -96,25 +124,146 @@ class NeupodPlayer implements Player {
         duration: () => items.isEmpty ? null : items[startIndex].duration,
         format: () => null,
         error: () => null,
+        round: 0,
       ),
     );
     await _audio.setQueue(
       queueId,
-      [
-        for (final (i, item) in items.indexed)
-          EngineItem(
-            id: '$queueId:$i',
-            uri: item.uri,
-            title: item.title,
-            artist: item.artist,
-            album: item.album,
-            artUri: item.artUri,
-            durationMs: item.duration?.inMilliseconds,
-          ),
-      ],
+      [for (final (i, item) in items.indexed) _engineItem(ids[i], item)],
       startIndex: startIndex,
       startPositionMs: startPosition.inMilliseconds,
     );
+  }
+
+  @override
+  Future<void> insert(int index, List<QueueItem> items) async {
+    if (items.isEmpty) return;
+    if (_queueId == null) {
+      // No queue of this player's own yet: inserting makes one.
+      RangeError.checkValueInInterval(index, 0, 0, 'index');
+      return setQueue(items);
+    }
+    final queue = _state.queue;
+    RangeError.checkValueInInterval(index, 0, queue.length, 'index');
+    final ids = _newEntryIds(items.length);
+    _entryIds = insertedAt(_entryIds, index, ids);
+    _nextRound = null;
+    final wasEmpty = _state.current == null;
+    final current = indexAfterInsert(_state.index, index, items.length);
+    _publish(
+      _state.copyWith(
+        queue: insertedAt(queue, index, items),
+        index: () => current,
+        status: wasEmpty ? PlaybackStatus.loading : null,
+        duration: wasEmpty ? () => items.first.duration : null,
+      ),
+    );
+    await _audio.insert(index, [
+      for (final (i, item) in items.indexed) _engineItem(ids[i], item),
+    ]);
+  }
+
+  @override
+  Future<void> removeAt(int index) async {
+    final queue = _state.queue;
+    RangeError.checkValidIndex(index, queue);
+    _entryIds = removedAt(_entryIds, index);
+    _nextRound = null;
+    final rest = removedAt(queue, index);
+    _publish(
+      _state.copyWith(
+        queue: rest,
+        index: () => indexAfterRemove(_state.index, index, rest.length),
+      ),
+    );
+    await _audio.remove(index);
+  }
+
+  @override
+  Future<void> move(int from, int to) async {
+    final queue = _state.queue;
+    RangeError.checkValidIndex(from, queue, 'from');
+    RangeError.checkValidIndex(to, queue, 'to');
+    if (from == to) return;
+    _entryIds = moved(_entryIds, from, to);
+    _nextRound = null;
+    _publish(
+      _state.copyWith(
+        queue: moved(queue, from, to),
+        index: () => indexAfterMove(_state.index, from, to),
+      ),
+    );
+    await _audio.move(from, to);
+  }
+
+  @override
+  Future<void> clear() async {
+    // The engine's queue id becomes null, and so does ours: its events
+    // about the emptied queue are then this player's own.
+    _queueId = null;
+    _entryIds = const [];
+    _nextEntry = 0;
+    _round = 0;
+    _nextRound = null;
+    _skippedAfterError = null;
+    _publish(
+      _state.copyWith(
+        queue: const [],
+        index: () => null,
+        position: Duration.zero,
+        status: PlaybackStatus.idle,
+        playWhenReady: false,
+        suppressed: false,
+        duration: () => null,
+        format: () => null,
+        error: () => null,
+        round: 0,
+      ),
+    );
+    await _audio.clear();
+  }
+
+  @override
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    _publish(_state.copyWith(repeatMode: mode));
+    await _audio.setRepeatMode(_engineRepeat(mode));
+  }
+
+  @override
+  Future<void> setNextRound(List<int>? order) async {
+    if (order == null) {
+      _nextRound = null;
+      return _audio.setNextRound(null);
+    }
+    final n = _entryIds.length;
+    final seen = <int>{};
+    if (order.length != n ||
+        !order.every((i) => i >= 0 && i < n && seen.add(i))) {
+      throw ArgumentError.value(
+        order,
+        'order',
+        'must list every index of the queue (0 to ${n - 1}) once',
+      );
+    }
+    final ids = [for (final i in order) _entryIds[i]];
+    _nextRound = ids;
+    await _audio.setNextRound(ids);
+  }
+
+  @override
+  Future<void> setGapless(bool on) => _audio.setGapless(on);
+
+  @override
+  Future<bool> adoptQueue() async {
+    final q = await _audio.getQueue();
+    final queueId = q.queueId;
+    if (queueId == null || q.items.isEmpty) return false;
+    _queueId = queueId;
+    _skippedAfterError = null;
+    _applyEngineQueue(q);
+    // The transport (status, position, format) comes with the snapshot.
+    _onEvent(await _audio.getState());
+    return true;
   }
 
   @override
@@ -172,30 +321,37 @@ class NeupodPlayer implements Player {
     final ours =
         event.queueId == _queueId &&
         (event.queueId != null || event.queueLength == 0);
+    final wrapped = ours && event.round != _round;
+    final reordered = wrapped ? _wrapped(event) : null;
+    // Engine-wide, whoever's queue it is.
+    final engine = _state.copyWith(
+      repeatMode: _repeat(event.repeatMode),
+      output: _output(event.output),
+    );
     if (!ours) {
       // About another queue. Before this player has set one, show what an
-      // engine that is already playing is doing (resume adopts its queue in
-      // phase 4); after that, ignore it.
-      if (_queueId == null) {
-        _publish(
-          _state.copyWith(
-            status: _status(event.status),
-            playWhenReady: event.playWhenReady,
-            suppressed: _suppressed(event),
-          ),
-        );
-      }
+      // engine that is already playing is doing (adoptQueue takes its
+      // queue); after that, ignore all but the engine-wide fields.
+      _publish(
+        _queueId == null
+            ? engine.copyWith(
+                status: _status(event.status),
+                playWhenReady: event.playWhenReady,
+                suppressed: _suppressed(event),
+              )
+            : engine,
+      );
       return;
     }
     final emptied = event.queueLength == 0;
     final format = event.format;
     _publish(
-      _state.copyWith(
+      engine.copyWith(
         status: _status(event.status),
         playWhenReady: event.playWhenReady,
         suppressed: _suppressed(event),
-        queue: emptied ? const [] : null,
-        index: () => emptied ? null : event.index,
+        queue: emptied ? const [] : reordered,
+        index: () => emptied ? null : _placed(event, exact: wrapped),
         position: Duration(milliseconds: event.positionMs),
         duration: () => event.durationMs == null
             ? null
@@ -209,10 +365,99 @@ class NeupodPlayer implements Player {
                 bitsPerSample: format.bitsPerSample,
               ),
         error: () => event.errorMessage,
+        startCount: event.startCount,
+        round: event.round,
       ),
     );
+    if (emptied) _entryIds = const [];
     _skipIfUnplayable(event);
   }
+
+  /// The engine wrapped (repeat all): the queue took the next round's
+  /// order, the one handed over, or the same order if none was. Applied to
+  /// the mirror at once; [_placed] checks it against the event's entry.
+  /// Returns the reordered queue, or null if the order stays.
+  List<QueueItem>? _wrapped(EngineEvent event) {
+    final order = _nextRound;
+    _round = event.round;
+    _nextRound = null;
+    if (order == null || order.length != _entryIds.length) return null;
+    final byId = {for (final (i, id) in _entryIds.indexed) id: _state.queue[i]};
+    if (!order.every(byId.containsKey)) return null;
+    _entryIds = List.unmodifiable(order);
+    return List.unmodifiable([for (final id in order) byId[id]!]);
+  }
+
+  /// The event's current index in the mirror, found by its entry id (an
+  /// event sent before an edit the engine has not seen yet still lands on
+  /// the right entry). An entry the mirror does not have means the two
+  /// differ: the engine's queue is read back. Just after a wrap ([exact])
+  /// the entry must be at the event's index, or the round's order is not
+  /// the one the mirror took, and the queue is read back too.
+  int? _placed(EngineEvent event, {required bool exact}) {
+    final id = event.itemId;
+    final index = event.index;
+    if (id == null || index == null) return index;
+    if (index < _entryIds.length && _entryIds[index] == id) return index;
+    final found = exact ? -1 : _entryIds.indexOf(id);
+    if (found >= 0) return found;
+    unawaited(_reconcile());
+    return index;
+  }
+
+  /// Reads the engine's queue back and makes the mirror match it.
+  Future<void> _reconcile() async {
+    if (_reconciling) return;
+    _reconciling = true;
+    try {
+      final q = await _audio.getQueue();
+      if (_states.isClosed || q.queueId != _queueId || _queueId == null) {
+        return;
+      }
+      _applyEngineQueue(q);
+    } on Object {
+      // The next event tries again.
+    } finally {
+      _reconciling = false;
+    }
+  }
+
+  /// Makes the mirror the engine's queue [q]: entries this player knows
+  /// keep their [QueueItem]; others are rebuilt from the engine's items.
+  void _applyEngineQueue(EngineQueue q) {
+    final known = {
+      for (final (i, id) in _entryIds.indexed) id: _state.queue[i],
+    };
+    _entryIds = List.unmodifiable([for (final item in q.items) item.id]);
+    _nextEntry = _entryIds.fold(q.items.length, (next, id) {
+      final n = _entryNumber(id);
+      return n != null && n >= next ? n + 1 : next;
+    });
+    _round = q.round;
+    _nextRound = null;
+    _publish(
+      _state.copyWith(
+        queue: List.unmodifiable([
+          for (final item in q.items) known[item.id] ?? _queueItem(item),
+        ]),
+        index: () => q.index,
+        repeatMode: _repeat(q.repeatMode),
+        round: q.round,
+      ),
+    );
+  }
+
+  /// The n of an entry id of the current queue, `<queueId>:<n>`.
+  int? _entryNumber(String id) {
+    final prefix = '$_queueId:';
+    return id.startsWith(prefix)
+        ? int.tryParse(id.substring(prefix.length))
+        : null;
+  }
+
+  List<String> _newEntryIds(int count) => [
+    for (var i = 0; i < count; i++) '$_queueId:${_nextEntry++}',
+  ];
 
   /// An unplayable file never stops the queue (spec, Formats): go on to the
   /// next entry, once per failed entry, and only if the queue is still the
@@ -242,6 +487,29 @@ class NeupodPlayer implements Player {
     _states.add(next);
   }
 
+  static EngineItem _engineItem(String id, QueueItem item) => EngineItem(
+    id: id,
+    uri: item.uri,
+    trackId: item.id,
+    title: item.title,
+    artist: item.artist,
+    album: item.album,
+    artUri: item.artUri,
+    durationMs: item.duration?.inMilliseconds,
+  );
+
+  static QueueItem _queueItem(EngineItem item) => QueueItem(
+    id: item.trackId ?? item.id,
+    uri: item.uri,
+    title: item.title,
+    artist: item.artist,
+    album: item.album,
+    artUri: item.artUri,
+    duration: item.durationMs == null
+        ? null
+        : Duration(milliseconds: item.durationMs!),
+  );
+
   static bool _suppressed(EngineEvent e) =>
       e.playWhenReady && e.status == EngineStatus.ready && !e.isPlaying;
 
@@ -251,6 +519,37 @@ class NeupodPlayer implements Player {
     EngineStatus.ready => PlaybackStatus.ready,
     EngineStatus.ended => PlaybackStatus.ended,
   };
+
+  static RepeatMode _repeat(EngineRepeatMode mode) => switch (mode) {
+    EngineRepeatMode.off => RepeatMode.off,
+    EngineRepeatMode.one => RepeatMode.one,
+    EngineRepeatMode.all => RepeatMode.all,
+  };
+
+  static EngineRepeatMode _engineRepeat(RepeatMode mode) => switch (mode) {
+    RepeatMode.off => EngineRepeatMode.off,
+    RepeatMode.one => EngineRepeatMode.one,
+    RepeatMode.all => EngineRepeatMode.all,
+  };
+
+  static AudioOutput _output(EngineOutput o) => AudioOutput(
+    route: switch (o.route) {
+      EngineRoute.unknown => OutputRoute.unknown,
+      EngineRoute.speaker => OutputRoute.speaker,
+      EngineRoute.wiredHeadphones => OutputRoute.wiredHeadphones,
+      EngineRoute.lineOut => OutputRoute.lineOut,
+      EngineRoute.usb => OutputRoute.usb,
+      EngineRoute.hdmi => OutputRoute.hdmi,
+      EngineRoute.bluetooth => OutputRoute.bluetooth,
+      EngineRoute.wireless => OutputRoute.wireless,
+      EngineRoute.car => OutputRoute.car,
+      EngineRoute.hearingAid => OutputRoute.hearingAid,
+      EngineRoute.other => OutputRoute.other,
+    },
+    name: o.name,
+    sampleRate: o.sampleRate,
+    bitDepth: o.bitDepth,
+  );
 }
 
 final _stopwatch = Stopwatch()..start();

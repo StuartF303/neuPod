@@ -53,6 +53,45 @@ void main() {
     expect(cleared.queue, [a]);
   });
 
+  test('repeat, start count and output default, copy and compare', () {
+    expect(PlayerState.empty.repeatMode, RepeatMode.off);
+    expect(PlayerState.empty.startCount, 0);
+    expect(PlayerState.empty.output, AudioOutput.unknown);
+    expect(PlayerState.empty.output.route, OutputRoute.unknown);
+    final s = PlayerState.empty.copyWith(
+      repeatMode: RepeatMode.one,
+      startCount: 3,
+      output: const AudioOutput(
+        route: OutputRoute.bluetooth,
+        sampleRate: 48000,
+      ),
+    );
+    expect(s.repeatMode, RepeatMode.one);
+    expect(s.startCount, 3);
+    expect(s.output.sampleRate, 48000);
+    expect(s, isNot(PlayerState.empty));
+    expect(s.copyWith(startCount: 4), isNot(s));
+    expect(PlayerState.empty.round, 0);
+    expect(s.copyWith(round: 1).round, 1);
+    expect(s.copyWith(round: 1), isNot(s));
+    expect(
+      s.copyWith(output: const AudioOutput(route: OutputRoute.bluetooth)),
+      isNot(s),
+    );
+    expect(
+      s,
+      PlayerState.empty.copyWith(
+        repeatMode: RepeatMode.one,
+        startCount: 3,
+        output: const AudioOutput(
+          route: OutputRoute.bluetooth,
+          sampleRate: 48000,
+        ),
+      ),
+    );
+    expect(s.hashCode, s.copyWith().hashCode);
+  });
+
   test('equality is by value', () {
     expect(
       const PlayerState(queue: [a, b], index: 1),

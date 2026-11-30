@@ -63,6 +63,15 @@ void main() {
         queueLength: 1,
         index: 0,
         itemId: '1:0',
+        startCount: 7,
+        round: 2,
+        repeatMode: EngineRepeatMode.all,
+        output: EngineOutput(
+          route: EngineRoute.usb,
+          name: 'DAC',
+          sampleRate: 96000,
+          bitDepth: 24,
+        ),
       ),
     );
     final state = await audio.getState();
@@ -71,6 +80,120 @@ void main() {
     expect(state.itemId, '1:0');
     expect(state.queueId, 'q1');
     expect(state.isPlaying, isTrue);
+    expect(state.startCount, 7);
+    expect(state.round, 2);
+    expect(state.repeatMode, EngineRepeatMode.all);
+    expect(state.output.route, EngineRoute.usb);
+    expect(state.output.name, 'DAC');
+    expect(state.output.sampleRate, 96000);
+    expect(state.output.bitDepth, 24);
+    await audio.dispose();
+  });
+
+  test('queue edits and modes reach the host API', () async {
+    final audio = NeupodAudio();
+    final insert = recordHostCalls('insert');
+    final remove = recordHostCalls('remove');
+    final move = recordHostCalls('move');
+    final clear = recordHostCalls('clear');
+    final repeat = recordHostCalls('setRepeatMode');
+    final round = recordHostCalls('setNextRound');
+    final gapless = recordHostCalls('setGapless');
+
+    await audio.insert(1, [
+      EngineItem(id: 'q:5', uri: 'file:///b', trackId: 't'),
+    ]);
+    await audio.remove(2);
+    await audio.move(0, 3);
+    await audio.clear();
+    await audio.setRepeatMode(EngineRepeatMode.one);
+    await audio.setNextRound(['q:1', 'q:0']);
+    await audio.setNextRound(null);
+    await audio.setGapless(false);
+
+    final inserted = insert.single! as List<Object?>;
+    expect(inserted[0], 1);
+    final item = (inserted[1]! as List<Object?>).cast<EngineItem>().single;
+    expect(item.id, 'q:5');
+    expect(item.trackId, 't');
+    expect(remove.single, [2]);
+    expect(move.single, [0, 3]);
+    expect(clear, hasLength(1));
+    expect(repeat.single, [EngineRepeatMode.one]);
+    expect(round, [
+      [
+        ['q:1', 'q:0'],
+      ],
+      [null],
+    ]);
+    expect(gapless.single, [false]);
+    await audio.dispose();
+  });
+
+  test('getQueue returns the engine queue', () async {
+    final audio = NeupodAudio();
+    recordHostCalls(
+      'getQueue',
+      EngineQueue(
+        queueId: 'q1',
+        items: [
+          EngineItem(id: 'q1:0', uri: 'content://a', trackId: 'a'),
+          EngineItem(id: 'q1:3', uri: 'content://b', trackId: 'b'),
+        ],
+        index: 1,
+        round: 1,
+        repeatMode: EngineRepeatMode.all,
+        gapless: true,
+      ),
+    );
+    final q = await audio.getQueue();
+    expect(q.queueId, 'q1');
+    expect(q.items.map((i) => i.id), ['q1:0', 'q1:3']);
+    expect(q.items.map((i) => i.trackId), ['a', 'b']);
+    expect(q.index, 1);
+    expect(q.round, 1);
+    expect(q.repeatMode, EngineRepeatMode.all);
+    expect(q.gapless, isTrue);
+    await audio.dispose();
+  });
+
+  test('PCM capture start and stop reach the host in a debug build', () async {
+    final audio = NeupodAudio();
+    final start = recordHostCalls('startPcmCapture');
+    recordHostCalls(
+      'stopPcmCapture',
+      PcmCapture(
+        path: '/tmp/x.wav',
+        sampleRate: 44100,
+        channelCount: 2,
+        bitsPerSample: 32,
+        isFloat: true,
+        frameCount: 88200,
+        marks: [
+          PcmCaptureMark(itemId: 'q:0', frame: 0),
+          PcmCaptureMark(itemId: 'q:1', frame: 44100),
+        ],
+      ),
+    );
+    await audio.startPcmCapture(
+      '/tmp/x.wav',
+      maxDuration: const Duration(seconds: 2),
+    );
+    final capture = await audio.stopPcmCapture();
+    expect(start.single, ['/tmp/x.wav', 2000]);
+    expect(capture!.frameCount, 88200);
+    expect(capture.isFloat, isTrue);
+    expect(capture.marks.map((m) => (m.itemId, m.frame)), [
+      ('q:0', 0),
+      ('q:1', 44100),
+    ]);
+    await audio.dispose();
+  });
+
+  test('stopPcmCapture with none running is null', () async {
+    final audio = NeupodAudio();
+    recordHostCalls('stopPcmCapture');
+    expect(await audio.stopPcmCapture(), isNull);
     await audio.dispose();
   });
 
@@ -88,6 +211,10 @@ void main() {
           isPlaying: true,
           positionMs: positionMs,
           queueLength: 1,
+          startCount: 0,
+          round: 0,
+          repeatMode: EngineRepeatMode.off,
+          output: EngineOutput(route: EngineRoute.unknown),
         ),
       ]),
       (_) {},
@@ -116,6 +243,10 @@ void main() {
           isPlaying: false,
           positionMs: 0,
           queueLength: 0,
+          startCount: 0,
+          round: 0,
+          repeatMode: EngineRepeatMode.off,
+          output: EngineOutput(route: EngineRoute.unknown),
         ),
       ]),
       (_) {},

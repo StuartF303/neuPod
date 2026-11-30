@@ -4,9 +4,11 @@ import 'dart:async';
 
 import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_edits.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 
 /// A [Player] for widget tests: records commands, and the test sets [state].
+/// Queue edits and the repeat mode change [state] as the engine would.
 class FakePlayer implements Player {
   FakePlayer([PlayerState initial = PlayerState.empty]) : _state = initial;
 
@@ -14,6 +16,9 @@ class FakePlayer implements Player {
   final calls = <String>[];
   PlayerState _state;
   MediaSessionSnapshot session = const MediaSessionSnapshot();
+
+  /// What [adoptQueue] finds in the engine; null for nothing.
+  PlayerState? engineQueue;
 
   @override
   PlayerState get state => _state;
@@ -43,6 +48,67 @@ class FakePlayer implements Player {
   }) async {
     calls.add('setQueue(${items.map((i) => i.uri).join(', ')})');
     state = _state.copyWith(queue: items, index: () => startIndex);
+  }
+
+  @override
+  Future<void> insert(int index, List<QueueItem> items) async {
+    calls.add('insert($index, ${items.map((i) => i.uri).join(', ')})');
+    state = _state.copyWith(
+      queue: insertedAt(_state.queue, index, items),
+      index: () => indexAfterInsert(_state.index, index, items.length),
+    );
+  }
+
+  @override
+  Future<void> removeAt(int index) async {
+    calls.add('removeAt($index)');
+    final rest = removedAt(_state.queue, index);
+    state = _state.copyWith(
+      queue: rest,
+      index: () => indexAfterRemove(_state.index, index, rest.length),
+    );
+  }
+
+  @override
+  Future<void> move(int from, int to) async {
+    calls.add('move($from, $to)');
+    state = _state.copyWith(
+      queue: moved(_state.queue, from, to),
+      index: () => indexAfterMove(_state.index, from, to),
+    );
+  }
+
+  @override
+  Future<void> clear() async {
+    calls.add('clear');
+    state = _state.copyWith(
+      queue: const [],
+      index: () => null,
+      status: PlaybackStatus.idle,
+      playWhenReady: false,
+    );
+  }
+
+  @override
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    calls.add('setRepeatMode(${mode.name})');
+    state = _state.copyWith(repeatMode: mode);
+  }
+
+  @override
+  Future<void> setNextRound(List<int>? order) async =>
+      calls.add('setNextRound($order)');
+
+  @override
+  Future<void> setGapless(bool on) async => calls.add('setGapless($on)');
+
+  @override
+  Future<bool> adoptQueue() async {
+    calls.add('adoptQueue');
+    final found = engineQueue;
+    if (found == null || found.queue.isEmpty) return false;
+    state = found;
+    return true;
   }
 
   @override

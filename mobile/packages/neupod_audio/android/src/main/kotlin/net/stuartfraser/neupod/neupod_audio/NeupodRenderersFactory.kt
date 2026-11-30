@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package net.stuartfraser.neupod.neupod_audio
+
+import android.content.Context
+import android.os.Handler
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+
+/**
+ * The renderers [PlaybackService]'s ExoPlayer is built with: Media3's defaults today.
+ *
+ * The seam for audio work that must not edit the service (decision 0014):
+ * - **Decoders** Android lacks go in their own files and are added in [buildAudioRenderers]. The
+ *   ALAC renderer (Apple's decoder as a Media3 decoder, decision 0001) goes ahead of the MediaCodec
+ *   renderer, so it is chosen for ALAC on every phone, whatever the phone's own codecs claim.
+ * - **The audio sink** is built in [buildAudioSink]: where float or 24-bit output, and the
+ *   debug-only PCM capture (an audio processor that copies the PCM going to the AudioTrack), are
+ *   added.
+ */
+@OptIn(UnstableApi::class)
+class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    override fun buildAudioRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        audioSink: AudioSink,
+        eventHandler: Handler,
+        eventListener: AudioRendererEventListener,
+        out: ArrayList<Renderer>,
+    ) {
+        super.buildAudioRenderers(
+            context,
+            extensionRendererMode,
+            mediaCodecSelector,
+            enableDecoderFallback,
+            audioSink,
+            eventHandler,
+            eventListener,
+            out,
+        )
+    }
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParams: Boolean,
+    ): AudioSink? = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
+}

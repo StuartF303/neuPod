@@ -204,13 +204,23 @@ class FlutterError (
 
 /** What the engine is doing, independent of whether the user asked to play. */
 enum class EngineStatus(val raw: Int) {
-  /** Nothing loaded, or stopped after an error. */
+  /**
+   * Nothing loaded, stopped after an error, or stopped by a command at the
+   * end of the queue (Next on the last entry with repeat off, as the
+   * firmware's `player_next` stops: the queue is kept, and there is no
+   * [EngineEvent.errorMessage]).
+   */
   IDLE(0),
   /** Opening or buffering the current item. */
   LOADING(1),
   /** Ready: playing if [EngineEvent.playWhenReady], otherwise paused. */
   READY(2),
-  /** The last item in the queue has finished. */
+  /**
+   * The last entry played to its end by itself and nothing follows
+   * (repeat off). The queue and the index stay as they were, on the last
+   * entry at its end: the engine never empties a queue on its own. Only an
+   * entry that played out ends this way, never a command.
+   */
   ENDED(3);
 
   companion object {
@@ -222,6 +232,131 @@ enum class EngineStatus(val raw: Int) {
   }
 }
 
+/** Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h). */
+enum class EngineRepeatMode(val raw: Int) {
+  /** The queue stops after its last entry. */
+  OFF(0),
+  /**
+   * An entry that ends by itself starts again from its top (gaplessly
+   * where it can). Only automatic advances repeat: Next, Previous and
+   * skipTo still move.
+   */
+  ONE(1),
+  /**
+   * After the last entry the queue wraps to its first, in the order given
+   * with [AudioHostApi.setNextRound] if there is one (a new shuffled
+   * round), otherwise in the same order. Next on the last entry wraps too.
+   */
+  ALL(2);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): EngineRepeatMode? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+/**
+ * Where the sound goes: the device the platform routes the media stream
+ * to. Drives the output icon (owner decision 13) and says why a sample
+ * rate was or was not passed through.
+ */
+enum class EngineRoute(val raw: Int) {
+  /** Not reported (yet), or the platform does not say. */
+  UNKNOWN(0),
+  /** The phone's own speaker (or its earpiece). */
+  SPEAKER(1),
+  /** Wired headphones or a headset, on the jack or an adapter. */
+  WIRED_HEADPHONES(2),
+  /** Any other wired output: analog or digital line out, a dock. */
+  LINE_OUT(3),
+  /** A USB audio device: a DAC, a USB headset. */
+  USB(4),
+  /** HDMI or DisplayPort. */
+  HDMI(5),
+  /** Bluetooth: A2DP, LE Audio or the hands-free profile. */
+  BLUETOOTH(6),
+  /** AirPlay, or another wireless or network output the system drives. */
+  WIRELESS(7),
+  /** A car: CarPlay, Android Auto, a car's audio bus. */
+  CAR(8),
+  /** A hearing aid the phone streams to. */
+  HEARING_AID(9),
+  /** Reported by the platform, but none of the above. */
+  OTHER(10);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): EngineRoute? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+/**
+ * The output as the platform reports it. A rate or depth is what the
+ * platform says the output runs at, never a claim of bit-perfect output
+ * (spec, Playback; decision 0001). Null fields are not reported.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class EngineOutput (
+  val route: EngineRoute,
+  /**
+   * The output's product name where the platform gives one (a Bluetooth
+   * headset's or a DAC's name). For the debug screen and logs.
+   */
+  val name: String? = null,
+  /** The sample rate the output runs at. */
+  val sampleRate: Long? = null,
+  /** The bit depth of the samples handed to the output. */
+  val bitDepth: Long? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): EngineOutput {
+      val route = pigeonVar_list[0] as EngineRoute
+      val name = pigeonVar_list[1] as String?
+      val sampleRate = pigeonVar_list[2] as Long?
+      val bitDepth = pigeonVar_list[3] as Long?
+      return EngineOutput(route, name, sampleRate, bitDepth)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      route,
+      name,
+      sampleRate,
+      bitDepth,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as EngineOutput
+    return MessagesPigeonUtils.deepEquals(this.route, other.route) && MessagesPigeonUtils.deepEquals(this.name, other.name) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.bitDepth, other.bitDepth)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.route)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.name)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.sampleRate)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.bitDepth)
+    return result
+  }
+  override fun toString(): String {
+    return "EngineOutput(route=$route, name=$name, sampleRate=$sampleRate, bitDepth=$bitDepth)"
+  }
+}
+
 /**
  * One entry of the queue. [uri] is `content://` on Android or `file://` on
  * iOS (decision 0004); the engine never opens anything else.
@@ -229,9 +364,22 @@ enum class EngineStatus(val raw: Int) {
  * Generated class from Pigeon that represents data sent in messages.
  */
 data class EngineItem (
-  /** Opaque to the engine; echoed back in [EngineEvent.itemId]. */
+  /**
+   * The entry's id: opaque to the engine, unique within its queue, and
+   * kept by the entry through every insert, remove, move and wrap. Echoed
+   * back in [EngineEvent.itemId]; [AudioHostApi.setNextRound] names
+   * entries by it. The Dart side makes it `<queueId>:<n>`, n counting every
+   * entry ever added to that queue.
+   */
   val id: String,
   val uri: String,
+  /**
+   * The library's id for the track (the same track may be queued twice;
+   * [id] tells the entries apart). Opaque to the engine and kept with the
+   * entry, so a queue read back with [AudioHostApi.getQueue] maps to
+   * library tracks again.
+   */
+  val trackId: String? = null,
   val title: String? = null,
   val artist: String? = null,
   val album: String? = null,
@@ -248,18 +396,20 @@ data class EngineItem (
     fun fromList(pigeonVar_list: List<Any?>): EngineItem {
       val id = pigeonVar_list[0] as String
       val uri = pigeonVar_list[1] as String
-      val title = pigeonVar_list[2] as String?
-      val artist = pigeonVar_list[3] as String?
-      val album = pigeonVar_list[4] as String?
-      val artUri = pigeonVar_list[5] as String?
-      val durationMs = pigeonVar_list[6] as Long?
-      return EngineItem(id, uri, title, artist, album, artUri, durationMs)
+      val trackId = pigeonVar_list[2] as String?
+      val title = pigeonVar_list[3] as String?
+      val artist = pigeonVar_list[4] as String?
+      val album = pigeonVar_list[5] as String?
+      val artUri = pigeonVar_list[6] as String?
+      val durationMs = pigeonVar_list[7] as Long?
+      return EngineItem(id, uri, trackId, title, artist, album, artUri, durationMs)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
       id,
       uri,
+      trackId,
       title,
       artist,
       album,
@@ -275,13 +425,14 @@ data class EngineItem (
       return true
     }
     val other = other as EngineItem
-    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.uri, other.uri) && MessagesPigeonUtils.deepEquals(this.title, other.title) && MessagesPigeonUtils.deepEquals(this.artist, other.artist) && MessagesPigeonUtils.deepEquals(this.album, other.album) && MessagesPigeonUtils.deepEquals(this.artUri, other.artUri) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs)
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.uri, other.uri) && MessagesPigeonUtils.deepEquals(this.trackId, other.trackId) && MessagesPigeonUtils.deepEquals(this.title, other.title) && MessagesPigeonUtils.deepEquals(this.artist, other.artist) && MessagesPigeonUtils.deepEquals(this.album, other.album) && MessagesPigeonUtils.deepEquals(this.artUri, other.artUri) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
     result = 31 * result + MessagesPigeonUtils.deepHash(this.id)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.uri)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.trackId)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.title)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.artist)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.album)
@@ -290,7 +441,7 @@ data class EngineItem (
     return result
   }
   override fun toString(): String {
-    return "EngineItem(id=$id, uri=$uri, title=$title, artist=$artist, album=$album, artUri=$artUri, durationMs=$durationMs)"
+    return "EngineItem(id=$id, uri=$uri, trackId=$trackId, title=$title, artist=$artist, album=$album, artUri=$artUri, durationMs=$durationMs)"
   }
 }
 
@@ -381,7 +532,28 @@ data class EngineEvent (
   val queueLength: Long,
   val format: EngineFormat? = null,
   /** Set when the current item failed to open or decode. */
-  val errorMessage: String? = null
+  val errorMessage: String? = null,
+  /**
+   * Counts track starts: up by one each time an entry starts from its top
+   * or is loaded to play, whether a new entry (a new queue, a skip, an
+   * automatic or gapless advance, a wrap, a resume at a position) or the
+   * same entry again (Previous after three seconds, repeat one, play after
+   * the end). Not on a seek, a pause or play, or the engine rescheduling
+   * itself after a route change or an interruption. The firmware's
+   * `track_id` (app/runtime/player.c); play counts key on it (decision
+   * 0011). Only its changes mean anything: a new engine may start it
+   * anywhere.
+   */
+  val startCount: Long,
+  /**
+   * Counts the repeat-all wraps of the current queue: 0 after setQueue, up
+   * by one at each wrap. When it moves, the queue may have been reordered
+   * into the round given with [AudioHostApi.setNextRound].
+   */
+  val round: Long,
+  val repeatMode: EngineRepeatMode,
+  /** Where the sound goes, and at what rate and depth. */
+  val output: EngineOutput
 )
  {
   companion object {
@@ -397,7 +569,11 @@ data class EngineEvent (
       val queueLength = pigeonVar_list[8] as Long
       val format = pigeonVar_list[9] as EngineFormat?
       val errorMessage = pigeonVar_list[10] as String?
-      return EngineEvent(queueId, status, playWhenReady, isPlaying, index, itemId, positionMs, durationMs, queueLength, format, errorMessage)
+      val startCount = pigeonVar_list[11] as Long
+      val round = pigeonVar_list[12] as Long
+      val repeatMode = pigeonVar_list[13] as EngineRepeatMode
+      val output = pigeonVar_list[14] as EngineOutput
+      return EngineEvent(queueId, status, playWhenReady, isPlaying, index, itemId, positionMs, durationMs, queueLength, format, errorMessage, startCount, round, repeatMode, output)
     }
   }
   fun toList(): List<Any?> {
@@ -413,6 +589,10 @@ data class EngineEvent (
       queueLength,
       format,
       errorMessage,
+      startCount,
+      round,
+      repeatMode,
+      output,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -423,7 +603,7 @@ data class EngineEvent (
       return true
     }
     val other = other as EngineEvent
-    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.status, other.status) && MessagesPigeonUtils.deepEquals(this.playWhenReady, other.playWhenReady) && MessagesPigeonUtils.deepEquals(this.isPlaying, other.isPlaying) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.positionMs, other.positionMs) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs) && MessagesPigeonUtils.deepEquals(this.queueLength, other.queueLength) && MessagesPigeonUtils.deepEquals(this.format, other.format) && MessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.status, other.status) && MessagesPigeonUtils.deepEquals(this.playWhenReady, other.playWhenReady) && MessagesPigeonUtils.deepEquals(this.isPlaying, other.isPlaying) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.positionMs, other.positionMs) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs) && MessagesPigeonUtils.deepEquals(this.queueLength, other.queueLength) && MessagesPigeonUtils.deepEquals(this.format, other.format) && MessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && MessagesPigeonUtils.deepEquals(this.startCount, other.startCount) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.output, other.output)
   }
 
   override fun hashCode(): Int {
@@ -439,10 +619,195 @@ data class EngineEvent (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.queueLength)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.format)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.errorMessage)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.startCount)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.round)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatMode)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.output)
     return result
   }
   override fun toString(): String {
-    return "EngineEvent(queueId=$queueId, status=$status, playWhenReady=$playWhenReady, isPlaying=$isPlaying, index=$index, itemId=$itemId, positionMs=$positionMs, durationMs=$durationMs, queueLength=$queueLength, format=$format, errorMessage=$errorMessage)"
+    return "EngineEvent(queueId=$queueId, status=$status, playWhenReady=$playWhenReady, isPlaying=$isPlaying, index=$index, itemId=$itemId, positionMs=$positionMs, durationMs=$durationMs, queueLength=$queueLength, format=$format, errorMessage=$errorMessage, startCount=$startCount, round=$round, repeatMode=$repeatMode, output=$output)"
+  }
+}
+
+/**
+ * The engine's queue as [AudioHostApi.getQueue] reads it back.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class EngineQueue (
+  /** As in [EngineEvent.queueId]. */
+  val queueId: String? = null,
+  val items: List<EngineItem>,
+  /** The current entry, null when the queue is empty. */
+  val index: Long? = null,
+  val round: Long,
+  val repeatMode: EngineRepeatMode,
+  val gapless: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): EngineQueue {
+      val queueId = pigeonVar_list[0] as String?
+      val items = pigeonVar_list[1] as List<EngineItem>
+      val index = pigeonVar_list[2] as Long?
+      val round = pigeonVar_list[3] as Long
+      val repeatMode = pigeonVar_list[4] as EngineRepeatMode
+      val gapless = pigeonVar_list[5] as Boolean
+      return EngineQueue(queueId, items, index, round, repeatMode, gapless)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      queueId,
+      items,
+      index,
+      round,
+      repeatMode,
+      gapless,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as EngineQueue
+    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.items, other.items) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.gapless, other.gapless)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.queueId)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.items)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.index)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.round)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatMode)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.gapless)
+    return result
+  }
+  override fun toString(): String {
+    return "EngineQueue(queueId=$queueId, items=$items, index=$index, round=$round, repeatMode=$repeatMode, gapless=$gapless)"
+  }
+}
+
+/**
+ * Where one entry's audio starts within a PCM capture.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class PcmCaptureMark (
+  /** [EngineItem.id] of the entry. */
+  val itemId: String,
+  /** Frames from the start of the capture. */
+  val frame: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PcmCaptureMark {
+      val itemId = pigeonVar_list[0] as String
+      val frame = pigeonVar_list[1] as Long
+      return PcmCaptureMark(itemId, frame)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      itemId,
+      frame,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PcmCaptureMark
+    return MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.frame, other.frame)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.itemId)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.frame)
+    return result
+  }
+  override fun toString(): String {
+    return "PcmCaptureMark(itemId=$itemId, frame=$frame)"
+  }
+}
+
+/**
+ * A finished PCM capture (debug builds only, [AudioHostApi.startPcmCapture]).
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class PcmCapture (
+  /** The WAV file written. */
+  val path: String,
+  val sampleRate: Long,
+  val channelCount: Long,
+  val bitsPerSample: Long,
+  /** IEEE float samples (WAV format 3) rather than integer PCM. */
+  val isFloat: Boolean,
+  val frameCount: Long,
+  /**
+   * Where each entry's audio starts in the capture, in order. A join
+   * between two entries is at the second one's mark.
+   */
+  val marks: List<PcmCaptureMark>
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PcmCapture {
+      val path = pigeonVar_list[0] as String
+      val sampleRate = pigeonVar_list[1] as Long
+      val channelCount = pigeonVar_list[2] as Long
+      val bitsPerSample = pigeonVar_list[3] as Long
+      val isFloat = pigeonVar_list[4] as Boolean
+      val frameCount = pigeonVar_list[5] as Long
+      val marks = pigeonVar_list[6] as List<PcmCaptureMark>
+      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      path,
+      sampleRate,
+      channelCount,
+      bitsPerSample,
+      isFloat,
+      frameCount,
+      marks,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PcmCapture
+    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.path)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.sampleRate)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.channelCount)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.bitsPerSample)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.isFloat)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.frameCount)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.marks)
+    return result
+  }
+  override fun toString(): String {
+    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks)"
   }
 }
 
@@ -528,21 +893,51 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         }
       }
       130.toByte() -> {
-        (readValue(buffer) as? List<Any?>)?.let {
-          EngineItem.fromList(it)
+        (readValue(buffer) as Long?)?.let {
+          EngineRepeatMode.ofRaw(it.toInt())
         }
       }
       131.toByte() -> {
-        (readValue(buffer) as? List<Any?>)?.let {
-          EngineFormat.fromList(it)
+        (readValue(buffer) as Long?)?.let {
+          EngineRoute.ofRaw(it.toInt())
         }
       }
       132.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          EngineEvent.fromList(it)
+          EngineOutput.fromList(it)
         }
       }
       133.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          EngineItem.fromList(it)
+        }
+      }
+      134.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          EngineFormat.fromList(it)
+        }
+      }
+      135.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          EngineEvent.fromList(it)
+        }
+      }
+      136.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          EngineQueue.fromList(it)
+        }
+      }
+      137.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          PcmCaptureMark.fromList(it)
+        }
+      }
+      138.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          PcmCapture.fromList(it)
+        }
+      }
+      139.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           SessionInfo.fromList(it)
         }
@@ -556,20 +951,44 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         stream.write(129)
         writeValue(stream, value.raw.toLong())
       }
-      is EngineItem -> {
+      is EngineRepeatMode -> {
         stream.write(130)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is EngineFormat -> {
+      is EngineRoute -> {
         stream.write(131)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is EngineEvent -> {
+      is EngineOutput -> {
         stream.write(132)
         writeValue(stream, value.toList())
       }
-      is SessionInfo -> {
+      is EngineItem -> {
         stream.write(133)
+        writeValue(stream, value.toList())
+      }
+      is EngineFormat -> {
+        stream.write(134)
+        writeValue(stream, value.toList())
+      }
+      is EngineEvent -> {
+        stream.write(135)
+        writeValue(stream, value.toList())
+      }
+      is EngineQueue -> {
+        stream.write(136)
+        writeValue(stream, value.toList())
+      }
+      is PcmCaptureMark -> {
+        stream.write(137)
+        writeValue(stream, value.toList())
+      }
+      is PcmCapture -> {
+        stream.write(138)
+        writeValue(stream, value.toList())
+      }
+      is SessionInfo -> {
+        stream.write(139)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -584,21 +1003,64 @@ interface AudioHostApi {
    * Replaces the queue with [items], identified by [queueId], and prepares
    * [startIndex] at [startPositionMs]. The play intent is kept: if playing,
    * the new queue plays; if paused, it stays paused. An empty list empties
-   * the queue as [clear] does, but keeps [queueId].
+   * the queue as [clear] does, but keeps [queueId]. The round goes to 0 and
+   * any next round is dropped; repeat and gapless are kept.
    */
   suspend fun setQueue(queueId: String, items: List<EngineItem>, startIndex: Long, startPositionMs: Long)
   /**
    * Inserts [items] before [index] (index == length appends), into the
-   * current queue (its queueId is kept).
+   * current queue (its queueId is kept). The current entry plays on; into
+   * an empty queue, the first inserted entry is loaded.
    */
   suspend fun insert(index: Long, items: List<EngineItem>)
+  /**
+   * Removes the entry at [index]. Removing the current entry loads the one
+   * that takes its place, or ends on the new last entry.
+   */
   suspend fun remove(index: Long)
+  /**
+   * Moves the entry at [from] so that it ends up at [to]. The current
+   * entry plays on wherever it moves.
+   */
   suspend fun move(from: Long, to: Long)
   /**
    * Empties the queue, stops, and drops the play intent. The queueId
-   * becomes null.
+   * becomes null. Repeat and gapless are kept.
    */
   suspend fun clear()
+  /**
+   * Reads the queue back: its entries, the current one, the round and the
+   * modes. The app adopts a queue the Android service kept playing while
+   * the app was gone with it.
+   */
+  suspend fun getQueue(): EngineQueue
+  /**
+   * Sets repeat ([EngineRepeatMode], the firmware's rules). Kept across
+   * setQueue and clear, as the firmware keeps it across `pq_clear`.
+   */
+  suspend fun setRepeatMode(mode: EngineRepeatMode)
+  /**
+   * The order of the next repeat-all round: every [EngineItem.id] of the
+   * current queue exactly once, the first opening the round. At the wrap
+   * the engine reorders its queue to it, plays from index 0 (gaplessly
+   * where it can), counts [EngineEvent.round] up, and the order is used up.
+   * Null, or none given, wraps in the same order.
+   *
+   * The Dart side makes the order (the shuffle rules, among them the
+   * firmware's "never open a round with the song that just ended") and
+   * hands it over in advance, so a wrap needs no round trip to Dart, even
+   * from the lock screen with the Flutter engine gone. Any change to the
+   * queue (setQueue, insert, remove, move, clear) drops it: give it again
+   * after one. Throws (code `bad-round`) unless [itemIds] are exactly the
+   * queue's ids.
+   */
+  suspend fun setNextRound(itemIds: List<String>?)
+  /**
+   * Gapless on (the default, as on the device) or off. Off still moves on
+   * to the next entry by itself, with an ordinary stop and start between
+   * the tracks (the firmware's `player_gapless_enabled`).
+   */
+  suspend fun setGapless(on: Boolean)
   suspend fun play()
   suspend fun pause()
   suspend fun seekTo(positionMs: Long)
@@ -613,6 +1075,18 @@ interface AudioHostApi {
   suspend fun skipToPrevious()
   suspend fun getState(): EngineEvent
   suspend fun getSessionInfo(): SessionInfo
+  /**
+   * Debug builds only: writes the PCM the engine renders from now on to a
+   * WAV file at [path] (a test's temporary file), for at most
+   * [maxDurationMs] or until [stopPcmCapture]. The samples are the
+   * engine's own output, decoded and before the system mixer: what the
+   * gapless join and decode checksum tests compare. A capture already
+   * running is replaced. In a release build it is compiled out (iOS) or
+   * inert (Android) and throws (code `unavailable`).
+   */
+  suspend fun startPcmCapture(path: String, maxDurationMs: Long)
+  /** Ends the capture and describes the file; null if none was running. */
+  suspend fun stopPcmCapture(): PcmCapture?
 
   companion object {
     /** The codec used by AudioHostApi. */
@@ -715,6 +1189,83 @@ interface AudioHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 api.clear()
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.getQueue$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.getQueue())
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.setRepeatMode$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val modeArg = args[0] as EngineRepeatMode
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.setRepeatMode(modeArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.setNextRound$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val itemIdsArg = args[0] as List<String>?
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.setNextRound(itemIdsArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.setGapless$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val onArg = args[0] as Boolean
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.setGapless(onArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
@@ -862,6 +1413,44 @@ interface AudioHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.getSessionInfo())
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.startPcmCapture$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pathArg = args[0] as String
+            val maxDurationMsArg = args[1] as Long
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.startPcmCapture(pathArg, maxDurationMsArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.stopPcmCapture$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.stopPcmCapture())
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
               }

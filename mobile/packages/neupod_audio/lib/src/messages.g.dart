@@ -114,7 +114,10 @@ int _deepHash(Object? value) {
 
 /// What the engine is doing, independent of whether the user asked to play.
 enum EngineStatus {
-  /// Nothing loaded, or stopped after an error.
+  /// Nothing loaded, stopped after an error, or stopped by a command at the
+  /// end of the queue (Next on the last entry with repeat off, as the
+  /// firmware's `player_next` stops: the queue is kept, and there is no
+  /// [EngineEvent.errorMessage]).
   idle,
 
   /// Opening or buffering the current item.
@@ -123,8 +126,131 @@ enum EngineStatus {
   /// Ready: playing if [EngineEvent.playWhenReady], otherwise paused.
   ready,
 
-  /// The last item in the queue has finished.
+  /// The last entry played to its end by itself and nothing follows
+  /// (repeat off). The queue and the index stay as they were, on the last
+  /// entry at its end: the engine never empties a queue on its own. Only an
+  /// entry that played out ends this way, never a command.
   ended,
+}
+
+/// Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h).
+enum EngineRepeatMode {
+  /// The queue stops after its last entry.
+  off,
+
+  /// An entry that ends by itself starts again from its top (gaplessly
+  /// where it can). Only automatic advances repeat: Next, Previous and
+  /// skipTo still move.
+  one,
+
+  /// After the last entry the queue wraps to its first, in the order given
+  /// with [AudioHostApi.setNextRound] if there is one (a new shuffled
+  /// round), otherwise in the same order. Next on the last entry wraps too.
+  all,
+}
+
+/// Where the sound goes: the device the platform routes the media stream
+/// to. Drives the output icon (owner decision 13) and says why a sample
+/// rate was or was not passed through.
+enum EngineRoute {
+  /// Not reported (yet), or the platform does not say.
+  unknown,
+
+  /// The phone's own speaker (or its earpiece).
+  speaker,
+
+  /// Wired headphones or a headset, on the jack or an adapter.
+  wiredHeadphones,
+
+  /// Any other wired output: analog or digital line out, a dock.
+  lineOut,
+
+  /// A USB audio device: a DAC, a USB headset.
+  usb,
+
+  /// HDMI or DisplayPort.
+  hdmi,
+
+  /// Bluetooth: A2DP, LE Audio or the hands-free profile.
+  bluetooth,
+
+  /// AirPlay, or another wireless or network output the system drives.
+  wireless,
+
+  /// A car: CarPlay, Android Auto, a car's audio bus.
+  car,
+
+  /// A hearing aid the phone streams to.
+  hearingAid,
+
+  /// Reported by the platform, but none of the above.
+  other,
+}
+
+/// The output as the platform reports it. A rate or depth is what the
+/// platform says the output runs at, never a claim of bit-perfect output
+/// (spec, Playback; decision 0001). Null fields are not reported.
+class EngineOutput {
+  EngineOutput({
+    required this.route,
+    this.name,
+    this.sampleRate,
+    this.bitDepth,
+  });
+
+  EngineRoute route;
+
+  /// The output's product name where the platform gives one (a Bluetooth
+  /// headset's or a DAC's name). For the debug screen and logs.
+  String? name;
+
+  /// The sample rate the output runs at.
+  int? sampleRate;
+
+  /// The bit depth of the samples handed to the output.
+  int? bitDepth;
+
+  List<Object?> _toList() {
+    return <Object?>[route, name, sampleRate, bitDepth];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static EngineOutput decode(Object result) {
+    result as List<Object?>;
+    return EngineOutput(
+      route: result[0]! as EngineRoute,
+      name: result[1] as String?,
+      sampleRate: result[2] as int?,
+      bitDepth: result[3] as int?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! EngineOutput || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(route, other.route) &&
+        _deepEquals(name, other.name) &&
+        _deepEquals(sampleRate, other.sampleRate) &&
+        _deepEquals(bitDepth, other.bitDepth);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'EngineOutput(route: $route, name: $name, sampleRate: $sampleRate, bitDepth: $bitDepth)';
+  }
 }
 
 /// One entry of the queue. [uri] is `content://` on Android or `file://` on
@@ -133,6 +259,7 @@ class EngineItem {
   EngineItem({
     required this.id,
     required this.uri,
+    this.trackId,
     this.title,
     this.artist,
     this.album,
@@ -140,10 +267,20 @@ class EngineItem {
     this.durationMs,
   });
 
-  /// Opaque to the engine; echoed back in [EngineEvent.itemId].
+  /// The entry's id: opaque to the engine, unique within its queue, and
+  /// kept by the entry through every insert, remove, move and wrap. Echoed
+  /// back in [EngineEvent.itemId]; [AudioHostApi.setNextRound] names
+  /// entries by it. The Dart side makes it `<queueId>:<n>`, n counting every
+  /// entry ever added to that queue.
   String id;
 
   String uri;
+
+  /// The library's id for the track (the same track may be queued twice;
+  /// [id] tells the entries apart). Opaque to the engine and kept with the
+  /// entry, so a queue read back with [AudioHostApi.getQueue] maps to
+  /// library tracks again.
+  String? trackId;
 
   String? title;
 
@@ -159,7 +296,16 @@ class EngineItem {
   int? durationMs;
 
   List<Object?> _toList() {
-    return <Object?>[id, uri, title, artist, album, artUri, durationMs];
+    return <Object?>[
+      id,
+      uri,
+      trackId,
+      title,
+      artist,
+      album,
+      artUri,
+      durationMs,
+    ];
   }
 
   Object encode() {
@@ -171,11 +317,12 @@ class EngineItem {
     return EngineItem(
       id: result[0]! as String,
       uri: result[1]! as String,
-      title: result[2] as String?,
-      artist: result[3] as String?,
-      album: result[4] as String?,
-      artUri: result[5] as String?,
-      durationMs: result[6] as int?,
+      trackId: result[2] as String?,
+      title: result[3] as String?,
+      artist: result[4] as String?,
+      album: result[5] as String?,
+      artUri: result[6] as String?,
+      durationMs: result[7] as int?,
     );
   }
 
@@ -190,6 +337,7 @@ class EngineItem {
     }
     return _deepEquals(id, other.id) &&
         _deepEquals(uri, other.uri) &&
+        _deepEquals(trackId, other.trackId) &&
         _deepEquals(title, other.title) &&
         _deepEquals(artist, other.artist) &&
         _deepEquals(album, other.album) &&
@@ -203,7 +351,7 @@ class EngineItem {
 
   @override
   String toString() {
-    return 'EngineItem(id: $id, uri: $uri, title: $title, artist: $artist, album: $album, artUri: $artUri, durationMs: $durationMs)';
+    return 'EngineItem(id: $id, uri: $uri, trackId: $trackId, title: $title, artist: $artist, album: $album, artUri: $artUri, durationMs: $durationMs)';
   }
 }
 
@@ -284,6 +432,10 @@ class EngineEvent {
     required this.queueLength,
     this.format,
     this.errorMessage,
+    required this.startCount,
+    required this.round,
+    required this.repeatMode,
+    required this.output,
   });
 
   /// The id given to the [AudioHostApi.setQueue] call that made the current
@@ -319,6 +471,27 @@ class EngineEvent {
   /// Set when the current item failed to open or decode.
   String? errorMessage;
 
+  /// Counts track starts: up by one each time an entry starts from its top
+  /// or is loaded to play, whether a new entry (a new queue, a skip, an
+  /// automatic or gapless advance, a wrap, a resume at a position) or the
+  /// same entry again (Previous after three seconds, repeat one, play after
+  /// the end). Not on a seek, a pause or play, or the engine rescheduling
+  /// itself after a route change or an interruption. The firmware's
+  /// `track_id` (app/runtime/player.c); play counts key on it (decision
+  /// 0011). Only its changes mean anything: a new engine may start it
+  /// anywhere.
+  int startCount;
+
+  /// Counts the repeat-all wraps of the current queue: 0 after setQueue, up
+  /// by one at each wrap. When it moves, the queue may have been reordered
+  /// into the round given with [AudioHostApi.setNextRound].
+  int round;
+
+  EngineRepeatMode repeatMode;
+
+  /// Where the sound goes, and at what rate and depth.
+  EngineOutput output;
+
   List<Object?> _toList() {
     return <Object?>[
       queueId,
@@ -332,6 +505,10 @@ class EngineEvent {
       queueLength,
       format,
       errorMessage,
+      startCount,
+      round,
+      repeatMode,
+      output,
     ];
   }
 
@@ -353,6 +530,10 @@ class EngineEvent {
       queueLength: result[8]! as int,
       format: result[9] as EngineFormat?,
       errorMessage: result[10] as String?,
+      startCount: result[11]! as int,
+      round: result[12]! as int,
+      repeatMode: result[13]! as EngineRepeatMode,
+      output: result[14]! as EngineOutput,
     );
   }
 
@@ -375,7 +556,11 @@ class EngineEvent {
         _deepEquals(durationMs, other.durationMs) &&
         _deepEquals(queueLength, other.queueLength) &&
         _deepEquals(format, other.format) &&
-        _deepEquals(errorMessage, other.errorMessage);
+        _deepEquals(errorMessage, other.errorMessage) &&
+        _deepEquals(startCount, other.startCount) &&
+        _deepEquals(round, other.round) &&
+        _deepEquals(repeatMode, other.repeatMode) &&
+        _deepEquals(output, other.output);
   }
 
   @override
@@ -384,7 +569,214 @@ class EngineEvent {
 
   @override
   String toString() {
-    return 'EngineEvent(queueId: $queueId, status: $status, playWhenReady: $playWhenReady, isPlaying: $isPlaying, index: $index, itemId: $itemId, positionMs: $positionMs, durationMs: $durationMs, queueLength: $queueLength, format: $format, errorMessage: $errorMessage)';
+    return 'EngineEvent(queueId: $queueId, status: $status, playWhenReady: $playWhenReady, isPlaying: $isPlaying, index: $index, itemId: $itemId, positionMs: $positionMs, durationMs: $durationMs, queueLength: $queueLength, format: $format, errorMessage: $errorMessage, startCount: $startCount, round: $round, repeatMode: $repeatMode, output: $output)';
+  }
+}
+
+/// The engine's queue as [AudioHostApi.getQueue] reads it back.
+class EngineQueue {
+  EngineQueue({
+    this.queueId,
+    required this.items,
+    this.index,
+    required this.round,
+    required this.repeatMode,
+    required this.gapless,
+  });
+
+  /// As in [EngineEvent.queueId].
+  String? queueId;
+
+  List<EngineItem> items;
+
+  /// The current entry, null when the queue is empty.
+  int? index;
+
+  int round;
+
+  EngineRepeatMode repeatMode;
+
+  bool gapless;
+
+  List<Object?> _toList() {
+    return <Object?>[queueId, items, index, round, repeatMode, gapless];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static EngineQueue decode(Object result) {
+    result as List<Object?>;
+    return EngineQueue(
+      queueId: result[0] as String?,
+      items: (result[1]! as List<Object?>).cast<EngineItem>(),
+      index: result[2] as int?,
+      round: result[3]! as int,
+      repeatMode: result[4]! as EngineRepeatMode,
+      gapless: result[5]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! EngineQueue || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(queueId, other.queueId) &&
+        _deepEquals(items, other.items) &&
+        _deepEquals(index, other.index) &&
+        _deepEquals(round, other.round) &&
+        _deepEquals(repeatMode, other.repeatMode) &&
+        _deepEquals(gapless, other.gapless);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'EngineQueue(queueId: $queueId, items: $items, index: $index, round: $round, repeatMode: $repeatMode, gapless: $gapless)';
+  }
+}
+
+/// Where one entry's audio starts within a PCM capture.
+class PcmCaptureMark {
+  PcmCaptureMark({required this.itemId, required this.frame});
+
+  /// [EngineItem.id] of the entry.
+  String itemId;
+
+  /// Frames from the start of the capture.
+  int frame;
+
+  List<Object?> _toList() {
+    return <Object?>[itemId, frame];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static PcmCaptureMark decode(Object result) {
+    result as List<Object?>;
+    return PcmCaptureMark(
+      itemId: result[0]! as String,
+      frame: result[1]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PcmCaptureMark || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(itemId, other.itemId) && _deepEquals(frame, other.frame);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PcmCaptureMark(itemId: $itemId, frame: $frame)';
+  }
+}
+
+/// A finished PCM capture (debug builds only, [AudioHostApi.startPcmCapture]).
+class PcmCapture {
+  PcmCapture({
+    required this.path,
+    required this.sampleRate,
+    required this.channelCount,
+    required this.bitsPerSample,
+    required this.isFloat,
+    required this.frameCount,
+    required this.marks,
+  });
+
+  /// The WAV file written.
+  String path;
+
+  int sampleRate;
+
+  int channelCount;
+
+  int bitsPerSample;
+
+  /// IEEE float samples (WAV format 3) rather than integer PCM.
+  bool isFloat;
+
+  int frameCount;
+
+  /// Where each entry's audio starts in the capture, in order. A join
+  /// between two entries is at the second one's mark.
+  List<PcmCaptureMark> marks;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      path,
+      sampleRate,
+      channelCount,
+      bitsPerSample,
+      isFloat,
+      frameCount,
+      marks,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static PcmCapture decode(Object result) {
+    result as List<Object?>;
+    return PcmCapture(
+      path: result[0]! as String,
+      sampleRate: result[1]! as int,
+      channelCount: result[2]! as int,
+      bitsPerSample: result[3]! as int,
+      isFloat: result[4]! as bool,
+      frameCount: result[5]! as int,
+      marks: (result[6]! as List<Object?>).cast<PcmCaptureMark>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PcmCapture || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(path, other.path) &&
+        _deepEquals(sampleRate, other.sampleRate) &&
+        _deepEquals(channelCount, other.channelCount) &&
+        _deepEquals(bitsPerSample, other.bitsPerSample) &&
+        _deepEquals(isFloat, other.isFloat) &&
+        _deepEquals(frameCount, other.frameCount) &&
+        _deepEquals(marks, other.marks);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks)';
   }
 }
 
@@ -490,17 +882,35 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is EngineStatus) {
       buffer.putUint8(129);
       writeValue(buffer, value.index);
-    } else if (value is EngineItem) {
+    } else if (value is EngineRepeatMode) {
       buffer.putUint8(130);
-      writeValue(buffer, value.encode());
-    } else if (value is EngineFormat) {
+      writeValue(buffer, value.index);
+    } else if (value is EngineRoute) {
       buffer.putUint8(131);
-      writeValue(buffer, value.encode());
-    } else if (value is EngineEvent) {
+      writeValue(buffer, value.index);
+    } else if (value is EngineOutput) {
       buffer.putUint8(132);
       writeValue(buffer, value.encode());
-    } else if (value is SessionInfo) {
+    } else if (value is EngineItem) {
       buffer.putUint8(133);
+      writeValue(buffer, value.encode());
+    } else if (value is EngineFormat) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.encode());
+    } else if (value is EngineEvent) {
+      buffer.putUint8(135);
+      writeValue(buffer, value.encode());
+    } else if (value is EngineQueue) {
+      buffer.putUint8(136);
+      writeValue(buffer, value.encode());
+    } else if (value is PcmCaptureMark) {
+      buffer.putUint8(137);
+      writeValue(buffer, value.encode());
+    } else if (value is PcmCapture) {
+      buffer.putUint8(138);
+      writeValue(buffer, value.encode());
+    } else if (value is SessionInfo) {
+      buffer.putUint8(139);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -514,12 +924,26 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : EngineStatus.values[value];
       case 130:
-        return EngineItem.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : EngineRepeatMode.values[value];
       case 131:
-        return EngineFormat.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : EngineRoute.values[value];
       case 132:
-        return EngineEvent.decode(readValue(buffer)!);
+        return EngineOutput.decode(readValue(buffer)!);
       case 133:
+        return EngineItem.decode(readValue(buffer)!);
+      case 134:
+        return EngineFormat.decode(readValue(buffer)!);
+      case 135:
+        return EngineEvent.decode(readValue(buffer)!);
+      case 136:
+        return EngineQueue.decode(readValue(buffer)!);
+      case 137:
+        return PcmCaptureMark.decode(readValue(buffer)!);
+      case 138:
+        return PcmCapture.decode(readValue(buffer)!);
+      case 139:
         return SessionInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -547,7 +971,8 @@ class AudioHostApi {
   /// Replaces the queue with [items], identified by [queueId], and prepares
   /// [startIndex] at [startPositionMs]. The play intent is kept: if playing,
   /// the new queue plays; if paused, it stays paused. An empty list empties
-  /// the queue as [clear] does, but keeps [queueId].
+  /// the queue as [clear] does, but keeps [queueId]. The round goes to 0 and
+  /// any next round is dropped; repeat and gapless are kept.
   Future<void> setQueue(
     String queueId,
     List<EngineItem> items,
@@ -573,7 +998,8 @@ class AudioHostApi {
   }
 
   /// Inserts [items] before [index] (index == length appends), into the
-  /// current queue (its queueId is kept).
+  /// current queue (its queueId is kept). The current entry plays on; into
+  /// an empty queue, the first inserted entry is loaded.
   Future<void> insert(int index, List<EngineItem> items) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.insert$pigeonVar_messageChannelSuffix';
@@ -593,6 +1019,8 @@ class AudioHostApi {
     );
   }
 
+  /// Removes the entry at [index]. Removing the current entry loads the one
+  /// that takes its place, or ends on the new last entry.
   Future<void> remove(int index) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.remove$pigeonVar_messageChannelSuffix';
@@ -612,6 +1040,8 @@ class AudioHostApi {
     );
   }
 
+  /// Moves the entry at [from] so that it ends up at [to]. The current
+  /// entry plays on wherever it moves.
   Future<void> move(int from, int to) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.move$pigeonVar_messageChannelSuffix';
@@ -632,7 +1062,7 @@ class AudioHostApi {
   }
 
   /// Empties the queue, stops, and drops the play intent. The queueId
-  /// becomes null.
+  /// becomes null. Repeat and gapless are kept.
   Future<void> clear() async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.clear$pigeonVar_messageChannelSuffix';
@@ -642,6 +1072,102 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Reads the queue back: its entries, the current one, the round and the
+  /// modes. The app adopts a queue the Android service kept playing while
+  /// the app was gone with it.
+  Future<EngineQueue> getQueue() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.getQueue$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as EngineQueue;
+  }
+
+  /// Sets repeat ([EngineRepeatMode], the firmware's rules). Kept across
+  /// setQueue and clear, as the firmware keeps it across `pq_clear`.
+  Future<void> setRepeatMode(EngineRepeatMode mode) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.setRepeatMode$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[mode],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// The order of the next repeat-all round: every [EngineItem.id] of the
+  /// current queue exactly once, the first opening the round. At the wrap
+  /// the engine reorders its queue to it, plays from index 0 (gaplessly
+  /// where it can), counts [EngineEvent.round] up, and the order is used up.
+  /// Null, or none given, wraps in the same order.
+  ///
+  /// The Dart side makes the order (the shuffle rules, among them the
+  /// firmware's "never open a round with the song that just ended") and
+  /// hands it over in advance, so a wrap needs no round trip to Dart, even
+  /// from the lock screen with the Flutter engine gone. Any change to the
+  /// queue (setQueue, insert, remove, move, clear) drops it: give it again
+  /// after one. Throws (code `bad-round`) unless [itemIds] are exactly the
+  /// queue's ids.
+  Future<void> setNextRound(List<String>? itemIds) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.setNextRound$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[itemIds],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Gapless on (the default, as on the device) or off. Off still moves on
+  /// to the next entry by itself, with an ordinary stop and start between
+  /// the tracks (the firmware's `player_gapless_enabled`).
+  Future<void> setGapless(bool on) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.setGapless$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[on],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
       pigeonVar_replyList,
@@ -794,6 +1320,51 @@ class AudioHostApi {
       isNullValid: false,
     );
     return pigeonVar_replyValue! as SessionInfo;
+  }
+
+  /// Debug builds only: writes the PCM the engine renders from now on to a
+  /// WAV file at [path] (a test's temporary file), for at most
+  /// [maxDurationMs] or until [stopPcmCapture]. The samples are the
+  /// engine's own output, decoded and before the system mixer: what the
+  /// gapless join and decode checksum tests compare. A capture already
+  /// running is replaced. In a release build it is compiled out (iOS) or
+  /// inert (Android) and throws (code `unavailable`).
+  Future<void> startPcmCapture(String path, int maxDurationMs) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.startPcmCapture$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[path, maxDurationMs],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Ends the capture and describes the file; null if none was running.
+  Future<PcmCapture?> stopPcmCapture() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.stopPcmCapture$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as PcmCapture?;
   }
 }
 
