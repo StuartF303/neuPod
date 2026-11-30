@@ -413,7 +413,7 @@ def _layout_behind_ribs(layout, front_name, second_name):
     if where["usb_c"] == "second":
         u, m = _usbc_part(z2, second_name)
         fixed.append(u)
-        occ[("second", 0 if m["face"] == "rear" else 1)].append(_rect_of(u))
+        occ.setdefault(("second", 0 if m["face"] == "rear" else 1), []).append(_rect_of(u))
         occ[("front", 0)].append(_rect_of(u))                     # nothing on the front board's rear face over it
     bat, batt_box, blabel = best_cell(under_lcd_boxes(lcd_z_back() - p.CLEARANCE))
     hap = taptic()

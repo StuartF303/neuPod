@@ -49,10 +49,12 @@ def build(layout="stock", display=None, show_removed=False, scans=()):
     return parts, meta
 
 
-def to_cq_assembly(parts):
+def to_cq_assembly(parts, world=True):
+    """STEP assembly. world=True (default for exports): case-centred, Z = 0 on the outer back face, so the
+    device sits flat, face up, top end at +Y."""
     asm = cq.Assembly(name="neuPod")
     for pt in parts:
-        asm.add(pt.shape, name=pt.name, color=cq.Color(*pt.colour))
+        asm.add(p.to_world(pt.shape) if world else pt.shape, name=pt.name, color=cq.Color(*pt.colour))
     return asm
 
 

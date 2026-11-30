@@ -1,8 +1,8 @@
 # Back shell (case base): parametric model from the scans, v0.1
 
-`back_shell_v0_1.step` is the stainless back shell as one CadQuery solid. It uses the mid-frame v0.5 datum
-(`../frame/parametric/`): Z = 0 at the inside face of the front panel (the crossbar top), and −Z points
-toward the back.
+`back_shell_v0_1.step` is the stainless back shell as one CadQuery solid, in the **world** frame: X/Y
+centred, Z = 0 on the outer back face, so it sits flat, face up, top end at +Y. Inside `mech/` it's
+built in the params datum (`build()`) and used by `mech/parts/shell.py`.
 
 Fit to the scans (`deviation_back_shell_v0_1.json`):
 
@@ -25,9 +25,9 @@ Most of the inside misses are the end blocks (dock and jack/insert), which aren'
 | side wall thickness | ≈1.0–1.1 | inside scan (outer and inner face) |
 | flat back | ≈49 × 91, rising into a curved edge ≈R6 over the first 3.5 mm | outside scan, scaled +1.3 % X / +0.7 % Y to meet the inside scan |
 | back face to rim | 8.3 | `params.py`; check with calipers |
-| rim position | Z = −0.7, i.e. 0.7 mm behind the front panel's inside face | inferred: puts the frame's clip ridges in the latch windows; check with calipers |
+| rim position | 0.71 below the front panel's inside face (the crossbar top) | calipers (Stuart, 30 Nov): this puts the frame's clip ridges in the latch windows, as the fit check shows |
 | floor thickness | 0.5 | estimate: the polished floor didn't scan |
-| dock hole | 21 × 3, fully rounded ends, centre X 0.4, centre 3.6 mm below the rim | `params.py`, which used the old stack; check the height |
+| dock hole | 21 × 3, fully rounded ends, centre X 0.4, centre 3.6 mm below the rim | width measured; height and position from the scan (±1 mm), check with calipers |
 
 **Latch features on the inner side walls** (inside scan):
 - **Windows:** recesses out to x ±30.5, from the rim down to 1.6 mm, at y −25.5…−22, −4…−0.5 and
@@ -39,7 +39,7 @@ Most of the inside misses are the end blocks (dock and jack/insert), which aren'
 
 ## Mid-frame fit (`fit_check.py` → `fit_check.json`, `fit_check.png`)
 
-Mid-frame v0.5 with the crossbar facing the front panel and the rim at Z = −0.7:
+Mid-frame v0.6 with the crossbar facing the front panel and the rim 0.71 below its top (calipers):
 
 | region | gap to the shell wall (median) |
 |---|---|
@@ -53,9 +53,8 @@ There's no interference. The fit is snug at the clips and pads, and the plain wa
 
 ## Needs calipers or a look at the donor
 
-1. With the front panel off and the frame clipped in, the height from the shell rim to the top of the
-   crossbar. The model says 0.7.
-2. Shell outer width and length at the rim, inner width 2 mm below the rim, depth from back face to rim.
+1. Shell outer width and length at the rim, inner width 2 mm below the rim, depth from back face to rim.
+2. Dock hole: see the list in the PR / chat (height, distance from the rim, X position).
 3. Jack/hold openings and the plastic top insert: these are in `params.py` but not modelled here.
 
 ## Files

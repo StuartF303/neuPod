@@ -8,14 +8,14 @@ Stacking the estimated front parts inside the 10.5 mm thin envelope leaves far l
 
 | | derived (envelope-consistent) | stated (7 mm cavity forced) |
 |---|---|---|
-| front plate inner face Z | 3.5 | 3.5 |
-| back-shell inner floor Z | -5.7 | -8.9 |
-| envelope thickness this implies | 10.5 | 13.7 |
-| cavity behind the ribs (lower half) | 3.8 | 7.0 |
-| cell crossing under the divider (it stands 1.3 proud at the rear) | 2.5 | 5.7 |
-| cavity behind the stock backplate (upper half) | 6.6 | 9.8 |
-| cavity behind the AMOLED backplate | 7.7 | 10.9 |
-| board rear face → shell floor through a pocket | 5.7 | 8.9 |
+| front plate inner face Z | 1.4 | 1.4 |
+| back-shell inner floor Z | -7.1 | -7.3 |
+| envelope thickness this implies | 10.5 | 10.8 |
+| cavity behind the ribs (lower half) | 6.7 | 7.0 |
+| cell crossing under the divider (it stands 1.3 proud at the rear) | 6.7 | 7.0 |
+| cavity behind the stock backplate (upper half) | 5.9 | 6.2 |
+| cavity behind the AMOLED backplate | 7.0 | 7.3 |
+| board rear face → shell floor through a pocket | 7.1 | 7.3 |
 
 The truth is between the two columns: the 5 mm disk did live behind the ribs, so the real front stack (bezel + wheel + switch + board + rib gap + rib) is thinner than the estimates, or the ribs are thinner, or the shell is thicker than 10.5 mm. **The first scan measurement is the rib rear face to the back-shell floor** — every battery conclusion below hinges on it.
 
@@ -23,18 +23,18 @@ The truth is between the two columns: the 5 mm disk did live behind the ribs, so
 
 | region | X × Y × Z | nominal | free (derived) | free (stated) | notes |
 |---|---|---|---|---|---|
-| pocket_UL | 10.4 × 15.9 × 5.7 | 947 | 926 | 1458 | between ribs, board rear face to shell floor |
-| pocket_UC | 29.8 × 15.9 × 5.7 | 2701 | 2568 | 4084 | between ribs, board rear face to shell floor |
-| pocket_UR | 10.6 × 15.9 × 5.7 | 956 | 956 | 1493 | between ribs, board rear face to shell floor |
-| pocket_LL | 14.0 × 25.0 × 5.7 | 2002 | 1984 | 3108 | between ribs, board rear face to shell floor |
-| pocket_LR | 14.0 × 25.0 × 5.7 | 2002 | 2002 | 3126 | between ribs, board rear face to shell floor |
-| pocket_LC_upper | 22.7 × 11.5 × 5.7 | 1488 | 1487 | 2323 | between ribs, board rear face to shell floor |
-| pocket_LC_lower | 22.7 × 11.3 × 5.7 | 1462 | 1462 | 2283 | between ribs, board rear face to shell floor |
-| hdd_cavity | 54.0 × 71.0 × 5.7 | 21854 | 20658 | 32927 | HDD footprint, shell floor to board plane (ribs subtracted) |
-| under_lcd | 60.8 × 51.8 × 6.6 | 20766 | 17657 | 27226 | divider to shell top, behind the backplate |
-| battery_pocket | 45.0 × 20.0 × 5.0 | 4500 | 4500 | 4500 | donor battery pocket, freed |
+| pocket_UL | 10.6 × 15.9 × 7.1 | 1184 | 1153 | 1155 | between ribs, board rear face to shell floor |
+| pocket_UC | 29.8 × 15.9 × 7.1 | 3345 | 3203 | 3203 | between ribs, board rear face to shell floor |
+| pocket_UR | 10.4 × 15.9 × 7.1 | 1173 | 1163 | 1165 | between ribs, board rear face to shell floor |
+| pocket_LL | 14.0 × 25.0 × 7.1 | 2480 | 2415 | 2419 | between ribs, board rear face to shell floor |
+| pocket_LR | 14.0 × 25.0 × 7.1 | 2480 | 2433 | 2437 | between ribs, board rear face to shell floor |
+| pocket_LC_upper | 22.7 × 11.5 × 7.1 | 1843 | 1834 | 1834 | between ribs, board rear face to shell floor |
+| pocket_LC_lower | 22.7 × 11.3 × 7.1 | 1811 | 1750 | 1750 | between ribs, board rear face to shell floor |
+| hdd_cavity | 54.0 × 71.0 × 7.1 | 27068 | 26534 | 26537 | HDD footprint, shell floor to board plane (ribs subtracted) |
+| under_lcd | 60.0 × 51.1 × 5.9 | 18153 | 15511 | 15594 | divider to shell top, behind the backplate |
+| battery_pocket | 45.0 × 20.0 × 5.0 | 4500 | 4485 | 4230 | donor battery pocket, freed |
 | front_ring | 37.0 × 37.0 × 0.8 | 860 | 682 | 682 | inside the 37 mm ring: nothing taller than the switches |
-| front_outside_wheel | 55.0 × 43.5 × 2.5 | 2936 | 2860 | 2860 | wheel face outside the 40 mm wheel, up to the bezel |
+| front_outside_wheel | 55.0 × 43.5 × 1.0 | 1233 | 1230 | 1230 | wheel face outside the 40 mm wheel, up to the bezel |
 
 Pocket free volumes are board-rear-face to shell floor; a battery behind the ribs reduces them to the rib gap + rib thickness. The front-face regions are height-limited, not volume-limited.
 
@@ -42,220 +42,275 @@ Pocket free volumes are board-rear-face to shell floor; a battery behind the rib
 
 ### Layout A — single 55×55 board, stock position, switches on the wheel face
 
-**Boards:** main_board = 55×43.5 donor outline → 24.6 cm² (total 24.6 cm²)  
+**Boards:** main_board = 55×43.5 donor outline → 24.5 cm² (total 24.5 cm²)  
 **Inter-board links:** none  
 
 **Circuit split and board fill (10.5 mm model):**
 
 | board | role | area | face | max h | used / usable mm² | fill | circuits |
 |---|---|---|---|---|---|---|---|
-| main_board | front | 24.6 cm² | rear | 5.4 | 761 / 1883 | 40 % | buttons, wheel_if, jack_if, usb_c, amoled_if, mcu, memory, microsd, usb_mux, sd_bridge, sd_mux, radio, audio, charger, gauge, power, batt_conn, haptic_drv, haptic_conn |
+| main_board | front | 24.5 cm² | rear | 0.8 | 210 / 1883 | 11 % | buttons, wheel_if, jack_if, usb_c, amoled_if, mcu, memory, microsd, usb_mux, sd_bridge, sd_mux, radio, audio, charger, gauge, power, batt_conn, haptic_drv, haptic_conn |
 
-**Does not fit:** radio — no room ≥ 18.5×14.5 with 2.5 mm height on the front board; microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board  (stated model: radio, microsd)
+**Does not fit:** radio — no room ≥ 18.5×14.5 with 2.5 mm height on the front board; microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board; mcu — no room ≥ 13.0×13.0 with 0.9 mm height on the front board; memory — no room ≥ 13.0×6.5 with 1.0 mm height on the front board; haptic_conn — no room ≥ 6.0×4.0 with 1.0 mm height on the front board; haptic_drv — no room ≥ 4.5×4.5 with 0.9 mm height on the front board; batt_conn — no room ≥ 7.0×4.5 with 1.0 mm height on the front board; charger — no room ≥ 9.0×8.0 with 1.2 mm height on the front board; gauge — no room ≥ 4.5×4.5 with 0.9 mm height on the front board; power — no room ≥ 8.0×6.0 with 1.2 mm height on the front board; audio — no room ≥ 9.0×9.0 with 0.9 mm height on the front board  (stated model: radio, microsd, charger, power)
 
 **Max component height per zone (derived / stated):**
 
 | zone | derived | stated |
 |---|---|---|
-| rear face under ribs | 0.2 | 0.2 |
-| rear face in pockets | 5.4 | 3.6 |
+| rear face under ribs | -0.3 | -0.3 |
+| rear face in pockets | 0.8 | 1.1 |
 | wheel face inside 37 mm ring | 0.8 | 0.8 |
 | wheel face outside wheel (design limit) | 0.8 | 0.8 |
 
-**Best catalogue cell:** none fits = 0 mAh, — (derived); battery_405060 = 2000 mAh, behind the ribs, crossing under the divider (stated).  
-**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -5.7, 17.5, 92.9, -1.2]  
-**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -1.50 → -0.13 mm (centred)  
-**Taptic lead:** connector on main_board, ≈ 42.9 mm to the actuator  
-**FPC runs (Manhattan, exit → connector):** wheel 17.6 mm, AMOLED 4.9 mm, jack 129.3 mm (donor flex ≈ 110 mm, so about right)  
+**Battery box reserved:** 54.0 × 67.2 × 6.4 (derived) / 6.7 deep (stated).  
+**505060 check:** footprint OK; needs 6.0 mm, has 6.4 (derived) / 6.7 (stated) → fits (derived), fits (stated).  
+**Best catalogue cell:** battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (derived); battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (stated).  
+**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
+**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 0
+**Clashes (derived model):** 1
 
+| candidate | against | overlap mm³ | min penetration mm |
+|---|---|---|---|
+| main_board | midframe | 5.2 | 1.0 |
 
-**Clashes (stated model):** 0
+**Clashes (stated model):** 4 — main_board↔midframe, battery_505060↔back_shell, haptic_taptic↔back_shell, mcu↔midframe
 
 ### Layout B — A + second board in the HDD cavity, components toward the shell, mezzanine link
 
-**Boards:** main_board = 55×43.5 donor outline → 24.6 cm²; cavity_board = 54×39 behind the ribs → 21.0 cm² (total 45.6 cm²)  
-**Inter-board links:** 26-pin 0.4 mm board-to-board pair, stack 2.2 mm, at (20.5, 15.8)  
+**Boards:** main_board = 55×43.5 donor outline → 24.5 cm²; cavity_board = 54×38 behind the ribs → 20.7 cm² (total 45.2 cm²)  
+**Inter-board links:** 26-pin 0.4 mm board-to-board pair, stack 0.6 mm, at (20.5, 15.8)  
 
 **Circuit split and board fill (10.5 mm model):**
 
 | board | role | area | face | max h | used / usable mm² | fill | circuits |
 |---|---|---|---|---|---|---|---|
-| main_board | front | 24.6 cm² | rear | 1.9 | 620 / 1883 | 33 % | buttons, wheel_if, jack_if, usb_c, usb_mux, sd_bridge, sd_mux, microsd, amoled_if, mcu, memory, audio, haptic_drv, haptic_conn |
-| cavity_board | second | 21.0 cm² | rear | 2.2 | 172 / 2009 | 9 % | radio, charger, gauge, power, batt_conn |
+| main_board | front | 24.5 cm² | rear | 0.3 | 242 / 1883 | 13 % | buttons, wheel_if, jack_if, usb_c, usb_mux, sd_bridge, sd_mux, microsd, amoled_if, mcu, memory, audio, haptic_drv, haptic_conn |
+| cavity_board | second | 20.7 cm² | rear | 5.1 | 440 / 1977 | 22 % | radio, charger, gauge, power, batt_conn |
 
-**Does not fit:** radio — no room ≥ 18.5×14.5 with 2.5 mm height on the second board; microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board  (stated model: microsd)
+**Does not fit:** microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board; mcu — no room ≥ 13.0×13.0 with 0.9 mm height on the front board; memory — no room ≥ 13.0×6.5 with 1.0 mm height on the front board; haptic_conn — no room ≥ 6.0×4.0 with 1.0 mm height on the front board; haptic_drv — no room ≥ 4.5×4.5 with 0.9 mm height on the front board; audio — no room ≥ 9.0×9.0 with 0.9 mm height on the front board  (stated model: microsd, mcu, memory, haptic_conn, haptic_drv, audio)
 
-**Link:** 26-pin 0.4 mm board-to-board pair, stack 2.2 mm, at (20.5, 15.8). 9 signals + 10 power + 7 ground = **26 pins**. Crossing: mcu ↔ radio: gSPI + WL_ON (4); charger ↔ usb_c: VBUS, CC1, CC2 (6); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
+**Link:** 26-pin 0.4 mm board-to-board pair, stack 0.6 mm, at (20.5, 15.8). 9 signals + 10 power + 7 ground = **26 pins**. Crossing: mcu ↔ radio: gSPI + WL_ON (4); charger ↔ usb_c: VBUS, CC1, CC2 (6); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
 
 **Max component height per zone (derived / stated):**
 
 | zone | derived | stated |
 |---|---|---|
-| front board rear face, pockets | 1.9 | 1.9 |
-| front board rear face under ribs | 0.2 | 0.2 |
-| second board, shell side | 2.2 | 5.4 |
+| front board rear face, pockets | 0.3 | 0.3 |
+| front board rear face under ribs | -0.3 | -0.3 |
+| second board, shell side | 5.1 | 5.4 |
 | wheel face inside 37 mm ring | 0.8 | 0.8 |
 
-**Battery box reserved:** 45.5 × 34.6 × 7.4 (derived) / 10.6 deep (stated).  
-**505060 check:** footprint does NOT fit; needs 6.0 mm, has 7.4 (derived) / 10.6 (stated) → no (derived), no (stated).  
+**Battery box reserved:** 46.1 × 34.6 × 6.7 (derived) / 7.0 deep (stated).  
+**505060 check:** footprint does NOT fit; needs 6.0 mm, has 6.7 (derived) / 7.0 (stated) → no (derived), no (stated).  
 **Best catalogue cell:** battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (derived); battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (stated).  
-**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -5.7, 17.5, 92.9, -1.2]  
-**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -1.50 → -0.13 mm (centred)  
-**Taptic lead:** connector on main_board, ≈ 42.9 mm to the actuator  
-**FPC runs (Manhattan, exit → connector):** wheel 17.6 mm, AMOLED 4.9 mm, jack 129.3 mm (donor flex ≈ 110 mm, so about right)  
+**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
+**Antenna:** radio centre is 64.8 mm (Manhattan) from the RF window centre  
+**USB-C:** on main_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 0
+**Clashes (derived model):** 4
 
+| candidate | against | overlap mm³ | min penetration mm |
+|---|---|---|---|
+| cavity_board | amoled_if | 29.9 | 0.35 |
+| cavity_board | wheel_if | 7.4 | 0.35 |
+| main_board | midframe | 5.2 | 1.0 |
+| cavity_board | jack_if | 1.4 | 0.5 |
 
-**Clashes (stated model):** 0
+**Clashes (stated model):** 6 — main_board↔midframe, cavity_board↔wheel_if, cavity_board↔jack_if, cavity_board↔amoled_if, battery_503040↔back_shell, haptic_taptic↔back_shell
 
 ### Layout C — L-shaped rigid board extending under the LCD backplate
 
-**Boards:** main_board_T = 55×43.5 + extension under the LCD → 42.3 cm² (total 42.3 cm²)  
+**Boards:** main_board_T = 55×43.5 + extension under the LCD → 42.7 cm² (total 42.7 cm²)  
 **Inter-board links:** none  
 
 **Circuit split and board fill (10.5 mm model):**
 
 | board | role | area | face | max h | used / usable mm² | fill | circuits |
 |---|---|---|---|---|---|---|---|
-| main_board_T | front | 42.3 cm² | rear | 5.4 | 1247 / 3407 | 37 % | buttons, wheel_if, jack_if, usb_c, amoled_if, mcu, memory, microsd, usb_mux, sd_bridge, sd_mux, radio, audio, charger, gauge, power, batt_conn, haptic_drv, haptic_conn |
+| main_board_T | front | 42.7 cm² | rear | 6.8 | 306 / 3440 | 9 % | buttons, wheel_if, jack_if, usb_c, amoled_if, mcu, memory, microsd, usb_mux, sd_bridge, sd_mux, radio, audio, charger, gauge, power, batt_conn, haptic_drv, haptic_conn |
+
+**Does not fit:** radio — no room ≥ 18.5×14.5 with 2.5 mm height on the front board; microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board; mcu — no room ≥ 13.0×13.0 with 0.9 mm height on the front board; memory — no room ≥ 13.0×6.5 with 1.0 mm height on the front board; charger — no room ≥ 9.0×8.0 with 1.2 mm height on the front board; power — no room ≥ 8.0×6.0 with 1.2 mm height on the front board; audio — no room ≥ 9.0×9.0 with 0.9 mm height on the front board  (stated model: radio, microsd, charger, power)
 
 **Max component height per zone (derived / stated):**
 
 | zone | derived | stated |
 |---|---|---|
-| rear face in pockets | 5.4 | 3.6 |
-| extension rear face | 5.4 | 8.6 |
+| rear face in pockets | 0.8 | 1.1 |
+| extension rear face | 6.8 | 7.0 |
 | wheel face inside 37 mm ring | 0.8 | 0.8 |
 
-**Best catalogue cell:** none fits = 0 mAh, — (derived); battery_405060 = 2000 mAh, behind the ribs, crossing under the divider (stated).  
-**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -5.7, 17.5, 92.9, -1.2]  
-**Antenna:** radio centre is 33.4 mm (Manhattan) from the RF window centre  
-**USB-C:** on main_board_T, top-mount, rear face; receptacle centre -1.63 vs hole -1.50 → -0.13 mm (centred)  
-**Taptic lead:** connector on main_board_T, ≈ 9.6 mm to the actuator  
-**FPC runs (Manhattan, exit → connector):** wheel 17.6 mm, AMOLED 4.9 mm, jack 129.3 mm (donor flex ≈ 110 mm, so about right)  
+**Battery box reserved:** 54.0 × 67.2 × 6.4 (derived) / 6.7 deep (stated).  
+**505060 check:** footprint OK; needs 6.0 mm, has 6.4 (derived) / 6.7 (stated) → fits (derived), fits (stated).  
+**Best catalogue cell:** battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (derived); battery_505060 = 2500 mAh, behind the ribs, crossing under the divider (stated).  
+**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
+**USB-C:** on main_board_T, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**Taptic lead:** connector on main_board_T, ≈ 10.9 mm to the actuator  
+**FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 0
+**Clashes (derived model):** 7
 
+| candidate | against | overlap mm³ | min penetration mm |
+|---|---|---|---|
+| main_board_T | amoled | 990.3 | 0.75 |
+| main_board_T | lcd_backplate | 376.6 | 0.25 |
+| main_board_T | midframe | 119.3 | 1.0 |
+| batt_conn | lcd_backplate | 1.6 | 0.05 |
+| haptic_conn | lcd_backplate | 1.2 | 0.05 |
+| haptic_drv | lcd_backplate | 1.0 | 0.05 |
+| gauge | lcd_backplate | 1.0 | 0.05 |
 
-**Clashes (stated model):** 0
+**Clashes (stated model):** 10 — main_board_T↔midframe, main_board_T↔amoled, main_board_T↔lcd_backplate, battery_505060↔back_shell, haptic_taptic↔back_shell, mcu↔midframe, mcu↔lcd_backplate, memory↔lcd_backplate
 
 ### Layout D1 — full-size front board (switches) + main board behind the ribs (mechanically = B)
 
-**Boards:** front_board = 55×43.5 donor outline → 24.6 cm²; main_board = 54×39 behind the ribs → 21.0 cm² (total 45.6 cm²)  
-**Inter-board links:** 26-pin 0.4 mm board-to-board pair, stack 2.2 mm, at (20.5, 15.8)  
+**Boards:** front_board = 55×43.5 donor outline → 24.5 cm²; main_board = 54×38 behind the ribs → 20.7 cm² (total 45.2 cm²)  
+**Inter-board links:** 26-pin 0.4 mm board-to-board pair, stack 0.6 mm, at (20.5, 15.8)  
 
 **Circuit split and board fill (10.5 mm model):**
 
 | board | role | area | face | max h | used / usable mm² | fill | circuits |
 |---|---|---|---|---|---|---|---|
-| front_board | front | 24.6 cm² | rear | 1.9 | 620 / 1883 | 33 % | buttons, wheel_if, jack_if, usb_c, usb_mux, sd_bridge, sd_mux, microsd, amoled_if, mcu, memory, audio, haptic_drv, haptic_conn |
-| main_board | second | 21.0 cm² | rear | 2.2 | 172 / 2009 | 9 % | radio, charger, gauge, power, batt_conn |
+| front_board | front | 24.5 cm² | rear | 0.3 | 242 / 1883 | 13 % | buttons, wheel_if, jack_if, usb_c, usb_mux, sd_bridge, sd_mux, microsd, amoled_if, mcu, memory, audio, haptic_drv, haptic_conn |
+| main_board | second | 20.7 cm² | rear | 5.1 | 440 / 1977 | 22 % | radio, charger, gauge, power, batt_conn |
 
-**Does not fit:** radio — no room ≥ 18.5×14.5 with 2.5 mm height on the second board; microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board  (stated model: microsd)
+**Does not fit:** microsd — no room ≥ 15.0×14.5 with 1.85 mm height on the front board; mcu — no room ≥ 13.0×13.0 with 0.9 mm height on the front board; memory — no room ≥ 13.0×6.5 with 1.0 mm height on the front board; haptic_conn — no room ≥ 6.0×4.0 with 1.0 mm height on the front board; haptic_drv — no room ≥ 4.5×4.5 with 0.9 mm height on the front board; audio — no room ≥ 9.0×9.0 with 0.9 mm height on the front board  (stated model: microsd, mcu, memory, haptic_conn, haptic_drv, audio)
 
-**Link:** 26-pin 0.4 mm board-to-board pair, stack 2.2 mm, at (20.5, 15.8). 9 signals + 10 power + 7 ground = **26 pins**. Crossing: mcu ↔ radio: gSPI + WL_ON (4); charger ↔ usb_c: VBUS, CC1, CC2 (6); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
+**Link:** 26-pin 0.4 mm board-to-board pair, stack 0.6 mm, at (20.5, 15.8). 9 signals + 10 power + 7 ground = **26 pins**. Crossing: mcu ↔ radio: gSPI + WL_ON (4); charger ↔ usb_c: VBUS, CC1, CC2 (6); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
 
 **Max component height per zone (derived / stated):**
 
 | zone | derived | stated |
 |---|---|---|
-| front board rear face, pockets | 1.9 | 1.9 |
-| front board rear face under ribs | 0.2 | 0.2 |
-| second board, shell side | 2.2 | 5.4 |
+| front board rear face, pockets | 0.3 | 0.3 |
+| front board rear face under ribs | -0.3 | -0.3 |
+| second board, shell side | 5.1 | 5.4 |
 | wheel face inside 37 mm ring | 0.8 | 0.8 |
 
-**Battery box reserved:** 45.5 × 34.6 × 7.4 (derived) / 10.6 deep (stated).  
-**505060 check:** footprint does NOT fit; needs 6.0 mm, has 7.4 (derived) / 10.6 (stated) → no (derived), no (stated).  
+**Battery box reserved:** 46.1 × 34.6 × 6.7 (derived) / 7.0 deep (stated).  
+**505060 check:** footprint does NOT fit; needs 6.0 mm, has 6.7 (derived) / 7.0 (stated) → no (derived), no (stated).  
 **Best catalogue cell:** battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (derived); battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (stated).  
-**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -5.7, 17.5, 92.9, -1.2]  
-**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -1.50 → -0.13 mm (centred)  
-**Taptic lead:** connector on front_board, ≈ 42.9 mm to the actuator  
-**FPC runs (Manhattan, exit → connector):** wheel 17.6 mm, AMOLED 4.9 mm, jack 129.3 mm (donor flex ≈ 110 mm, so about right)  
+**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
+**Antenna:** radio centre is 64.8 mm (Manhattan) from the RF window centre  
+**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 0
+**Clashes (derived model):** 4
 
+| candidate | against | overlap mm³ | min penetration mm |
+|---|---|---|---|
+| main_board | amoled_if | 29.9 | 0.35 |
+| main_board | wheel_if | 7.4 | 0.35 |
+| front_board | midframe | 5.2 | 1.0 |
+| main_board | jack_if | 1.4 | 0.5 |
 
-**Clashes (stated model):** 0
+**Clashes (stated model):** 6 — front_board↔midframe, main_board↔wheel_if, main_board↔jack_if, main_board↔amoled_if, battery_503040↔back_shell, haptic_taptic↔back_shell
 
 ### Layout D1-sd-lower — D1 with USB-C, USB mux, SD bridge and the card on the lower board
 
-**Boards:** front_board = 55×43.5 donor outline → 23.5 cm²; main_board = 54×42 behind the ribs → 23.2 cm² (total 46.7 cm²)  
-**Inter-board links:** 32-pin 0.4 mm board-to-board pair, stack 2.2 mm, at (20.5, 15.8)  
+**Boards:** front_board = 55×43.5 donor outline → 23.5 cm²; main_board = 54×42 behind the ribs → 23.1 cm² (total 46.6 cm²)  
+**Inter-board links:** 32-pin 0.4 mm board-to-board pair, stack 0.6 mm, at (20.5, 15.8)  
 
 **Circuit split and board fill (10.5 mm model):**
 
 | board | role | area | face | max h | used / usable mm² | fill | circuits |
 |---|---|---|---|---|---|---|---|
-| front_board | front | 23.5 cm² | rear | 1.9 | 625 / 1883 | 33 % | buttons, wheel_if, jack_if, amoled_if, mcu, memory, audio, haptic_drv, haptic_conn |
-| main_board | second | 23.2 cm² | rear | 2.2 | 389 / 2162 | 18 % | usb_c, usb_mux, sd_bridge, sd_mux, microsd, radio, charger, gauge, power, batt_conn |
+| front_board | front | 23.5 cm² | rear | 0.3 | 246 / 1883 | 13 % | buttons, wheel_if, jack_if, amoled_if, mcu, memory, audio, haptic_drv, haptic_conn |
+| main_board | second | 23.1 cm² | rear | 5.1 | 723 / 2162 | 33 % | usb_c, usb_mux, sd_bridge, sd_mux, microsd, radio, charger, gauge, power, batt_conn |
 
-**Does not fit:** radio — no room ≥ 18.5×14.5 with 2.5 mm height on the second board  (stated model: all fit)
+**Does not fit:** mcu — no room ≥ 13.0×13.0 with 0.9 mm height on the front board; memory — no room ≥ 13.0×6.5 with 1.0 mm height on the front board; haptic_conn — no room ≥ 6.0×4.0 with 1.0 mm height on the front board; haptic_drv — no room ≥ 4.5×4.5 with 0.9 mm height on the front board; audio — no room ≥ 9.0×9.0 with 0.9 mm height on the front board  (stated model: mcu, memory, haptic_conn, haptic_drv, audio)
 
 **High-speed USB pairs crossing the link: 1** — keep the USB 2.0 HS path on one board where possible.
 
-**Link:** 32-pin 0.4 mm board-to-board pair, stack 2.2 mm, at (20.5, 15.8). 20 signals + 4 power + 8 ground = **32 pins**. Crossing: mcu ↔ sd_mux: SDIO 4-bit + detect (MCU side) (7); usb_mux ↔ mcu: USB HS D+/D− (MCU) (2); mcu ↔ usb_mux: mux select, SD mux select (2); mcu ↔ radio: gSPI + WL_ON (4); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
+**Link:** 32-pin 0.4 mm board-to-board pair, stack 0.6 mm, at (20.5, 15.8). 20 signals + 4 power + 8 ground = **32 pins**. Crossing: mcu ↔ sd_mux: SDIO 4-bit + detect (MCU side) (7); usb_mux ↔ mcu: USB HS D+/D− (MCU) (2); mcu ↔ usb_mux: mux select, SD mux select (2); mcu ↔ radio: gSPI + WL_ON (4); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
 
 **Max component height per zone (derived / stated):**
 
 | zone | derived | stated |
 |---|---|---|
-| front board rear face, pockets | 1.9 | 1.9 |
-| front board rear face under ribs | 0.2 | 0.2 |
-| second board, shell side | 2.2 | 5.4 |
+| front board rear face, pockets | 0.3 | 0.3 |
+| front board rear face under ribs | -0.3 | -0.3 |
+| second board, shell side | 5.1 | 5.4 |
 | wheel face inside 37 mm ring | 0.8 | 0.8 |
 
-**Battery box reserved:** 45.5 × 34.6 × 7.4 (derived) / 10.6 deep (stated).  
-**505060 check:** footprint does NOT fit; needs 6.0 mm, has 7.4 (derived) / 10.6 (stated) → no (derived), no (stated).  
+**Battery box reserved:** 46.1 × 34.6 × 6.7 (derived) / 7.0 deep (stated).  
+**505060 check:** footprint does NOT fit; needs 6.0 mm, has 6.7 (derived) / 7.0 (stated) → no (derived), no (stated).  
 **Best catalogue cell:** battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (derived); battery_503040 = 650 mAh, under the LCD, left of the jack, below the Taptic (stated).  
-**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -5.7, 17.5, 92.9, -1.2]  
-**USB-C:** on main_board, top-mount, front face; receptacle centre -0.57 vs hole -1.50 → +0.93 mm (needs a sink/offset mount or spacer)  
-**Taptic lead:** connector on front_board, ≈ 42.9 mm to the actuator  
-**FPC runs (Manhattan, exit → connector):** wheel 17.6 mm, AMOLED 4.9 mm, jack 129.3 mm (donor flex ≈ 110 mm, so about right)  
+**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
+**Antenna:** radio centre is 64.8 mm (Manhattan) from the RF window centre  
+**USB-C:** on main_board, top-mount, rear face; receptacle centre -3.28 vs hole -2.86 → -0.42 mm (needs a sink/offset mount or spacer)  
+**FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 3.0 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 0
+**Clashes (derived model):** 7
 
+| candidate | against | overlap mm³ | min penetration mm |
+|---|---|---|---|
+| main_board | amoled_if | 29.9 | 0.35 |
+| usb_c | midframe | 16.1 | 3.26 |
+| main_board | jack_if | 8.2 | 0.55 |
+| main_board | wheel_if | 7.4 | 0.35 |
+| front_board | midframe | 5.2 | 1.0 |
+| main_board | midframe | 2.8 | 1.0 |
+| usb_c | back_shell | 0.4 | 3.26 |
 
-**Clashes (stated model):** 0
+**Clashes (stated model):** 9 — front_board↔midframe, main_board↔midframe, main_board↔wheel_if, main_board↔jack_if, main_board↔amoled_if, usb_c↔back_shell, usb_c↔midframe, battery_503040↔back_shell
 
 ### Layout D2 — full-size front board (switches) + main board under the LCD, battery behind the ribs
 
-**Boards:** front_board = 55×43.5 donor outline → 24.6 cm²; main_board = T under the LCD → 23.7 cm² (total 48.3 cm²)  
-**Inter-board links:** 50-pin 0.5 mm FPC connector (+ matching flex), flex ≈17 mm behind the divider  
+**Boards:** front_board = 55×43.5 donor outline → 24.5 cm²; main_board = T under the LCD → 24.2 cm² (total 48.7 cm²)  
+**Inter-board links:** 50-pin 0.5 mm FPC connector (+ matching flex), flex ≈9 mm behind the divider  
 
 **Circuit split and board fill (10.5 mm model):**
 
 | board | role | area | face | max h | used / usable mm² | fill | circuits |
 |---|---|---|---|---|---|---|---|
-| front_board | front | 24.6 cm² | rear | 5.4 | 585 / 1883 | 31 % | buttons, wheel_if, jack_if, usb_c, usb_mux, sd_bridge, sd_mux, mcu, memory, audio |
-| main_board | second | 23.7 cm² | rear | 6.1 | 913 / 2275 | 40 % | amoled_if, microsd, radio, charger, gauge, power, batt_conn, haptic_drv, haptic_conn |
+| front_board | front | 24.5 cm² | rear | 0.8 | 251 / 1883 | 13 % | buttons, wheel_if, jack_if, usb_c, usb_mux, sd_bridge, sd_mux, mcu, memory, audio |
+| main_board | second | 24.2 cm² | rear | 5.4 | 913 / 2318 | 39 % | amoled_if, microsd, radio, charger, gauge, power, batt_conn, haptic_drv, haptic_conn |
 
-**Link:** 50-pin 0.5 mm FPC connector (+ matching flex), flex ≈17 mm behind the divider. 27 signals + 10 power + 13 ground = **50 pins**. Crossing: sd_mux ↔ microsd: SD bus to the card (7); mcu ↔ radio: gSPI + WL_ON (4); mcu ↔ amoled_if: QSPI + RST/TE/EN (9); charger ↔ usb_c: VBUS, CC1, CC2 (6); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); haptic_drv ↔ mcu: EN, PWM (2); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
+**Does not fit:** mcu — no room ≥ 13.0×13.0 with 0.9 mm height on the front board; memory — no room ≥ 13.0×6.5 with 1.0 mm height on the front board; audio — no room ≥ 9.0×9.0 with 0.9 mm height on the front board  (stated model: all fit)
+
+**Link:** 50-pin 0.5 mm FPC connector (+ matching flex), flex ≈9 mm behind the divider. 27 signals + 10 power + 13 ground = **50 pins**. Crossing: sd_mux ↔ microsd: SD bus to the card (7); mcu ↔ radio: gSPI + WL_ON (4); mcu ↔ amoled_if: QSPI + RST/TE/EN (9); charger ↔ usb_c: VBUS, CC1, CC2 (6); charger ↔ mcu: INT, CE (2); gauge ↔ mcu: ALERT (1); haptic_drv ↔ mcu: EN, PWM (2); I2C bus (SDA, SCL) (2); 3V3 rail (2); VSYS rail (2).
 
 **Max component height per zone (derived / stated):**
 
 | zone | derived | stated |
 |---|---|---|
-| front board rear face, pockets | 5.4 | 3.6 |
-| main board, shell side | 6.1 | 9.3 |
+| front board rear face, pockets | 0.8 | 1.1 |
+| main board, shell side | 5.4 | 5.7 |
 | main board, front side (toward backplate) | 0.0 | 0.0 |
 | wheel face inside 37 mm ring | 0.8 | 0.8 |
 
-**Battery box reserved:** 54.0 × 62.7 × 2.0 (derived) / 5.2 deep (stated).  
-**505060 check:** footprint OK; needs 6.0 mm, has 2.0 (derived) / 5.2 (stated) → no (derived), no (stated).  
-**Best catalogue cell:** none fits = 0 mAh, — (derived); battery_405060 = 2000 mAh, behind the ribs, under the divider (stated).  
-**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -5.7, 17.5, 92.9, -1.2]  
-**Antenna:** radio centre is 34.1 mm (Manhattan) from the RF window centre  
-**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -1.50 → -0.13 mm (centred)  
-**Taptic lead:** connector on main_board, ≈ 0.9 mm to the actuator  
-**FPC runs (Manhattan, exit → connector):** wheel 17.6 mm, AMOLED 7.8 mm, jack 129.3 mm (donor flex ≈ 110 mm, so about right)  
+**Battery box reserved:** 54.0 × 62.7 × 6.2 (derived) / 6.5 deep (stated).  
+**505060 check:** footprint OK; needs 6.0 mm, has 6.2 (derived) / 6.5 (stated) → fits (derived), fits (stated).  
+**Best catalogue cell:** battery_505060 = 2500 mAh, behind the ribs, under the divider (derived); battery_505060 = 2500 mAh, behind the ribs, under the divider (stated).  
+**Haptic:** haptic_taptic at bbox [-17.5, 81.9, -7.1, 17.5, 92.9, -2.6]  
+**Antenna:** radio centre is 32.7 mm (Manhattan) from the RF window centre  
+**USB-C:** on front_board, top-mount, rear face; receptacle centre -1.63 vs hole -2.86 → +1.23 mm (needs a sink/offset mount or spacer)  
+**Taptic lead:** connector on main_board, ≈ 2.7 mm to the actuator  
+**FPC runs (Manhattan, exit → connector):** wheel 17.0 mm, AMOLED 7.8 mm, jack 130.7 mm (donor flex ≈ 110 mm, so about right)  
 
-**Clashes (derived model):** 0
+**Clashes (derived model):** 14
 
+| candidate | against | overlap mm³ | min penetration mm |
+|---|---|---|---|
+| main_board | battery_505060 | 234.4 | 0.29 |
+| battery_505060 | radio | 131.8 | 2.5 |
+| battery_505060 | link_conn_second | 126.0 | 1.0 |
+| battery_505060 | microsd | 89.9 | 1.85 |
+| amoled_if | battery_505060 | 85.5 | 1.0 |
+| battery_505060 | charger | 85.3 | 1.2 |
+| usb_c | battery_505060 | 46.2 | 2.2 |
+| main_board | midframe | 35.5 | 1.0 |
+| battery_505060 | batt_conn | 31.5 | 1.0 |
+| battery_505060 | midframe | 22.8 | 4.24 |
+| battery_505060 | gauge | 18.2 | 0.9 |
+| battery_505060 | power | 7.5 | 0.85 |
+| front_board | midframe | 5.2 | 1.0 |
+| jack_if | battery_505060 | 2.1 | 0.14 |
 
-**Clashes (stated model):** 0
+**Clashes (stated model):** 15 — front_board↔midframe, main_board↔midframe, usb_c↔battery_505060, amoled_if↔battery_505060, battery_505060↔back_shell, battery_505060↔midframe, battery_505060↔radio, battery_505060↔microsd
 
 ## 3a. Circuit split — which circuits go on which board
 
@@ -380,22 +435,16 @@ except in D2).
 | name | value | source | note |
 |---|---|---|---|
 | DEPTH_MODEL | stated | estimate | 'derived' (envelope-consistent) or 'stated' (7 mm cavity forced) |
-| SHELL_CORNER_R | 7.0 | estimate | plan-view corner radius |
-| BACK_SHELL_WALL | 0.5 | estimate | stainless back shell wall |
-| FRONT_PLATE_T | 0.8 | estimate | aluminium bezel + glass treated as one slab; measure at the wheel hole |
+| BACK_SHELL_WALL | 0.5 | estimate | back shell FLOOR thickness (the polished floor did not scan) |
 | PIN_D | 1.5 | estimate | locating-pin diameter |
 | PIN_PITCH | 26.4 | photo | pins stand where the lower vertical ribs meet the bottom wall, just outside each rib, either side of the dock (photo 16 scaled by the scanned strap width; too thin to scan). CALIPER |
-| PIN_H | 2.5 | estimate | pin height above the rib plane (through the board) |
-| BOARD_T | 1.0 | estimate | donor board thickness; new board target 1.0–1.2 |
+| PIN_H | 0.9 | estimate | pin height above the rib plane: through the 0.4 board, below the front panel (1.45 above the ribs) |
 | BOARD_CORNER_R | 1.5 | estimate |  |
 | SCREW_D | 1.6 | estimate | board-to-frame screw hole dia (M1.4?) |
 | TOP_SCREW_POS | (13.0, 40.0) | photo | top screw holes at ±X, Y (photo 18, which is upside down): either side of the top tab |
 | FRAME_PIN_YF | -47.2 | photo | pin centres in frame coords: ~0.8 above the bottom-wall inner edge (photo 16) |
 | POCKET_CORNER_R | 0.8 | photo | fillet in the pocket corners (photo 16) |
-| DOCK_STRAP_T | 1.0 | estimate | strap thickness (Z) |
 | ADHESIVE_STRIP_T | 0.3 | estimate | LCD adhesive strip on the divider |
-| RIB_GAP | 0.5 | estimate | board rear face to rib front face (component height under a rib). CALIPER: does the board sit on the ribs? |
-| RIB_T | 1.4 | estimate | rib thickness Z; scan-derived if the dock strap is 1.0 thick (strap rear face sits 4.4 in front of the rib rear plane). CALIPER |
 | BOSS_D | 3.0 | estimate | screw boss diameter on the screw rib |
 | WHEEL_LOC_HOLE_D | 1.2 | estimate | wheel locating holes |
 | RING_TO_BOARD_GAP | 0.3 | estimate | adhesive ring thickness / wheel-flex-to-board gap |

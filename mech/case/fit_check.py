@@ -8,8 +8,8 @@ sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent / "frame" / "p
 import back_shell as bs
 import midframe as mf
 
-shell = bs.build()
-frame = mf.to_datum(mf.build())
+shell = bs.build(centred=True)                        # case-centred X/Y, mech-datum Z
+frame = mf.build().translate((0, 0, mf.p.RIB_Z_TOP))
 clash = frame.intersect(shell)
 vol = clash.val().Volume() if clash.vals() else 0.0
 cq.exporters.export(frame, str(HERE / "_frame.stl"), tolerance=0.01, angularTolerance=0.1)

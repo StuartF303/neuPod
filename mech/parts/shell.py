@@ -1,5 +1,7 @@
 """Back shell (stainless tray) and front plate (bezel + glass)."""
-import cadquery as cq
+from functools import lru_cache
+from pathlib import Path
+
 from .. import params as p
 from .common import Part, box, cyl, rounded_box
 
@@ -8,24 +10,21 @@ ALU = (0.85, 0.86, 0.88)
 GLASS = (0.55, 0.75, 0.95)
 
 
+@lru_cache(maxsize=1)
+def _shell_shape():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "case" / "back_shell.py"
+    spec = importlib.util.spec_from_file_location("neupod_back_shell", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.build()
+
+
 def back_shell():
-    """Tray: floor at Z_BACK_IN, walls up BACK_SHELL_SIDE_H."""
-    x0, x1 = -p.SHELL_W / 2, p.SHELL_W / 2
-    y0, y1 = p.INT_Y0 - p.BACK_SHELL_WALL, p.INT_Y1 + p.BACK_SHELL_WALL
-    z0 = p.Z_BACK_OUT
-    z1 = p.Z_BACK_IN + p.BACK_SHELL_SIDE_H
-    outer = rounded_box(x0, y0, z0, x1, y1, z1, p.SHELL_CORNER_R)
-    inner = rounded_box(x0 + p.BACK_SHELL_WALL, y0 + p.BACK_SHELL_WALL, p.Z_BACK_IN,
-                        x1 - p.BACK_SHELL_WALL, y1 - p.BACK_SHELL_WALL, z1 + 1,
-                        p.SHELL_CORNER_R - p.BACK_SHELL_WALL)
-    shell = outer.cut(inner)
-    # dock aperture in the bottom end wall
-    w, h = p.DOCK_AP_W, p.DOCK_AP_H
-    slot = (cq.Workplane("XZ").slot2D(w, h).extrude(-(p.BACK_SHELL_WALL + 2.0))
-            .translate((p.DOCK_AP_CX, y0 - 1.0, p.DOCK_AP_ZC)))
-    shell = shell.cut(slot)
-    return Part("back_shell", shell, STEEL, "shell",
-                notes="stainless tray; dock aperture in the bottom end wall")
+    """The parametric scan model in mech/case/back_shell.py (lofted outer and inner, latch windows,
+    wall tabs, dock hole), placed in the datum."""
+    return Part("back_shell", _shell_shape(), STEEL, "shell",
+                notes="stainless back shell from the scans; dock hole in the bottom end wall")
 
 
 def rf_window():
@@ -38,7 +37,7 @@ def rf_window():
 def front_plate():
     """Bezel + glass as one slab with the LCD window and the wheel hole."""
     x0, x1 = -p.SHELL_W / 2, p.SHELL_W / 2
-    y0, y1 = p.INT_Y0 - p.BACK_SHELL_WALL, p.INT_Y1 + p.BACK_SHELL_WALL
+    y0, y1 = p.FRAME_CY - p.SHELL_L / 2, p.FRAME_CY + p.SHELL_L / 2
     plate = rounded_box(x0, y0, p.Z_FRONT_IN, x1, y1, p.Z_FRONT_OUT, p.SHELL_CORNER_R)
     lw, lh = p.LCD_ACTIVE
     ly0 = p.LCD_Y0 + (p.LCD_MODULE[1] - lh) / 2

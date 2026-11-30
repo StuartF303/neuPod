@@ -5,17 +5,18 @@ Unlike ../frame_from_scan.step (a stack of Z-slabs, stepped walls), every wall h
 the outside is built from a table of wall runs, so the faces that matter for the case fit are clean
 planes joined at proper edges.
 
-Datum (v0.5): mm; X/Y centred on the outer walls; +Y toward the LCD / hold-switch end; +X right viewed
-from the front; Z = 0 at the top of the crossbar = the inside (back) face of the front panel, which is
-also level with the top of the display (Stuart, calipers); -Z toward the back shell.
+Frames:
+  scan frame (build()): X/Y centred on the outer walls, Z = 0 on the FRONT face of the rib web,
+    +Z toward the front panel (crossbar side). params_measured.json is in this frame.
+  mech datum (place()): mech/params.py: board rear face = rib-web front face = Z 0, origin at the pins.
+  world (to_world(), exported files): X/Y centred on the case, Z = 0 on the back shell's outer back
+    face, so the frame sits flat, face up, top end at +Y. The crossbar top lands at Z 9.01.
 
-Orientation: the crossbar side faces the FRONT (it touches the back of the front panel), so the scan
-half "1106_03frame_top" is the front face and "frame-new1-btm" the rear. The scan frame (params_measured.json)
-already has +Z toward the front, so to_datum() only shifts Z. (mech/params.py and ../frame_from_scan.step
-assume the opposite way round.)
+Orientation: the crossbar side faces the FRONT (it touches the back of the front panel, level with the
+display top), so the scan half "1106_03frame_top" is the front face and "frame-new1-btm" the rear.
 
-Caliper checks: 6.75 over the crossbar (sets CROSSBAR_TOP), 5.30 elsewhere (dock strap to rib web), dock
-strap 0.75.
+Caliper checks: 6.75 over the crossbar, 5.30 elsewhere (rib web front face to the back of the dock strap),
+dock strap 0.75.
 
 Construction (2.5D):
   * long side rails  – table of runs along Y (outer/inner wall, Z range), mirrored L/R
@@ -28,10 +29,12 @@ Construction (2.5D):
 
 Values marked CALIPER should be overridden by hand measurement.
 """
-import json, pathlib
+import json, pathlib, sys
 import cadquery as cq
 
 HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE.parents[2]))
+from mech import params as p  # noqa: E402
 M = json.loads((HERE / "params_measured.json").read_text())
 OUT = json.loads((HERE / "outlines.json").read_text())
 
@@ -41,12 +44,12 @@ ENV_L = 100.5         # outer envelope length                   CALIPER
 ENV_R = 4.4           # plan corner radius
 WEB_T = 0.35          # rib web thickness: the halves only overlap on vertical walls, so this
                       # sets the front/rear registration. frame_from_scan got 0.6.  CALIPER
-CROSSBAR_TOP = 1.45    # crossbar top above the web face: 6.75 overall by calipers (scan read 1.55)
+CROSSBAR_TOP = p.CROSSBAR_FRONT_H   # 1.45: 6.75 overall by calipers (scan read 1.55)
 # Dock end (scan frame). The end wall is one continuous band across the full width, and the dock strap
 # spans between the pocket walls, 0.75 thick (caliper), with its front face as the frame's front-most face.
 END_Y_IN = 47.3                 # inner edge of the end band (scan: 47.3-47.5)
 END_Z = (-4.25, 0.1)            # end band front / rear faces
-STRAP = dict(x=13.2, y0=-49.45, y1=-44.45, z_front=-5.30, t=0.75)   # t: CALIPER 0.75
+STRAP = dict(x=13.2, y0=-49.45, y1=-44.45, z_rear=-p.FRAME_STRAP_REAR_D, t=p.DOCK_STRAP_T)  # 5.30 / 0.75 calipers
 # Asymmetric / one-off features (x0, x1, y0, y1, z0, z1) — measured from height maps
 # Side clips: inside each of the three "intermediate" runs sits a clip pad (x 29.5) carrying a
 # catch ridge (x 30.05) at the FRONT end of the wall; the ridges line up with the latch windows just
@@ -101,7 +104,7 @@ def build():
             parts.append(box(x0, x1, -r["y_out"], -END_Y_IN, *END_Z))
     # dock strap
     parts.append(box(-STRAP["x"], STRAP["x"], STRAP["y0"], STRAP["y1"],
-                     STRAP["z_front"], STRAP["z_front"] + STRAP["t"]))
+                     STRAP["z_rear"], STRAP["z_rear"] + STRAP["t"]))
     # lower corners: envelope corner minus inner offset
     for s in (1, -1):
         blk = box(min(s * 25.5, s * 30), max(s * 25.5, s * 30), -51, CORNER["y_from"],
@@ -132,15 +135,20 @@ def build():
     return body
 
 
-def to_datum(body):
-    """scan frame -> datum: Z = 0 at the crossbar top (inside face of the front panel)."""
-    return body.translate((0, 0, -CROSSBAR_TOP))
+def place(body):
+    """scan frame -> mech datum (params.py)."""
+    return body.translate((0, p.FRAME_CY, p.RIB_Z_TOP))
+
+
+def to_world(body):
+    """scan frame -> world (exports): sits flat on Z = 0, case-centred."""
+    return p.to_world(place(body))
 
 
 if __name__ == "__main__":
-    frame = to_datum(build())
-    cq.exporters.export(frame, str(HERE / "midframe_v0_5.step"))
-    cq.exporters.export(frame, str(HERE / "midframe_v0_5.stl"), tolerance=0.01, angularTolerance=0.1)
+    frame = to_world(build())
+    cq.exporters.export(frame, str(HERE / "midframe_v0_6.step"))
+    cq.exporters.export(frame, str(HERE / "midframe_v0_6.stl"), tolerance=0.01, angularTolerance=0.1)
     bb = frame.val().BoundingBox()
     print(f"bbox {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}  z {bb.zmin:.2f}..{bb.zmax:.2f}  "
           f"vol {frame.val().Volume():.0f} mm3  valid {frame.val().isValid()}")

@@ -7,7 +7,9 @@ HERE = pathlib.Path(__file__).parent
 sys.path.insert(0, str(HERE))
 import back_shell as bs
 
-mdl = trimesh.load(HERE / "back_shell_v0_1.stl")
+import cadquery as cq
+cq.exporters.export(bs.build(centred=True), str(HERE / "_shell_c.stl"), tolerance=0.01, angularTolerance=0.1)
+mdl = trimesh.load(HERE / "_shell_c.stl")
 
 # inside scan: rim at z = 0, shell toward -z  -> datum z = Z_RIM + z
 A = trimesh.load(HERE / "scan_back_inside_rimlevel.stl")
@@ -49,4 +51,5 @@ for a, (name, P) in zip(ax, [("inside scan (walls, rim)", PA), ("outside scan (c
     plt.colorbar(sc, ax=a, shrink=.5, label="mm")
 plt.tight_layout(); plt.savefig(HERE / "deviation_back_shell_v0_1.png", dpi=55)
 json.dump(out, open(HERE / "deviation_back_shell_v0_1.json", "w"), indent=1)
+(HERE / "_shell_c.stl").unlink()
 print(json.dumps(out, indent=1))

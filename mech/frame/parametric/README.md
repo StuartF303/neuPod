@@ -1,19 +1,22 @@
-# Mid-frame — parametric model from the scans (v0.5)
+# Mid-frame — parametric model from the scans (v0.6)
 
-`midframe_v0_5.step` is the cast mid-frame as one valid CadQuery solid. Every wall is a flat face built from
+`midframe_v0_6.step` is the cast mid-frame as one valid CadQuery solid. Every wall is a flat face built from
 measured runs, so the outside (what the case has to fit) has clean planes and proper edges. The slab model
 `../frame_from_scan.step` has stepped walls instead. The two agree to a median of 0.22 mm.
 
-Datum (changed in v0.5): units are mm. X/Y are centred on the outer walls, +Y points toward the LCD, and +X
-is to the right viewed from the front. **Z = 0 is the top of the crossbar, which is the inside face of the
-front panel and level with the top of the display.** −Z points toward the back shell. Any new display or
-board must keep its clearance to this plane.
+Frames (v0.6): the exported files are in the **world** frame. Units are mm, X/Y are centred on the case,
++Y points toward the LCD, +X is right viewed from the front, and Z = 0 is the back shell's outer back face,
+so the frame sits flat, face up. In this frame the crossbar top is at Z 9.01. That is the inside face of
+the front panel and the top of the display, and any new display or board must keep its clearance to it.
+Inside `mech/`, `place()` puts the model in the params datum (board rear face = rib-web front face = Z 0),
+and `build()` works in the scan frame (centred, Z 0 = rib-web front face).
 
-**The frame faces the other way from earlier assumptions.** The crossbar side faces the front panel, so the
-scan half `1106_03frame_top` is the front face. `mech/params.py` and `../frame_from_scan.step` have the frame
-the other way round, and need flipping before anything else is built on them.
+**Orientation:** the crossbar side faces the front panel, so the scan half `1106_03frame_top` is the front
+face (`scan_front_registered.stl`) and `frame-new1-btm` is the rear (`scan_rear_registered.stl`).
+`mech/params.py`, `../frame_from_scan.step` and `mech/scans/aligned/` were turned the right way round on
+30 Nov 2026.
 
-Fit to the scans (`deviation_v0_5.json`): the scan sits a median of 0.09 mm from the model, and 77 % of the
+Fit to the scans (`deviation_v0_6.json`): the scan sits a median of 0.09 mm from the model, and 77 % of the
 scan is within 0.2 mm.
 
 ## Outer envelope
@@ -30,7 +33,7 @@ scan is within 0.2 mm.
 | depth elsewhere: rib web front face to the back of the dock strap | 5.30 | caliper; the model agrees |
 | dock strap thickness | 0.75 | caliper |
 
-**Dock end (v0.5):** the end wall is one continuous band across the full width (y −50.25…−47.3), and the
+**Dock end (v0.6):** the end wall is one continuous band across the full width (y −50.25…−47.3), and the
 dock strap (0.75 thick, between the pocket walls at x ±13.2) is its rear-most face. `build()` asserts that
 the model is a single solid.
 
@@ -49,7 +52,7 @@ The pad pattern along the long sides (`params_measured.json → long_sides`) mat
 | `params_measured.json` | wall-run table, bottom-end runs and Z levels, all written by `measure.py` |
 | `outlines.json` | traced outlines of the rib web, divider and dock-pocket floor, written by `outlines.py` |
 | `deviation.py` | compares the model with the scans and writes a JSON summary and a heatmap PNG |
-| `scan_rear_registered.stl`, `scan_front_registered.stl` | the two scan halves (`1106_03frame_top`, `frame-new1-btm`), cleaned, levelled and registered in the scan frame |
+| `scan_front_registered.stl`, `scan_rear_registered.stl` | the two scan halves (`1106_03frame_top`, `frame-new1-btm`), cleaned, levelled and registered in the scan frame |
 | `hmap.py` | turns the meshes into height maps |
 
 To rebuild from the registered scans: `python measure.py && python outlines.py && python midframe.py &&

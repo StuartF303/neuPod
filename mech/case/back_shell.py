@@ -1,9 +1,10 @@
 """
 iPod Classic 6G (A1238) stainless back shell: parametric CadQuery model from the Metro X scans, v0.1
 
-Datum: same as frame/parametric/midframe.py (v0.5). Units are mm, X/Y are centred, +Y points toward the
-LCD / hold-switch end, +X is right viewed from the front, Z = 0 is the inside face of the front panel
-(= mid-frame crossbar top, level with the display top) and -Z points toward the back.
+Frames: build() returns the shell in the mech datum (mech/params.py: Z = 0 at the board rear face =
+rib-web front face, origin at the frame's locating pins); build(centred=True) keeps X/Y centred on the
+case; to_world() (used for the exported files) puts the outer back face on Z = 0 so it sits flat, face up,
+top end at +Y. Units are mm, +X is right viewed from the front.
 
 The shell is two lofts through rounded-rectangle sections, outer minus inner, plus the dock hole.
 
@@ -13,21 +14,24 @@ Where the numbers come from:
     therefore scaled by OUT_SCALE so they meet the inside scan's outer wall.
   * The straight sides, rim and inner wall come from back_in_mesh, which was levelled on the rim. Its
     outer size, 62.1 x 103.5, agrees with Apple's 61.8 x 103.5.
-  * Depth back-to-rim (8.3) comes from mech/params.py. The rim position (Z_RIM) is inferred: it puts the
-    mid-frame's clip ridges in the shell's latch windows. Both need calipers.
+  * Depth back-to-rim (BACK_DEPTH 8.3, scan) and the rim position (RIM_BELOW_FRONT_IN 0.71 below the
+    frame crossbar top, calipers) come from mech/params.py. The rim position puts the mid-frame's clip
+    ridges in the shell's latch windows, as expected.
   * The inside of the curved back (floor) did not scan (polished steel), so the floor is an estimate.
-  * The dock hole comes from mech/params.py (W 21 measured, H 3, centre X 0.4, centre 3.6 below the rim);
-    its height came from the old stack, so check it.
+  * The dock hole comes from mech/params.py (W 21 measured, H 3, centre X 0.4, centre 3.6 below the rim
+    from the back_in scan, +-1 mm).
 """
-import pathlib
+import pathlib, sys
 import cadquery as cq
 
 HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE.parents[1]))
+from mech import params as p  # noqa: E402
 
 # ---------------------------------------------------------------- placement / depth   (CALIPER)
-Z_RIM = -0.7          # rim plane: inferred so the frame's clip ridges (Z -0.85..-2.2) sit in the windows
-DEPTH = 8.3           # outer back face to rim (params BACK_SHELL_SIDE_H 7.8 + 0.5)
-FLOOR_T = 0.5         # back thickness: estimate, floor did not scan
+Z_RIM = p.Z_RIM                 # 0.71 below the crossbar top (calipers)
+DEPTH = p.BACK_DEPTH            # outer back face to rim, 8.3 (scan)   CALIPER
+FLOOR_T = p.BACK_SHELL_WALL     # back thickness: estimate, floor did not scan
 Z_BACK = Z_RIM - DEPTH
 
 # ---------------------------------------------------------------- outer sections
@@ -75,8 +79,8 @@ TAB_Y = [-34.5, -24.5, -14.5, -2.5, 11.0, 21.0, 31.5, 41.5]
 TAB_W, TAB_X, TAB_Z = 3.0, 29.7, (2.1, 5.1)    # TAB_Z = depth range below the rim
 
 # ---------------------------------------------------------------- dock hole (mech/params.py)
-DOCK_W, DOCK_H, DOCK_CX = 21.0, 3.0, 0.4
-DOCK_ZC = Z_RIM - 3.6
+DOCK_W, DOCK_H, DOCK_CX = p.DOCK_AP_W, p.DOCK_AP_H, p.DOCK_AP_CX
+DOCK_ZC = p.DOCK_AP_ZC
 
 
 def _section(z, w, l, r):
@@ -94,7 +98,7 @@ def _loft(sections, z0, extra_top=0.0):
     return cq.Workplane("XY").add(cq.Solid.makeLoft(wires, ruled=False))
 
 
-def build():
+def build(centred=False):
     outer = _loft(OUTER, Z_BACK)
     inner = _loft(INNER, Z_BACK, extra_top=1.0)
     shell = outer.cut(inner)
@@ -110,11 +114,12 @@ def build():
             shell = shell.union(blk(x0, x1, yc - TAB_W / 2, yc + TAB_W / 2, Z_RIM - TAB_Z[1], Z_RIM - TAB_Z[0]))
     dock = (cq.Workplane("XZ").slot2D(DOCK_W, DOCK_H).extrude(-6)
             .translate((DOCK_CX, -51.75 - 3, DOCK_ZC)))
-    return shell.cut(dock)
+    shell = shell.cut(dock)
+    return shell if centred else shell.translate((0, p.FRAME_CY, 0))
 
 
 if __name__ == "__main__":
-    s = build()
+    s = p.to_world(build())
     cq.exporters.export(s, str(HERE / "back_shell_v0_1.step"))
     cq.exporters.export(s, str(HERE / "back_shell_v0_1.stl"), tolerance=0.01, angularTolerance=0.1)
     bb = s.val().BoundingBox()

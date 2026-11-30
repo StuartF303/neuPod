@@ -4,7 +4,7 @@ HERE=pathlib.Path(__file__).parent
 sys.path.insert(0,str(HERE))
 from hmap import raster
 from scipy import ndimage as ndi
-A=trimesh.load(HERE/'scan_rear_registered.stl');B=trimesh.load(HERE/'scan_front_registered.stl')
+A=trimesh.load(HERE/'scan_front_registered.stl');B=trimesh.load(HERE/'scan_rear_registered.stl')
 res=0.1;x0,y0=-31.0,-51.5;nx,ny=621,1031
 Ht=raster(A,res,x0,y0,nx,ny,'max',+1);Hb=raster(B,res,x0,y0,nx,ny,'min',-1)
 def fill(H,r):
