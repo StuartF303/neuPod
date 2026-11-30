@@ -22,6 +22,25 @@ class EngineFakePlayer extends FakePlayer {
   /// Every order given with [setNextRound], taken or not.
   final List<List<int>?> rounds = [];
 
+  /// The position the player extrapolates while playing, when set: what
+  /// [positions] gives, with no state sent (the engines send none for the
+  /// position alone).
+  Duration? clockPosition;
+
+  /// States sent so far.
+  int stateChanges = 0;
+
+  @override
+  set state(PlayerState next) {
+    stateChanges++;
+    super.state = next;
+  }
+
+  @override
+  Stream<Duration> positions({
+    Duration interval = const Duration(milliseconds: 200),
+  }) => Stream.value(clockPosition ?? state.position);
+
   PlayerState _at(int index, PlayerState s) => s.copyWith(
     index: () => index,
     position: Duration.zero,

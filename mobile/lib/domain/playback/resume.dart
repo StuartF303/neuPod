@@ -37,42 +37,79 @@ final class ResumeQueue {
   const ResumeQueue({
     required this.generation,
     required this.trackIds,
+    required this.uris,
     required this.state,
   });
 
   /// Ties this to its [ResumePlace].
   final int generation;
 
-  /// The library ids of the queue's entries, in list order (entry 0 first).
+  /// The library ids of the queue's entries, in list order (entry 0 first),
+  /// when saved. The library database is not backed up and a rebuild gives
+  /// new ids, so an entry is found again by its file ([uris]).
   final List<String> trackIds;
+
+  /// Each entry's file (its queue item's URI), as [trackIds].
+  final List<String> uris;
 
   /// The play queue: kind, play order, position, modes, generator.
   final PlayQueueState state;
 
+  /// The entries, for a [ResumeResolver].
+  List<ResumeEntry> get entries => [
+    for (var i = 0; i < trackIds.length; i++) ResumeEntry(trackIds[i], uris[i]),
+  ];
+
   Map<String, Object?> toJson() => {
-    'v': 1,
+    'v': 2,
     'generation': generation,
     'trackIds': trackIds,
+    'uris': uris,
     'state': state.toJson(),
   };
 
-  /// Null when [json] is not a record of this version.
+  /// Null when [json] is not a record of this version (a version 1 record,
+  /// with ids and no files, is none).
   static ResumeQueue? fromJson(Object? json) {
-    if (json is! Map || json['v'] != 1) return null;
+    if (json is! Map || json['v'] != 2) return null;
     final gen = json['generation'];
     final ids = json['trackIds'];
+    final uris = json['uris'];
     final state = PlayQueueState.fromJson(json['state']);
-    if (gen is! int || ids is! List || state == null) return null;
-    if (ids.any((e) => e is! String) || ids.length != state.length) {
+    if (gen is! int || ids is! List || uris is! List || state == null) {
+      return null;
+    }
+    if (ids.any((e) => e is! String) ||
+        uris.any((e) => e is! String) ||
+        ids.length != state.length ||
+        uris.length != state.length) {
       return null;
     }
     return ResumeQueue(
       generation: gen,
       trackIds: List<String>.unmodifiable(ids),
+      uris: List<String>.unmodifiable(uris),
       state: state,
     );
   }
 }
+
+/// A saved entry to look up: its library id and its file when saved.
+final class ResumeEntry {
+  const ResumeEntry(this.trackId, this.uri);
+
+  final String trackId;
+  final String uri;
+}
+
+/// Looks the saved [entries] up in the library now, by file: each is the
+/// track found (with its size, and whether it can be played now), or null
+/// when its file is no longer in the library. The whole answer is null when
+/// the library could not be looked in (not loaded, empty before its first
+/// scan, a read that failed): then nothing is gone, and the record is kept.
+typedef ResumeResolver = Future<List<ResumeTrack?>?> Function(
+  List<ResumeEntry> entries,
+);
 
 /// The place part of the record: `resume_state_t`.
 final class ResumePlace {
@@ -159,13 +196,19 @@ abstract interface class ResumeStore {
   Future<void> clear();
 }
 
-/// A saved entry as the library has it now: playable, with its file's
-/// size (0 when unknown).
+/// A saved entry as the library has it now, with its file's size (0 when
+/// unknown).
 final class ResumeTrack {
-  const ResumeTrack(this.item, {this.size = 0});
+  const ResumeTrack(this.item, {this.size = 0, this.playable = true});
 
   final QueueItem item;
   final int size;
+
+  /// It can be played now. A song still in the library that cannot play
+  /// for the moment (an iCloud file not on the phone, a folder whose
+  /// permission lapsed) is not gone: it is left out of the queue, but never
+  /// the reason a record is dropped.
+  final bool playable;
 }
 
 /// `resume_plan_t`.
@@ -212,8 +255,9 @@ final class ResumePlan {
 /// `resume_plan`: [now] is the saved queue's entries as the library has
 /// them now, in list order, null for one that is gone or cannot be played
 /// (the device's folder listing, with the files that are not audio left
-/// out). The saved song is the one at [ResumePlace.entry] when it is the
-/// same file ([ResumePlace.uri]); a saved size of 0 is not compared.
+/// out; songs that cannot be played now are given as null here). The saved
+/// song is the one at [ResumePlace.entry] when it is the same file
+/// ([ResumePlace.uri]); a saved size of 0 is not compared.
 /// Otherwise the song now at the saved place among those left (or the last
 /// of them), from its beginning.
 ResumePlan resumePlan(ResumePlace place, List<ResumeTrack?> now) {
@@ -224,9 +268,8 @@ ResumePlan resumePlan(ResumePlace place, List<ResumeTrack?> now) {
   if (left == 0) return const ResumePlan(ResumePlanKind.nothing);
   final at = place.entry;
   final saved = at < now.length ? now[at] : null;
-  if (saved != null &&
-      saved.item.id == place.trackId &&
-      saved.item.uri == place.uri) {
+  // The same file (found by it; its library id may have changed).
+  if (saved != null && saved.item.uri == place.uri) {
     var entry = 0;
     for (var i = 0; i < at; i++) {
       if (now[i] != null) entry++;

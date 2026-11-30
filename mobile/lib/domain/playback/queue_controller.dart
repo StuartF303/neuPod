@@ -55,11 +55,6 @@ import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/queue_session.dart';
 import 'package:neupod/domain/playback/resume.dart';
 
-/// Looks up saved library ids now: each entry is the track as the library
-/// has it (playable, with its size), or null when it is gone or cannot be
-/// played.
-typedef ResumeResolver = Future<List<ResumeTrack?>> Function(List<String> ids);
-
 /// The size of [item]'s file in bytes, 0 when unknown.
 typedef TrackSize = Future<int> Function(QueueItem item);
 
@@ -79,6 +74,7 @@ final class QueueController {
     required this.nowMs,
     this.resolve,
     this.sizeOf,
+    this.resumeEvery = resumePeriod,
   });
 
   final Player player;
@@ -98,8 +94,29 @@ final class QueueController {
   /// Sizes for the resume record; without it the size is unknown (0).
   final TrackSize? sizeOf;
 
+  /// While playing, the place is saved this often (`RESUME_PERIOD_MS`): the
+  /// engines send no state for the position alone, so without it a phone
+  /// that kills the app mid-song would resume where the song started.
+  final Duration resumeEvery;
+
+  /// Runs while playing: the periodic resume update.
+  Timer? _tick;
+
+  /// The repeat mode the last [setRepeat] replaced, and when: an engine
+  /// report of it soon after is the old mode still in flight, not a change
+  /// from a Bluetooth or system control.
+  RepeatMode? _replacedRepeat;
+  int _repeatSetAt = 0;
+
+  /// The song start (index, startCount) a seek of the controller's is under
+  /// way in, until it has opened (`g_seeking`); null when there is none.
+  (int?, int)? _seeking;
+
+  /// The player was opening at the last state seen.
+  bool _wasLoading = false;
+
   final QueueSession _session = QueueSession();
-  final ResumeWrites _writes = ResumeWrites();
+  late final ResumeWrites _writes = ResumeWrites(period: resumeEvery);
   final _modesOut = StreamController<PlaybackModes>.broadcast();
 
   PlaybackModes _modes = PlaybackModes.defaults;
@@ -138,10 +155,6 @@ final class QueueController {
   /// The ended state already handled: (round, index, startCount).
   (int, int?, int)? _endedSeen;
 
-  /// At the last state seen, the player was playing (ready, asked to
-  /// play) this start of this entry: (index, startCount), else null.
-  (int?, int)? _wasPlaying;
-
   /// File sizes by URI, so a track's is read once.
   final Map<String, int> _sizes = {};
 
@@ -163,6 +176,13 @@ final class QueueController {
 
   Future<void> _start() async {
     final saved = await settings.load();
+    // A new record never reuses a generation on disk (a pair half cleared
+    // by a crash must not match a new half).
+    final (q, p) = await resume.load();
+    final onDisk = [?q?.generation, ?p?.generation];
+    if (onDisk.isNotEmpty) {
+      _generation = onDisk.reduce((a, b) => a > b ? a : b) + 1;
+    }
     if (_disposed) return;
     // A mode set while the settings were loading wins.
     if (!_modesSet) {
@@ -174,19 +194,32 @@ final class QueueController {
 
   /// At app launch: adopts the queue an engine is still playing (Android's
   /// service outlives the app), or else restores the saved record, paused.
+  ///
+  /// The library is looked up outside the command queue, so a Play or Next
+  /// pressed meanwhile is not held up; one that made a queue wins over the
+  /// record.
   Future<void> launch() async {
     await start();
-    return _serial(() async {
+    var adopted = false;
+    await _serial(() async {
       if (await player.adoptQueue()) {
         await _adopt();
-      } else {
-        await _restore();
+        adopted = true;
       }
+    });
+    if (adopted || _disposed) return;
+    final found = await _lookUp();
+    if (found == null) return;
+    await _serial(() async {
+      if (hasQueue) return; // the user played something meanwhile
+      await _restore(found);
     });
   }
 
   Future<void> dispose() async {
     _disposed = true;
+    _tick?.cancel();
+    _tick = null;
     await _sub?.cancel();
     _sub = null;
     await _modesOut.close();
@@ -207,10 +240,9 @@ final class QueueController {
   /// Next (`player_next`).
   Future<void> next() => _command(() async {
     if (!hasQueue) return player.skipToNext();
-    final q = _session.queue;
-    if (!q.hasNext && q.repeat == pq.RepeatMode.all && _usePlan()) {
-      return _startSlot(wrapped: true);
-    }
+    // At the end of a shuffled round the session's own wrap makes the round
+    // that was planned and handed over (the plan is that wrap, made on a
+    // copy from the same state).
     final step = _session.next();
     if (step is EndOfQueue) return _endOfQueue();
     if (step is StartEntry) {
@@ -241,7 +273,13 @@ final class QueueController {
       // Playing or paused, and not failed (`player_seek`, the session's
       // isFailed): the error is the engine's to act on (see the library
       // comment), so it reaches the session as a track that cannot seek.
-      final seekable = s.error == null && s.status == PlaybackStatus.ready;
+      // A seek of ours still opening may be followed by another
+      // (`g_seeking && PLAYER_OPENING`).
+      final seekable =
+          s.error == null &&
+          (s.status == PlaybackStatus.ready ||
+              (_seeking == (s.index, s.startCount) &&
+                  s.status == PlaybackStatus.loading));
       if (seekable && length != null && length > Duration.zero) {
         if (to >= length) {
           ok = true;
@@ -251,6 +289,7 @@ final class QueueController {
       final step = _session.seek(to, length, seekable: seekable);
       if (step is SeekWithinTrack) {
         ok = true;
+        _seeking = (s.index, s.startCount);
         await player.seek(step.to);
         await _savePlace(force: true, position: step.to);
       }
@@ -294,7 +333,7 @@ final class QueueController {
         _session.setRepeat(_pqRepeat(mode));
       }
       if (_engineModesSet || hasQueue) {
-        await player.setRepeatMode(mode);
+        await _sendRepeat(mode);
         _engineModesSet = true;
       }
       if (hasQueue) {
@@ -334,11 +373,17 @@ final class QueueController {
   Future<void> _follow() async {
     if (_disposed) return;
     final s = player.state;
-    final wasPlaying = _wasPlaying;
-    _wasPlaying = s.status == PlaybackStatus.ready && s.playWhenReady
-        ? (s.index, s.startCount)
-        : null;
-    if (!hasQueue) return;
+    // A seek is over once it has opened (loading, then not), or when another
+    // song start replaced it.
+    final loading = s.status == PlaybackStatus.loading;
+    if ((_wasLoading && !loading) || _seeking != (s.index, s.startCount)) {
+      _seeking = null;
+    }
+    _wasLoading = loading;
+    if (!hasQueue) {
+      _stopTick();
+      return;
+    }
     final queue = s.queue;
     if (queue.isEmpty || queue.length != _order.length) {
       // Someone else emptied or replaced the player's queue: ours is gone.
@@ -373,20 +418,51 @@ final class QueueController {
         return _trackOver();
       }
     }
-    // Only straight from playing the same start of the same song, so that
-    // an engine passing through idle while it opens a queue is not taken
-    // for it.
-    if (wasPlaying == (index, s.startCount) &&
-        !s.playWhenReady &&
-        s.status == PlaybackStatus.idle &&
-        s.error == null &&
-        index == queue.length - 1 &&
-        s.repeatMode != RepeatMode.all) {
-      // Next on the last song from the lock screen or a headset: the engine
-      // stops with the queue kept; the device drops it.
-      return _endOfQueue();
+    // The engine stopping on the last song (idle, the queue kept) is left
+    // alone: Next there from the lock screen or a headset, which the device
+    // would end the queue on, cannot be told from a Stop (Bluetooth, a car,
+    // a watch, the notification), which keeps it. The queue and the record
+    // stay; an end-of-queue signal in the contract would settle it.
+    await _followRepeat(s);
+    if (s.isPlaying) {
+      _tick ??= Timer.periodic(
+        resumeEvery,
+        (_) => _serial(() => _savePlace(periodic: true)),
+      );
+    } else {
+      _stopTick();
     }
     await _savePlace();
+  }
+
+  /// Gives the engine repeat [mode], noting the mode it replaces: a report
+  /// of that one soon after is still in flight, not a change of the
+  /// engine's own ([_followRepeat]).
+  Future<void> _sendRepeat(RepeatMode mode) async {
+    final was = player.state.repeatMode;
+    if (was != mode) {
+      _replacedRepeat = was;
+      _repeatSetAt = nowMs();
+    }
+    await player.setRepeatMode(mode);
+  }
+
+  void _stopTick() {
+    _tick?.cancel();
+    _tick = null;
+  }
+
+  /// Repeat changed on the engine's side (Android's session, from a
+  /// Bluetooth or system control): it becomes the saved mode, as if set
+  /// here. The mode a recent [setRepeat] replaced is its echo, ignored.
+  Future<void> _followRepeat(PlayerState s) async {
+    final engine = s.repeatMode;
+    if (!_engineModesSet || engine == _modes.repeat) return;
+    if (engine == _replacedRepeat && nowMs() - _repeatSetAt < 2000) return;
+    _setModes(_modes.copyWith(repeat: engine));
+    _session.setRepeat(_pqRepeat(engine));
+    await _handPlan();
+    await _saveQueue();
   }
 
   /// The player's index moved by itself within the round: an automatic or
@@ -440,26 +516,11 @@ final class QueueController {
   /// `track_over`: the song ended (or a seek went to its end) and nothing
   /// followed.
   Future<void> _trackOver() async {
-    final q = _session.queue;
-    if (!q.hasNext && q.repeat == pq.RepeatMode.all && _usePlan()) {
-      return _startSlot(wrapped: true, play: true);
-    }
     final step = _session.trackEnded();
     if (step is EndOfQueue) return _endOfQueue();
     if (step is StartEntry) {
       await _startSlot(wrapped: step.reason == StartReason.wrap, play: true);
     }
-  }
-
-  /// Under shuffle and repeat all, the queue takes the planned round (the
-  /// one handed over). False when there is none to take.
-  bool _usePlan() {
-    final plan = _plan;
-    if (_session.queue.shuffle == pq.ShuffleMode.off || plan == null) {
-      return false;
-    }
-    _session.queue.import(plan);
-    return true;
   }
 
   // ---- driving the player -------------------------------------------------
@@ -546,7 +607,7 @@ final class QueueController {
   Future<void> _syncEngineModes() async {
     if (_engineModesSet) return;
     _engineModesSet = true;
-    await player.setRepeatMode(_modes.repeat);
+    await _sendRepeat(_modes.repeat);
     await player.setGapless(_modes.gapless);
   }
 
@@ -601,6 +662,7 @@ final class QueueController {
   }
 
   void _forget() {
+    _stopTick();
     _session.queue.clear();
     _items = const [];
     _order = const [];
@@ -621,14 +683,21 @@ final class QueueController {
       ResumeQueue(
         generation: _generation,
         trackIds: [for (final i in _items) i.id],
+        uris: [for (final i in _items) i.uri],
         state: q.export(),
       ),
     );
   }
 
   /// Stores the place: at once for an event (a track start, play or pause,
-  /// a seek, [force]), otherwise as a periodic update while playing.
-  Future<void> _savePlace({bool force = false, Duration? position}) async {
+  /// a seek, [force]); a [periodic] update (the timer, while playing) only
+  /// when the last store is [resumeEvery] old, with the position the player
+  /// extrapolates.
+  Future<void> _savePlace({
+    bool force = false,
+    bool periodic = false,
+    Duration? position,
+  }) async {
     final q = _session.queue;
     final entry = q.current;
     if (entry == null) return;
@@ -636,7 +705,9 @@ final class QueueController {
     final key = (s.index, s.startCount, s.playWhenReady);
     final event = force || key != _lastPlace;
     final now = nowMs();
-    if (!event && !(s.isPlaying && _writes.periodicDue(now))) return;
+    if (!event && !(periodic && s.isPlaying && _writes.periodicDue(now))) {
+      return;
+    }
     _lastPlace = key;
     final item = _items[entry];
     final size = _sizes[item.uri] ??= await sizeOf?.call(item) ?? 0;
@@ -669,13 +740,12 @@ final class QueueController {
     var restored = false;
     if (saved != null &&
         state != null &&
-        saved.trackIds.length == queue.length &&
+        saved.uris.length == queue.length &&
         copy.import(state)) {
-      final ids = [for (var i = 0; i < copy.length; i++) saved.trackIds[i]];
-      final same = [
-        for (var slot = 0; slot < copy.length; slot++)
-          ids[copy.entryAt(slot)!] == queue[slot].id,
-      ].every((b) => b);
+      var same = true;
+      for (var slot = 0; slot < copy.length && same; slot++) {
+        same = saved.uris[copy.entryAt(slot)!] == queue[slot].uri;
+      }
       if (same) {
         _session.queue.import(state.at(index));
         final items = List<QueueItem?>.filled(copy.length, null);
@@ -707,7 +777,7 @@ final class QueueController {
         _session.queue.entryAt(slot)!,
     ]);
     _round = s.round;
-    await player.setRepeatMode(_modes.repeat);
+    await _sendRepeat(_modes.repeat);
     await player.setGapless(_modes.gapless);
     _engineModesSet = true;
     await _saveQueue();
@@ -723,24 +793,38 @@ final class QueueController {
     return 0;
   }
 
-  /// Restores the saved record by `resume_plan`'s rules, paused.
-  Future<void> _restore() async {
+  /// Reads the record and looks its songs up in the library, outside the
+  /// command queue. Null when there is nothing to restore now; the record is
+  /// dropped only when it cannot be used (half of a pair, or every song in
+  /// it gone from a library that was looked in), never because the library
+  /// could not be looked in or songs cannot play for the moment.
+  Future<_Found?> _lookUp() async {
     final find = resolve;
-    if (find == null) return;
+    if (find == null) return null;
     final (saved, place) = await resume.load();
-    if (saved == null || place == null) return;
+    if (saved == null || place == null) return null;
     if (place.generation != saved.generation ||
         place.entry >= saved.trackIds.length) {
       await resume.clear();
-      return;
+      return null;
     }
-    final now = await find(saved.trackIds);
-    if (now.length != saved.trackIds.length) return;
+    final now = await find(saved.entries);
+    if (now == null || now.length != saved.trackIds.length) return null;
+    final current = now[place.entry];
+    if (current != null && !current.playable) return null; // for now
+    final playable = [for (final t in now) t != null && t.playable ? t : null];
+    if (resumePlan(place, playable).kind == ResumePlanKind.nothing) {
+      // Songs there but unplayable for now are not gone: keep the record.
+      if (now.every((t) => t == null)) await resume.clear();
+      return null;
+    }
+    return _Found(saved, place, playable);
+  }
+
+  /// Restores the record by `resume_plan`'s rules, paused.
+  Future<void> _restore(_Found found) async {
+    final _Found(:saved, :place, :now) = found;
     final plan = resumePlan(place, now);
-    if (plan.kind == ResumePlanKind.nothing) {
-      await resume.clear();
-      return;
-    }
     final left = [
       for (final t in now)
         if (t != null) t.item,
@@ -781,13 +865,10 @@ final class QueueController {
     _items = List.unmodifiable(left);
     await _setPlayerQueue(position: plan.position);
     await _syncEngineModes();
-    for (final (i, t) in now.indexed) {
+    for (final t in now) {
       if (t != null && t.size != 0) _sizes[t.item.uri] = t.size;
-      if (i == place.entry && t != null && plan.kind == ResumePlanKind.exact) {
-        _sizes[t.item.uri] = place.size;
-      }
     }
-    _generation = saved.generation + 1;
+    if (_generation <= saved.generation) _generation = saved.generation + 1;
     await _saveQueue();
     await _savePlace(force: true);
     await _handPlan();
@@ -829,4 +910,14 @@ final class QueueController {
     RepeatMode.one => pq.RepeatMode.one,
     RepeatMode.all => pq.RepeatMode.all,
   };
+}
+
+/// A record found, with its songs as the library has them now (null for one
+/// gone or not playable now).
+final class _Found {
+  const _Found(this.saved, this.place, this.now);
+
+  final ResumeQueue saved;
+  final ResumePlace place;
+  final List<ResumeTrack?> now;
 }

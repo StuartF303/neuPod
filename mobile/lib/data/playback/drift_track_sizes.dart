@@ -3,12 +3,18 @@
 import 'package:drift/drift.dart';
 import 'package:neupod/data/db/library_database.dart';
 
-/// A track's file size from the library database, for the resume record
+/// A track's id and file size as the library database has them.
+typedef TrackFile = ({String id, int size});
+
+/// Tracks' files in the library database, for the resume record
 /// (`resume_state_t.size`: a different size means the file was replaced).
 class DriftTrackSizes {
   DriftTrackSizes(this.db);
 
   final LibraryDatabase db;
+
+  /// URIs per query: well under SQLite's limit on bound variables.
+  static const _chunk = 500;
 
   /// The size in bytes of library track [trackId], 0 when it is not known.
   Future<int> sizeOf(String trackId) async {
@@ -26,5 +32,34 @@ class DriftTrackSizes {
     } on Object {
       return 0;
     }
+  }
+
+  /// The tracks whose file is one of [uris], by URI: their ids and sizes,
+  /// in a few queries however many there are. A URI not in the library is
+  /// not in the answer. Throws if the database cannot be read.
+  Future<Map<String, TrackFile>> byUris(List<String> uris) async {
+    final out = <String, TrackFile>{};
+    final distinct = uris.toSet().toList();
+    for (var i = 0; i < distinct.length; i += _chunk) {
+      final part = distinct.sublist(
+        i,
+        i + _chunk > distinct.length ? distinct.length : i + _chunk,
+      );
+      final rows = await db
+          .customSelect(
+            'SELECT id, uri, size FROM tracks WHERE uri IN '
+            '(${List.filled(part.length, '?').join(', ')})',
+            variables: [for (final u in part) Variable.withString(u)],
+            readsFrom: {db.tracks},
+          )
+          .get();
+      for (final r in rows) {
+        out[r.read<String>('uri')] = (
+          id: '${r.read<int>('id')}',
+          size: r.read<int>('size'),
+        );
+      }
+    }
+    return out;
   }
 }

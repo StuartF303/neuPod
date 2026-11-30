@@ -18,6 +18,7 @@ import 'package:neupod/data/playback/settings_playback_store.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/playback_modes.dart';
 import 'package:neupod/domain/playback/queue_controller.dart';
+import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/resume.dart';
 
 /// Shuffle, repeat and gapless, saved in the app's settings file.
@@ -36,35 +37,71 @@ final resumeStoreProvider = Provider<ResumeStore>((ref) {
   });
 });
 
-/// Looks up a saved queue's songs in the library now: playable ones as
-/// queue items with their file sizes, null for one that is gone or greyed.
+/// Finds library tracks by their files: ids and sizes for a list of URIs,
+/// in a few queries.
+abstract interface class TrackFiles {
+  Future<Map<String, TrackFile>> byUris(List<String> uris);
+
+  Future<int> sizeOf(String trackId);
+}
+
+class _DriftTrackFiles implements TrackFiles {
+  _DriftTrackFiles(this._sizes);
+
+  final DriftTrackSizes _sizes;
+
+  @override
+  Future<Map<String, TrackFile>> byUris(List<String> uris) =>
+      _sizes.byUris(uris);
+
+  @override
+  Future<int> sizeOf(String trackId) => _sizes.sizeOf(trackId);
+}
+
+/// The library database's tracks, by file.
+final trackFilesProvider = Provider<TrackFiles>(
+  (ref) =>
+      _DriftTrackFiles(DriftTrackSizes(ref.watch(libraryDatabaseProvider))),
+);
+
+/// Looks a saved queue's songs up in the library now, by file (the library
+/// database is not backed up, and a rebuild gives new ids): one query for
+/// every file's id and size, then the library's songs once. A song found
+/// that cannot play now is given as not playable, not gone. Null (nothing
+/// is gone) when the library could not be read, or holds no songs yet (its
+/// first scan, after the phone was restored from a backup).
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
-  return (ids) async {
-    final LibraryView view;
+  return (entries) async {
     try {
-      view = await ref.read(libraryViewProvider.future);
-    } on Object {
-      return List.filled(ids.length, null);
+      final view = await ref.read(libraryViewProvider.future);
+      final all = await view.songs();
+      if (all.isEmpty) return null;
+      final songs = {for (final s in all) s.id: s};
+      final files = await ref.read(trackFilesProvider).byUris([
+        for (final e in entries) e.uri,
+      ]);
+      final found = <Song?>[for (final e in entries) songs[files[e.uri]?.id]];
+      final playable = [
+        for (final s in found)
+          if (s != null && s.playable) s,
+      ];
+      final items = await ref.read(queueMapperProvider)(playable);
+      if (items.length != playable.length) return null;
+      final byId = {for (final i in items) i.id: i};
+      return [
+        for (final (k, s) in found.indexed)
+          s == null
+              ? null
+              : ResumeTrack(
+                  byId[s.id] ?? QueueItem(id: s.id, uri: s.uri),
+                  size: files[entries[k].uri]?.size ?? 0,
+                  playable: s.playable && byId.containsKey(s.id),
+                ),
+      ];
+    } on Object catch (e) {
+      debugPrint('neupod: resume lookup failed, record kept: $e');
+      return null;
     }
-    final songs = <Song?>[];
-    for (final id in ids) {
-      final song = await view.song(id);
-      songs.add(song != null && song.playable ? song : null);
-    }
-    final found = [for (final s in songs) ?s];
-    final items = await ref.read(queueMapperProvider)(found);
-    final sizes = DriftTrackSizes(ref.read(libraryDatabaseProvider));
-    final out = <ResumeTrack?>[];
-    var k = 0;
-    for (final s in songs) {
-      if (s == null || k >= items.length) {
-        out.add(null);
-        continue;
-      }
-      final item = items[k++];
-      out.add(ResumeTrack(item, size: await sizes.sizeOf(item.id)));
-    }
-    return out;
   };
 });
 
@@ -79,9 +116,8 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     resume: ref.watch(resumeStoreProvider),
     entropy: () => DateTime.now().microsecondsSinceEpoch,
     nowMs: () => clock.elapsedMilliseconds,
-    resolve: (ids) => ref.read(resumeResolverProvider)(ids),
-    sizeOf: (item) =>
-        DriftTrackSizes(ref.read(libraryDatabaseProvider)).sizeOf(item.id),
+    resolve: (entries) => ref.read(resumeResolverProvider)(entries),
+    sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
   );
   unawaited(controller.start());
   ref.onDispose(controller.dispose);

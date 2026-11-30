@@ -4,6 +4,8 @@
 // fake engine: the firmware's player rules (app/runtime/player.c,
 // app/runtime/resume.c) on the Player port.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
 import 'package:neupod/domain/playback/play_queue.dart' as pq;
@@ -26,6 +28,13 @@ List<QueueItem> _items(int n) => [
     ),
 ];
 
+/// The files of the engine's queue, in its order: `t3` for `file:///t3.flac`.
+List<String> _files(EngineFakePlayer e) => [
+  for (final i in e.state.queue) _file(i),
+];
+
+String _file(QueueItem i) => i.uri.substring(8).replaceAll('.flac', '');
+
 /// The entry ids of the engine's queue, in its order.
 List<String> _ids(EngineFakePlayer e) => [for (final i in e.state.queue) i.id];
 
@@ -34,6 +43,7 @@ class _Rig {
     Map<String, Object?>? settings,
     this.resolve,
     PlayerState initial = PlayerState.empty,
+    Duration resumeEvery = resumePeriod,
   }) : engine = EngineFakePlayer(initial),
        settings = MemorySettingsStore(settings) {
     controller = QueueController(
@@ -42,15 +52,16 @@ class _Rig {
       resume: resume,
       entropy: () => ++_tick * 7919,
       nowMs: () => now,
-      resolve: resolve == null ? null : (ids) => resolve!(ids),
+      resolve: resolve == null ? null : (entries) => resolve!(entries),
       sizeOf: (item) async => 100,
+      resumeEvery: resumeEvery,
     );
   }
 
   final EngineFakePlayer engine;
   final MemorySettingsStore settings;
   final MemoryResumeStore resume = MemoryResumeStore();
-  final Future<List<ResumeTrack?>> Function(List<String> ids)? resolve;
+  final ResumeResolver? resolve;
   late final QueueController controller;
   int _tick = 0;
   int now = 0;
@@ -66,8 +77,8 @@ class _Rig {
     expect(engine.state.index, queue.position);
     for (var s = 0; s < queue.length; s++) {
       expect(
-        engine.state.queue[s].id,
-        't${queue.entryAt(s)}',
+        engine.state.queue[s].uri,
+        'file:///t${queue.entryAt(s)}.flac',
         reason: 'slot $s',
       );
     }
@@ -357,13 +368,37 @@ void main() {
       await expectNothingPlaying();
     });
 
-    test('the engine stopping on Next from the lock screen', () async {
+    test('the engine stopping on the last song (Next from the lock screen, '
+        'or a Stop) keeps the queue and the record', () async {
       use(_Rig());
       await c.play(_items(2), 1);
       await rig.settle();
       engine.stopAtEnd();
-      await expectNothingPlaying();
+      await rig.settle();
+      expect(engine.calls, isNot(contains('clear')));
+      expect(c.hasQueue, isTrue);
+      expect(rig.resume.clears, 0);
+      expect(rig.resume.queue, isNotNull);
+      expect(rig.resume.place!.playing, isFalse);
     });
+
+    test(
+      'Next on the last song under repeat all, unshuffled: the first song',
+      () async {
+        use(_Rig(settings: {'playback.repeat': 'all'}));
+        await c.play(_items(3), 2);
+        await rig.settle();
+        engine.calls.clear();
+        await c.next();
+        expect(engine.calls.first, 'skipTo(0)');
+        expect(rig.queue.position, 0);
+        expect(engine.calls, isNot(contains('clear')));
+        expect(
+          engine.calls.where((s) => s.startsWith('setNextRound')),
+          isEmpty,
+        );
+      },
+    );
 
     test('repeat one: the ended song again; repeat all: the first', () async {
       use(_Rig(settings: {'playback.repeat': 'one'}));
@@ -457,6 +492,21 @@ void main() {
       },
     );
 
+    test('a second seek while ours is still opening is taken '
+        '(g_seeking && PLAYER_OPENING)', () async {
+      use(_Rig());
+      await c.play(_items(3), 0);
+      expect(await c.seek(const Duration(seconds: 50)), isTrue);
+      engine.state = engine.state.copyWith(status: PlaybackStatus.loading);
+      expect(await c.seek(const Duration(seconds: 60)), isTrue);
+      expect(engine.calls.last, 'seek(60000)');
+      // Once it opened, a load the controller did not ask for refuses again.
+      engine.state = engine.state.copyWith(status: PlaybackStatus.ready);
+      await rig.settle();
+      engine.state = engine.state.copyWith(status: PlaybackStatus.loading);
+      expect(await c.seek(const Duration(seconds: 70)), isFalse);
+    });
+
     test('to or past the end ends the track: the next song, or the end of '
         'the queue', () async {
       use(_Rig());
@@ -543,24 +593,78 @@ void main() {
       expect(rig.resume.place!.position, const Duration(seconds: 12));
     });
 
-    test('while playing, a periodic update at most every 30 s', () async {
+    test(
+      'while playing, the place is saved on a timer with the position '
+      'the player extrapolates (the engine sends no position-only states)',
+      () async {
+        use(_Rig(resumeEvery: const Duration(milliseconds: 40)));
+        await c.play(_items(3), 0);
+        await rig.settle();
+        final writes = rig.resume.placeWrites;
+        final states = engine.stateChanges;
+        // The engine is silent; only the extrapolated position moves.
+        engine.clockPosition = const Duration(seconds: 95);
+        rig.now += 40;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(engine.stateChanges, states, reason: 'no state was sent');
+        expect(rig.resume.placeWrites, greaterThan(writes));
+        expect(rig.resume.place!.position, const Duration(seconds: 95));
+        // Not due again until another period has passed on the clock.
+        final after = rig.resume.placeWrites;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(rig.resume.placeWrites, after);
+
+        // Paused: the timer stops.
+        await engine.pause();
+        await rig.settle();
+        final paused = rig.resume.placeWrites;
+        rig.now += 1000;
+        engine.clockPosition = const Duration(seconds: 99);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(rig.resume.placeWrites, paused);
+      },
+    );
+
+    test('a new record never reuses a generation on disk', () async {
+      use(_Rig());
+      rig.resume
+        ..queue = ResumeQueue(
+          generation: 41,
+          trackIds: const ['x'],
+          uris: const ['file:///x'],
+          state: (pq.PlayQueue()..buildList(1, 0)).export(),
+        )
+        ..place = null; // a crash between clear()'s two deletes
+      await c.play(_items(2), 0);
+      expect(rig.resume.queue!.generation, greaterThan(41));
+      expect(rig.resume.place!.generation, rig.resume.queue!.generation);
+    });
+  });
+
+  group('repeat from the engine (a Bluetooth or system control)', () {
+    test('becomes the saved mode and the queue\'s; the echo of our own '
+        'change is ignored', () async {
       use(_Rig());
       await c.play(_items(3), 0);
       await rig.settle();
-      final writes = rig.resume.placeWrites;
-      rig.now += 1000;
-      engine.state = engine.state.copyWith(
-        position: const Duration(seconds: 1),
-      );
+      engine.state = engine.state.copyWith(repeatMode: RepeatMode.all);
       await rig.settle();
-      expect(rig.resume.placeWrites, writes, reason: 'not due');
-      rig.now += 30000;
-      engine.state = engine.state.copyWith(
-        position: const Duration(seconds: 31),
-      );
+      expect(c.modes.repeat, RepeatMode.all);
+      expect(rig.queue.repeat, pq.RepeatMode.all);
+      expect(rig.settings.values['playback.repeat'], 'all');
+
+      // Our own change, then a late engine state still with the old mode.
+      await c.setRepeat(RepeatMode.one);
+      engine.state = engine.state.copyWith(repeatMode: RepeatMode.all);
       await rig.settle();
-      expect(rig.resume.placeWrites, writes + 1);
-      expect(rig.resume.place!.position, const Duration(seconds: 31));
+      expect(c.modes.repeat, RepeatMode.one, reason: 'the echo is ignored');
+      // Long after, the same report is a real change.
+      rig.now += 5000;
+      engine.state = engine.state.copyWith(repeatMode: RepeatMode.off);
+      await rig.settle();
+      engine.state = engine.state.copyWith(repeatMode: RepeatMode.all);
+      await rig.settle();
+      expect(c.modes.repeat, RepeatMode.all);
     });
   });
 
@@ -576,6 +680,7 @@ void main() {
       return ResumeQueue(
         generation: gen,
         trackIds: [for (var i = 0; i < 5; i++) 't$i'],
+        uris: [for (var i = 0; i < 5; i++) 'file:///t$i.flac'],
         state: q.export(),
       );
     }
@@ -590,21 +695,25 @@ void main() {
       playing: true,
     );
 
-    Future<List<ResumeTrack?>> Function(List<String>) library({
+    /// The library now: songs found by file, under new ids (a rebuilt
+    /// library), some [gone], some there but [unplayable] for now.
+    ResumeResolver library({
       int size = 100,
       Set<String> gone = const {},
+      Set<String> unplayable = const {},
     }) =>
-        (ids) async => [
-          for (final id in ids)
-            gone.contains(id)
+        (entries) async => [
+          for (final e in entries)
+            gone.contains(e.trackId)
                 ? null
                 : ResumeTrack(
                     QueueItem(
-                      id: id,
-                      uri: 'file:///$id.flac',
+                      id: 'new-${e.trackId}',
+                      uri: e.uri,
                       duration: const Duration(seconds: 200),
                     ),
                     size: size,
+                    playable: !unplayable.contains(e.trackId),
                   ),
         ];
 
@@ -619,7 +728,7 @@ void main() {
       expect(engine.calls, contains('setQueue(2, 61000)'));
       expect(engine.calls, isNot(contains('play')));
       expect(engine.state.playWhenReady, isFalse);
-      expect(_ids(engine), ['t0', 't1', 't2', 't3', 't4']);
+      expect(_files(engine), ['t0', 't1', 't2', 't3', 't4']);
       rig.expectInStep();
     });
 
@@ -632,8 +741,8 @@ void main() {
       await c.launch();
       await rig.settle();
       final q = pq.PlayQueue()..import(saved.state);
-      expect(_ids(engine), [for (var s = 0; s < 5; s++) 't${q.entryAt(s)}']);
-      expect(engine.state.current!.id, 't2');
+      expect(_files(engine), [for (var s = 0; s < 5; s++) 't${q.entryAt(s)}']);
+      expect(_file(engine.state.current!), 't2');
       expect(engine.calls, contains('setQueue(0, 61000)'));
     });
 
@@ -644,7 +753,7 @@ void main() {
         ..place = savedPlace();
       await c.launch();
       expect(engine.calls, contains('setQueue(2, 0)'));
-      expect(engine.state.current!.id, 't2');
+      expect(_file(engine.state.current!), 't2');
     });
 
     test('the song gone: the song now at its place, from its start', () async {
@@ -653,8 +762,8 @@ void main() {
         ..queue = savedQueue()
         ..place = savedPlace();
       await c.launch();
-      expect(_ids(engine), ['t0', 't1', 't3', 't4']);
-      expect(engine.state.current!.id, 't3');
+      expect(_files(engine), ['t0', 't1', 't3', 't4']);
+      expect(_file(engine.state.current!), 't3');
       expect(engine.calls, contains('setQueue(2, 0)'));
       expect(engine.calls, isNot(contains('play')));
     });
@@ -667,6 +776,84 @@ void main() {
       await c.launch();
       expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
       expect(rig.resume.clears, 1);
+    });
+
+    test('a library that could not be looked in keeps the record', () async {
+      use(_Rig(resolve: (entries) async => null));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      await c.launch();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.clears, 0);
+      expect(rig.resume.queue, isNotNull);
+    });
+
+    test('the saved song there but unplayable for now: nothing restored, the '
+        'record kept', () async {
+      use(_Rig(resolve: library(unplayable: {'t2'})));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      await c.launch();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.clears, 0);
+    });
+
+    test(
+      'songs there but none playable now are not gone: the record is kept',
+      () async {
+        use(
+          _Rig(
+            resolve: library(
+              gone: {'t2'},
+              unplayable: {'t0', 't1', 't3', 't4'},
+            ),
+          ),
+        );
+        rig.resume
+          ..queue = savedQueue()
+          ..place = savedPlace();
+        await c.launch();
+        expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+        expect(rig.resume.clears, 0);
+      },
+    );
+
+    test(
+      'songs unplayable for now are left out of the restored queue',
+      () async {
+        use(_Rig(resolve: library(unplayable: {'t4'})));
+        rig.resume
+          ..queue = savedQueue()
+          ..place = savedPlace();
+        await c.launch();
+        expect(_files(engine), ['t0', 't1', 't2', 't3']);
+        expect(_file(engine.state.current!), 't2');
+        expect(engine.calls, contains('setQueue(2, 61000)'));
+      },
+    );
+
+    test('a Play pressed while the library is looked up wins', () async {
+      final looking = Completer<void>();
+      use(
+        _Rig(
+          resolve: (entries) async {
+            await looking.future;
+            return library()(entries);
+          },
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      final launched = c.launch();
+      await rig.settle();
+      await c.play(_items(2), 1);
+      looking.complete();
+      await launched;
+      expect(engine.state.queue, hasLength(2));
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), hasLength(1));
     });
 
     test('a mixed pair (generations differ) is not loaded', () async {
@@ -819,6 +1006,7 @@ void main() {
       final rq = ResumeQueue(
         generation: 2,
         trackIds: const ['a', 'b', 'c', 'd', 'e', 'f'],
+        uris: const ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'],
         state: q.export(),
       );
       final back = ResumeQueue.fromJson(rq.toJson())!;
@@ -829,7 +1017,12 @@ void main() {
       }
       expect(copy.rngState, q.rngState);
       expect(ResumePlace.fromJson(place.toJson())!.position, place.position);
-      expect(ResumeQueue.fromJson({'v': 2}), isNull);
+      expect(ResumeQueue.fromJson({'v': 3}), isNull);
+      // A version 1 record (ids, no files) is no record.
+      final v1 = rq.toJson()
+        ..['v'] = 1
+        ..remove('uris');
+      expect(ResumeQueue.fromJson(v1), isNull);
       expect(ResumePlace.fromJson({'v': 1, 'entry': 'x'}), isNull);
       final bad = pq.PlayQueueState(
         length: 3,

@@ -72,15 +72,15 @@ void main() {
       resume: FileResumeStore(() async => dir.path),
       entropy: () => DateTime.now().microsecondsSinceEpoch,
       nowMs: () => clock.elapsedMilliseconds,
-      // The library, as the app's resolver gives it: the saved ids found.
-      resolve: (ids) async {
+      // The library, as the app's resolver gives it: found by file.
+      resolve: (entries) async {
         resolved++;
-        final byId = {for (final i in items) i.id: i};
+        final byUri = {for (final i in items) i.uri: i};
         return [
-          for (final id in ids)
-            byId[id] == null
+          for (final e in entries)
+            byUri[e.uri] == null
                 ? null
-                : ResumeTrack(byId[id]!, size: sizeOf(byId[id]!)),
+                : ResumeTrack(byUri[e.uri]!, size: sizeOf(byUri[e.uri]!)),
         ];
       },
       sizeOf: (item) async => sizeOf(item),
