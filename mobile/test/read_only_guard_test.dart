@@ -239,6 +239,27 @@ const _allowed = <_Allowed>[
         'reads the file only after a later walk finds it local',
   ),
   _Allowed(
+    'packages/neupod_audio/ios/neupod_audio/Sources/neupod_audio/'
+        'PcmCapture.swift',
+    'try FileManager.default.createDirectory(at: folder, '
+        'withIntermediateDirectories: true)',
+    "the debug-only PCM capture's folder, which must be in the app's "
+        'temporary folder (PcmRecorder refuses any other path); compiled '
+        'out of release builds',
+  ),
+  _Allowed(
+    'packages/neupod_audio/ios/neupod_audio/Sources/neupod_audio/'
+        'PcmCapture.swift',
+    'FileManager.default.createFile(atPath: url.path, contents: nil)',
+    "the debug-only PCM capture's WAV, in the app's temporary folder only",
+  ),
+  _Allowed(
+    'packages/neupod_audio/ios/neupod_audio/Sources/neupod_audio/'
+        'PcmCapture.swift',
+    'handle = try FileHandle(forWritingTo: url)',
+    "the same capture WAV, opened to write the engine's PCM into it",
+  ),
+  _Allowed(
     'packages/neupod_storage/android/src/main/kotlin/net/stuartfraser/'
         'neupod_storage/NeupodStoragePlugin.kt',
     'if (!dir.isDirectory && !dir.mkdirs()) throw FlutterError("no-directory", '

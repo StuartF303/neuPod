@@ -64,10 +64,18 @@
     /// [currentId] is the entry playing now, marked at frame 0.
     init(path: String, maxDurationMs: Int64, node: AVAudioPlayerNode, currentId: String?) throws {
       self.path = path
-      let url = URL(fileURLWithPath: path)
-      try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      FileManager.default.createFile(atPath: path, contents: nil)
+      // Only into the app's own temporary folder (a test's file), never
+      // anywhere else, a music folder least of all (the read-only guard).
+      let url = URL(fileURLWithPath: path).standardizedFileURL
+      let temp = URL(fileURLWithPath: NSTemporaryDirectory()).standardizedFileURL
+      guard url.path.hasPrefix(temp.path + "/") else {
+        throw NSError(
+          domain: "neupod_audio", code: 3,
+          userInfo: [NSLocalizedDescriptionKey: "A capture goes in the temporary folder: \(path)"])
+      }
+      let folder = url.deletingLastPathComponent()
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      FileManager.default.createFile(atPath: url.path, contents: nil)
       handle = try FileHandle(forWritingTo: url)
       handle.write(Self.header(rate: 0, channels: 0, dataBytes: 0))
       let rate = node.outputFormat(forBus: 0).sampleRate
