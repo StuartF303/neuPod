@@ -76,10 +76,11 @@ class NeupodAudio {
   Future<void> setRepeatMode(EngineRepeatMode mode) =>
       _host.setRepeatMode(mode);
 
-  /// The order of the next repeat-all round, as entry ids; null for the
-  /// same order. Dropped by any queue change (see the contract).
-  Future<void> setNextRound(List<String>? itemIds) =>
-      _host.setNextRound(itemIds);
+  /// The order of the round after [afterRound], as entry ids; null for the
+  /// same order. Dropped by any queue change; refused with `stale-round`
+  /// once the engine's round has moved past [afterRound] (see the contract).
+  Future<void> setNextRound(int afterRound, List<String>? itemIds) =>
+      _host.setNextRound(afterRound, itemIds);
 
   Future<void> setGapless(bool on) => _host.setGapless(on);
 

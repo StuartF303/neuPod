@@ -63,6 +63,7 @@ void main() {
         queueLength: 1,
         index: 0,
         itemId: '1:0',
+        skipsUnplayable: true,
         startCount: 7,
         round: 2,
         repeatMode: EngineRepeatMode.all,
@@ -80,6 +81,7 @@ void main() {
     expect(state.itemId, '1:0');
     expect(state.queueId, 'q1');
     expect(state.isPlaying, isTrue);
+    expect(state.skipsUnplayable, isTrue);
     expect(state.startCount, 7);
     expect(state.round, 2);
     expect(state.repeatMode, EngineRepeatMode.all);
@@ -107,8 +109,8 @@ void main() {
     await audio.move(0, 3);
     await audio.clear();
     await audio.setRepeatMode(EngineRepeatMode.one);
-    await audio.setNextRound(['q:1', 'q:0']);
-    await audio.setNextRound(null);
+    await audio.setNextRound(0, ['q:1', 'q:0']);
+    await audio.setNextRound(3, null);
     await audio.setGapless(false);
 
     final inserted = insert.single! as List<Object?>;
@@ -122,9 +124,10 @@ void main() {
     expect(repeat.single, [EngineRepeatMode.one]);
     expect(round, [
       [
+        0,
         ['q:1', 'q:0'],
       ],
-      [null],
+      [3, null],
     ]);
     expect(gapless.single, [false]);
     await audio.dispose();
@@ -211,6 +214,7 @@ void main() {
           isPlaying: true,
           positionMs: positionMs,
           queueLength: 1,
+          skipsUnplayable: false,
           startCount: 0,
           round: 0,
           repeatMode: EngineRepeatMode.off,
@@ -243,6 +247,7 @@ void main() {
           isPlaying: false,
           positionMs: 0,
           queueLength: 0,
+          skipsUnplayable: false,
           startCount: 0,
           round: 0,
           repeatMode: EngineRepeatMode.off,

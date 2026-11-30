@@ -96,11 +96,16 @@ class FakePlayer implements Player {
   }
 
   @override
-  Future<void> setNextRound(List<int>? order) async =>
-      calls.add('setNextRound($order)');
+  Future<bool> setNextRound(List<int>? order) async {
+    calls.add('setNextRound($order)');
+    return true;
+  }
 
   @override
-  Future<void> setGapless(bool on) async => calls.add('setGapless($on)');
+  Future<void> setGapless(bool on) async {
+    calls.add('setGapless($on)');
+    state = _state.copyWith(gapless: on);
+  }
 
   @override
   Future<bool> adoptQueue() async {

@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/audio/neupod_player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
@@ -69,10 +70,19 @@ class FakeNeupodAudio implements NeupodAudio {
   );
   final inserted = <List<EngineItem>>[];
   final rounds = <List<String>?>[];
+  final roundsAfter = <int>[];
+
+  /// When set, each getQueue answers with the next of these, held until the
+  /// test completes it (to reorder a read-back against edits and events).
+  final queueReplies = <Completer<EngineQueue>>[];
+
+  /// When set, the next setNextRound answers with it (held, or failing).
+  Completer<void>? roundReply;
 
   @override
   Future<EngineQueue> getQueue() async {
     calls.add('getQueue');
+    if (queueReplies.isNotEmpty) return queueReplies.removeAt(0).future;
     return engineQueue;
   }
 
@@ -81,9 +91,13 @@ class FakeNeupodAudio implements NeupodAudio {
       calls.add('setRepeatMode(${mode.name})');
 
   @override
-  Future<void> setNextRound(List<String>? itemIds) async {
+  Future<void> setNextRound(int afterRound, List<String>? itemIds) async {
+    roundsAfter.add(afterRound);
     rounds.add(itemIds);
     calls.add('setNextRound');
+    final reply = roundReply;
+    roundReply = null;
+    if (reply != null) await reply.future;
   }
 
   @override
@@ -153,10 +167,12 @@ EngineEvent _event({
   String? error,
   EngineFormat? format,
   int startCount = 0,
+  bool skipsUnplayable = false,
   int round = 0,
   EngineRepeatMode repeatMode = EngineRepeatMode.off,
   EngineOutput? output,
 }) => EngineEvent(
+  skipsUnplayable: skipsUnplayable,
   startCount: startCount,
   round: round,
   repeatMode: repeatMode,
@@ -173,6 +189,33 @@ EngineEvent _event({
   queueLength: queueLength,
   errorMessage: error,
   format: format,
+);
+
+/// The engine's queue [queueId] holding [entries] (entry id, track).
+EngineQueue _engineQueue(
+  String queueId,
+  List<(String, QueueItem)> entries, {
+  int? index = 0,
+  int round = 0,
+}) => EngineQueue(
+  queueId: queueId,
+  items: [
+    for (final (id, item) in entries)
+      EngineItem(
+        id: id,
+        uri: item.uri,
+        trackId: item.id,
+        title: item.title,
+        artist: item.artist,
+        album: item.album,
+        artUri: item.artUri,
+        durationMs: item.duration?.inMilliseconds,
+      ),
+  ],
+  index: index,
+  round: round,
+  repeatMode: EngineRepeatMode.all,
+  gapless: true,
 );
 
 /// An empty, idle engine with no queue id: a fresh engine's snapshot.
@@ -680,8 +723,10 @@ void main() {
     });
 
     test('gapless is passed through', () async {
+      expect(player.state.gapless, isTrue);
       await player.setGapless(false);
       expect(audio.calls, ['setGapless(false)']);
+      expect(player.state.gapless, isFalse);
     });
 
     test('start count and output come from the events', () async {
@@ -725,12 +770,14 @@ void main() {
 
     test('setNextRound sends entry ids and checks the order', () async {
       await player.setQueue([_flac, _mp3, third]);
-      await player.setNextRound([2, 0, 1]);
-      await player.setNextRound(null);
+      expect(await player.setNextRound([2, 0, 1]), isTrue);
+      expect(await player.setNextRound(null), isTrue);
       expect(audio.rounds, [
         ['q1:2', 'q1:0', 'q1:1'],
         null,
       ]);
+      // Each for the wrap out of the round the player is in.
+      expect(audio.roundsAfter, [0, 0]);
       expect(() => player.setNextRound([0, 1]), throwsArgumentError);
       expect(() => player.setNextRound([0, 1, 1]), throwsArgumentError);
       expect(() => player.setNextRound([0, 1, 3]), throwsArgumentError);
@@ -739,6 +786,12 @@ void main() {
     test('a wrap takes the next round order handed over', () async {
       await player.setQueue([_flac, _mp3, third], startIndex: 2);
       await player.setNextRound([1, 2, 0]);
+      audio.engineQueue = _engineQueue(
+        'q1',
+        [('q1:1', _mp3), ('q1:2', third), ('q1:0', _flac)],
+        index: 0,
+        round: 1,
+      );
       audio.emit(
         _event(
           queueId: 'q1',
@@ -748,11 +801,21 @@ void main() {
           queueLength: 3,
         ),
       );
+      // Applied at once, from the order handed over.
       expect(player.state.queue, [_mp3, third, _flac]);
       expect(player.state.index, 0);
       expect(player.state.round, 1);
-      expect(audio.calls.where((c) => c == 'getQueue'), isEmpty);
+      // And read back once, as after every wrap.
+      await pumpEventQueue();
+      expect(audio.calls.where((c) => c == 'getQueue'), hasLength(1));
+      expect(player.state.queue, [_mp3, third, _flac]);
       // Used up: the next wrap keeps the order.
+      audio.engineQueue = _engineQueue(
+        'q1',
+        [('q1:1', _mp3), ('q1:2', third), ('q1:0', _flac)],
+        index: 0,
+        round: 2,
+      );
       audio.emit(
         _event(
           queueId: 'q1',
@@ -835,7 +898,7 @@ void main() {
           index: 1,
           round: 0,
           repeatMode: EngineRepeatMode.all,
-          gapless: true,
+          gapless: false,
         );
       final p = makePlayer(a);
       await pumpEventQueue();
@@ -848,6 +911,10 @@ void main() {
       expect(p.state.position, const Duration(milliseconds: 900));
       expect(p.state.repeatMode, RepeatMode.all);
       expect(p.state.startCount, 3);
+      expect(p.state.gapless, isFalse);
+      // The earlier player's next round, unknown here, is dropped.
+      expect(a.roundsAfter, [0]);
+      expect(a.rounds, [null]);
 
       // Its events are now this player's; new entries follow its ids.
       a.emit(_event(queueId: 'old', itemId: 'old:3', index: 0, positionMs: 5));
@@ -864,5 +931,155 @@ void main() {
       expect(player.state.queue, isEmpty);
       expect(audio.calls, ['getQueue']);
     });
+
+    group('read-back races', () {
+      test(
+        'a read-back taken before an edit is dropped and taken again',
+        () async {
+          await player.setQueue([_flac, _mp3, third]);
+          final early = Completer<EngineQueue>();
+          audio.queueReplies.add(early);
+          // An entry the mirror lacks starts a read-back...
+          audio.emit(
+            _event(queueId: 'q1', itemId: 'q1:9', index: 0, queueLength: 3),
+          );
+          await pumpEventQueue();
+          // ...and while it is in flight, the user removes an entry.
+          await player.removeAt(2);
+          expect(player.state.queue, [_flac, _mp3]);
+          // The engine answers with the queue before the remove.
+          early.complete(
+            _engineQueue('q1', [
+              ('q1:0', _flac),
+              ('q1:1', _mp3),
+              ('q1:2', third),
+            ]),
+          );
+          audio.engineQueue = _engineQueue('q1', [
+            ('q1:0', _flac),
+            ('q1:1', _mp3),
+          ]);
+          await pumpEventQueue();
+          // The remove stands; the read-back was taken again, after it.
+          expect(audio.calls.where((c) => c == 'getQueue'), hasLength(2));
+          expect(player.state.queue, [_flac, _mp3]);
+          // So index edits still hit the right entries.
+          await player.move(1, 0);
+          expect(player.state.queue, [_mp3, _flac]);
+          expect(audio.calls.last, 'move(1, 0)');
+        },
+      );
+
+      test('a read-back asked for while one runs is not dropped', () async {
+        await player.setQueue([_flac, _mp3]);
+        final first = Completer<EngineQueue>();
+        audio.queueReplies.add(first);
+        audio.emit(_event(queueId: 'q1', itemId: 'q1:8', index: 0));
+        await pumpEventQueue();
+        // A second unknown entry while the first read-back is in flight.
+        audio.emit(_event(queueId: 'q1', itemId: 'q1:9', index: 1));
+        await pumpEventQueue();
+        expect(audio.calls.where((c) => c == 'getQueue'), hasLength(1));
+        first.complete(_engineQueue('q1', [('q1:8', third), ('q1:1', _mp3)]));
+        audio.engineQueue = _engineQueue('q1', [
+          ('q1:8', third),
+          ('q1:9', _flac),
+        ], index: 1);
+        await pumpEventQueue();
+        expect(audio.calls.where((c) => c == 'getQueue'), hasLength(2));
+        expect(player.state.queue, [third, _flac]);
+        expect(player.state.index, 1);
+      });
+
+      test(
+        'an unknown entry keeps the index shown until the read-back',
+        () async {
+          await player.setQueue([_flac, _mp3], startIndex: 1);
+          final reply = Completer<EngineQueue>();
+          audio.queueReplies.add(reply);
+          audio.emit(_event(queueId: 'q1', itemId: 'q1:1', index: 1));
+          audio.emit(_event(queueId: 'q1', itemId: 'q1:7', index: 0));
+          expect(player.state.index, 1);
+          expect(player.state.current, _mp3);
+          reply.complete(_engineQueue('q1', [('q1:7', third), ('q1:1', _mp3)]));
+          await pumpEventQueue();
+          expect(player.state.queue, [third, _mp3]);
+          expect(player.state.index, 0);
+        },
+      );
+
+      test(
+        'the next round is the mirror\'s only once the engine took it',
+        () async {
+          await player.setQueue([_flac, _mp3], startIndex: 1);
+          final reply = Completer<void>();
+          audio.roundReply = reply;
+          final taking = player.setNextRound([1, 0]);
+          // The wrap comes before the engine answers: not reordered from an
+          // order not yet taken; the read-back says what happened.
+          audio.engineQueue = _engineQueue('q1', [
+            ('q1:1', _mp3),
+            ('q1:0', _flac),
+          ], round: 1);
+          audio.emit(_event(queueId: 'q1', itemId: 'q1:1', index: 0, round: 1));
+          expect(player.state.queue, [_flac, _mp3]);
+          await pumpEventQueue();
+          expect(player.state.queue, [_mp3, _flac]);
+          reply.complete();
+          // Taken for a round that has passed: not kept for the next wrap.
+          expect(await taking, isFalse);
+          audio.engineQueue = _engineQueue('q1', [
+            ('q1:1', _mp3),
+            ('q1:0', _flac),
+          ], round: 2);
+          audio.emit(_event(queueId: 'q1', itemId: 'q1:1', index: 0, round: 2));
+          expect(player.state.queue, [_mp3, _flac]);
+        },
+      );
+
+      test(
+        'a stale round is refused, and a bad one clears the next round',
+        () async {
+          await player.setQueue([_flac, _mp3]);
+          audio.roundReply = Completer<void>()
+            ..completeError(PlatformException(code: 'stale-round'));
+          expect(await player.setNextRound([1, 0]), isFalse);
+
+          expect(await player.setNextRound([1, 0]), isTrue);
+          audio.roundReply = Completer<void>()
+            ..completeError(PlatformException(code: 'bad-round'));
+          await expectLater(
+            player.setNextRound([0, 1]),
+            throwsA(isA<PlatformException>()),
+          );
+          // The order taken before is not the mirror's any more: a wrap
+          // reads the queue back instead of reordering from it.
+          audio.engineQueue = _engineQueue('q1', [
+            ('q1:0', _flac),
+            ('q1:1', _mp3),
+          ], round: 1);
+          audio.emit(_event(queueId: 'q1', itemId: 'q1:0', index: 0, round: 1));
+          expect(player.state.queue, [_flac, _mp3]);
+        },
+      );
+    });
+
+    test(
+      'an engine that applies the skip rule is not second-guessed',
+      () async {
+        await player.setQueue([_flac, _mp3]);
+        audio.emit(
+          _event(
+            queueId: 'q1',
+            status: EngineStatus.idle,
+            error: 'cannot decode',
+            skipsUnplayable: true,
+          ),
+        );
+        await pumpEventQueue();
+        expect(player.state.error, 'cannot decode');
+        expect(audio.calls, ['setQueue(0, 0)']);
+      },
+    );
   });
 }

@@ -158,6 +158,7 @@ final class PlayerState {
     this.repeatMode = RepeatMode.off,
     this.startCount = 0,
     this.round = 0,
+    this.gapless = true,
     this.output = AudioOutput.unknown,
   });
 
@@ -193,13 +194,20 @@ final class PlayerState {
   /// Counts track starts, the firmware's `track_id`: it moves each time an
   /// entry starts from its top, a new entry or the same one again (Previous
   /// after three seconds, repeat one), and not on a seek. Play counts key a
-  /// track start on it (decision 0011). Only its changes mean anything.
+  /// track start on it (decision 0011). Only its changes mean anything, and only
+  /// while the engine is the same one: a new engine (on Android, a new
+  /// Flutter engine's plugin) may start again from 0, so a drop is never a
+  /// start.
   final int startCount;
 
   /// Counts the repeat-all wraps of the queue: 0 when it is set, up by one
   /// at each wrap. When it moves, the queue has taken the order given with
   /// `Player.setNextRound` (that order is used up: give the next one).
   final int round;
+
+  /// Gapless on (the default) or off, as last set or read back from the
+  /// engine (a queue adopted from it).
+  final bool gapless;
 
   /// Where the sound goes, and at what rate and depth.
   final AudioOutput output;
@@ -228,6 +236,7 @@ final class PlayerState {
     RepeatMode? repeatMode,
     int? startCount,
     int? round,
+    bool? gapless,
     AudioOutput? output,
   }) => PlayerState(
     status: status ?? this.status,
@@ -242,6 +251,7 @@ final class PlayerState {
     repeatMode: repeatMode ?? this.repeatMode,
     startCount: startCount ?? this.startCount,
     round: round ?? this.round,
+    gapless: gapless ?? this.gapless,
     output: output ?? this.output,
   );
 
@@ -260,6 +270,7 @@ final class PlayerState {
       other.repeatMode == repeatMode &&
       other.startCount == startCount &&
       other.round == round &&
+      other.gapless == gapless &&
       other.output == output;
 
   @override
@@ -276,6 +287,7 @@ final class PlayerState {
     repeatMode,
     startCount,
     round,
+    gapless,
     output,
   );
 

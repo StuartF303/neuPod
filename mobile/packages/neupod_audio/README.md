@@ -34,9 +34,11 @@ are in the contract's doc comments. Firmware references are `app/runtime/play_qu
 | `getQueue` | from the controller's items; `trackId` rides in the metadata extras | from the engine |
 | `EngineItem.trackId` | kept in the item's metadata extras | kept with the item |
 | `setRepeatMode` | stored in the plugin and reported in events, **not applied** | stored and reported, **not applied** |
-| `setNextRound` | checked (the queue's ids, each once, else `bad-round`) and stored, **not applied** | the same |
+| `setNextRound` | checked (round 0 only, else `stale-round`; the queue's ids, each once, else `bad-round`) and stored, **not applied** | the same, against the engine's round |
+| `skipToPrevious` | Media3's `maxSeekToPreviousPositionMs` = 3999: back before 4.0 s, restart from 4.0 s | `floor(position s) > 3` restarts; the first entry always restarts |
+| `skipsUnplayable` | false: the Dart player's interim skip acts | false, the same |
 | `setGapless` | stored, **not applied** (always gapless where Media3 can be) | stored, **not applied** (the next track is always pre-scheduled when it can be) |
-| `startCount` | counted in the plugin: every media item transition the controller sees, plus the plugin's own restarts (Previous restart, `skipTo` the current entry, play after the end or after an error) | counted in the engine on every start (new queue, skip, Next, Previous move or restart, gapless or loaded advance, insert into an empty queue, removing the current entry, play after the end or an error); not on seeks or reschedules |
+| `startCount` | counted in the plugin: every media item transition the controller sees, plus the plugin's own restarts (Previous restart, `skipTo` the current entry, play after the end or after an error). Starts again at 0 with each new Flutter engine: a drop is never a start | counted in the engine on every start (new queue, skip, Next, Previous move or restart, gapless or loaded advance, insert into an empty queue, removing the current entry, play after the end or an error); not on seeks or reschedules |
 | `round` | always 0 (no wrap yet) | always 0 (no wrap yet) |
 | `output` | `route: unknown`, nothing else | `route: unknown`, nothing else |
 | `startPcmCapture`, `stopPcmCapture` | `unimplemented` in a debuggable app, `unavailable` otherwise; stop returns null | `unimplemented` under `#if DEBUG`, `unavailable` otherwise; stop returns null |
@@ -74,6 +76,16 @@ are in the contract's doc comments. Firmware references are `app/runtime/play_qu
    - `stopPcmCapture` removes the tap and returns the `PcmCapture`.
 8. **Ogg** (owner decision 5): an `OggTrackSource` in its own file, which decodes to buffers and schedules them with
    `scheduleBuffer`. Choose it in `TrackSources.open`.
+9. **Unplayable entries** (the firmware's rule, in the doc comment of `EngineEvent.errorMessage`):
+   - Keep a flag for how the current entry was reached: by itself (the end of a track, an advance, a wrap, a skip) or
+     by a command (`setQueue`, `skipTo`, Next, Previous, play).
+   - When an entry reached by itself fails to open, move with Next's rule: the next entry, or under repeat all the
+     wrap, never repeat one's restart. Count the skips: without repeat all, skip only while a later entry follows;
+     under repeat all, skip at most the queue's length in a row. Reset the count when an entry starts playing.
+   - An entry reached by a command that fails stays failed, with the error.
+   - Report `skipsUnplayable: true`.
+10. **Previous on the first entry** restarts and never wraps, even under repeat all. Keep it so when repeat all is
+    applied.
 
 ### Android engine package: fill in
 
@@ -88,14 +100,25 @@ are in the contract's doc comments. Firmware references are `app/runtime/play_qu
    - Repeat all with a next round: while the last entry plays, move the round's first entry to index 0 so that it is
      pre-buffered and the wrap is gapless. At the wrap, reorder the rest to the round, add one to `round`, and use the
      round up.
+   - **That early move must not be visible** before `round` changes. Until the wrap, the service keeps the logical
+     order, the one the Dart mirror has:
+     - `getQueue`, the event's `index`, `itemId` and `queueLength`, and the session's queue all report the logical
+       order;
+     - `insert`, `remove`, `move` and `skipTo` indexes are logical, and the service maps them to the player's order;
+     - an edit drops the next round, and the moved entry goes back to its logical place.
+
+     The wrap event (with the new `round`) is the first to show the new order. If that mapping proves too fragile,
+     skip the early move instead: reorder at the wrap itself, and accept a possible gap at the wrap, measured by the
+     join test. Do not report the move early.
    - Report the mode the session actually has, including changes from a Bluetooth or system control.
 3. **Next on the last entry with repeat off** stops: `idle`, the queue kept, no error.
 4. **Gapless off.** Move on with an ordinary stop and start: for example, `setPauseAtEndOfMediaItems(true)`, then seek
    to the next entry and play.
 5. **Start count.**
    - Count in the service: every media item transition, including `REPEAT`.
-   - Also count a restart of the same item from any controller: Previous after three seconds and `seekTo` the current
-     item at 0, from the lock screen as well. A `ForwardingPlayer` can do both.
+   - Also count a restart of the same item from any controller: Previous from 4.0 s and `seekTo` the current item at 0,
+     from the lock screen as well. A `ForwardingPlayer` can do both.
+   - Keep the count in the service, so that it no longer starts again at 0 with each new Flutter engine.
    - A route-change re-prepare is not a start.
 6. **Output route.**
    - API 33 and later: `AudioManager.getDevicesForAttributes(USAGE_MEDIA)`.
@@ -109,15 +132,26 @@ are in the contract's doc comments. Firmware references are `app/runtime/play_qu
    transitions and the frames written.
 9. **ALAC.** Add the renderer in `NeupodRenderersFactory.buildAudioRenderers`, ahead of the MediaCodec renderer, from
    its own file.
+10. **Unplayable entries.** Apply the same rule as iOS item 9, in the service, so it also holds with no Flutter
+    engine:
+    - It replaces the Dart skip and `ErrorRecovery.kt`'s re-prepare for automatic advances.
+    - Keep `ErrorRecovery.kt`'s case: an error from a track other than the current one.
+    - Report `skipsUnplayable: true`.
+11. **Previous on the first entry** restarts and never wraps. Media3's `seekToPrevious` under `REPEAT_MODE_ALL` would
+    go to the last item: override it in the `ForwardingPlayer`, for the lock screen and Bluetooth too. Keep
+    `maxSeekToPreviousPositionMs` at 3999, the firmware's 4.0 s.
 
 ### Dart side: fill in (not in this package)
 
 - **Queue controller** (the `play_queue.c` port):
   - set the repeat mode;
   - under shuffle and repeat all, give `Player.setNextRound` the next round: a new shuffle that never opens with the
-    entry that just ended. Give it again after every queue edit and every time `PlayerState.round` moves;
+    entry that just ended. Give it again after every queue edit and every time `PlayerState.round` moves. It returns
+    false when the round has moved on: then give the next one;
   - set gapless from Settings.
 - **Play counts** (decision 0011's known gap): `PlayCounter` should treat a change of `PlayerState.startCount` as a new
   track start.
 - **Resume:** on Android, `Player.adoptQueue` when the service still holds a queue.
+- **Unplayable entries:** `NeupodPlayer`'s interim skip acts only while an engine reports `skipsUnplayable: false`.
+  Once both engines report true, remove it.
 - **Now Playing:** the route icon and the achieved rate come from `PlayerState.output`.

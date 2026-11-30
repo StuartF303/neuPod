@@ -64,7 +64,8 @@ enum EngineRepeatMode {
 
   /// After the last entry the queue wraps to its first, in the order given
   /// with [AudioHostApi.setNextRound] if there is one (a new shuffled
-  /// round), otherwise in the same order. Next on the last entry wraps too.
+  /// round), otherwise in the same order. Next on the last entry wraps too;
+  /// Previous on the first entry does not (it restarts).
   all,
 }
 
@@ -174,6 +175,7 @@ class EngineEvent {
     required this.isPlaying,
     required this.positionMs,
     required this.queueLength,
+    required this.skipsUnplayable,
     required this.startCount,
     required this.round,
     required this.repeatMode,
@@ -206,7 +208,27 @@ class EngineEvent {
   EngineFormat? format;
 
   /// Set when the current item failed to open or decode.
+  ///
+  /// Unplayable entries (the firmware's rule, `service()` in
+  /// app/runtime/player.c; `QueueSession.service` in the Dart port): an
+  /// entry the queue reached by itself (the end of a track, a gapless or
+  /// loaded advance, a wrap, or an earlier skip) that fails is skipped with
+  /// Next's move (`pq_next`), never repeat one's: without repeat all only
+  /// while a later entry follows, under repeat all wrapping, for at most
+  /// one lap of failed entries in a row (the queue's length in skips), so an
+  /// all-broken queue ends in the error. An entry the user chose (setQueue,
+  /// skipTo, Next, Previous, play) that fails is not skipped: the error
+  /// stays. Any entry that starts playing resets the count. The engine
+  /// applies the rule itself, because on Android the session may play on
+  /// with no Flutter engine: see [skipsUnplayable].
   String? errorMessage;
+
+  /// True when this engine applies the unplayable-entry rule (see
+  /// [errorMessage]) itself; the Dart side then never skips. False in an
+  /// engine that does not yet (the contract PR's stubs): until it does, the
+  /// Dart player skips any failed entry once, as phase 1 did. Exactly one
+  /// side acts.
+  bool skipsUnplayable;
 
   /// Counts track starts: up by one each time an entry starts from its top
   /// or is loaded to play, whether a new entry (a new queue, a skip, an
@@ -215,8 +237,10 @@ class EngineEvent {
   /// the end). Not on a seek, a pause or play, or the engine rescheduling
   /// itself after a route change or an interruption. The firmware's
   /// `track_id` (app/runtime/player.c); play counts key on it (decision
-  /// 0011). Only its changes mean anything: a new engine may start it
-  /// anywhere.
+  /// 0011). Only its changes mean anything: a new engine (on Android, a new
+  /// Flutter engine's plugin until the count moves into the service) may
+  /// start it anywhere, from 0 again. A consumer counts a change as a start
+  /// only while the engine is the same one; a drop is never a start.
   int startCount;
 
   /// Counts the repeat-all wraps of the current queue: 0 after setQueue, up
@@ -364,10 +388,22 @@ abstract class AudioHostApi {
   /// hands it over in advance, so a wrap needs no round trip to Dart, even
   /// from the lock screen with the Flutter engine gone. Any change to the
   /// queue (setQueue, insert, remove, move, clear) drops it: give it again
-  /// after one. Throws (code `bad-round`) unless [itemIds] are exactly the
-  /// queue's ids.
+  /// after one.
+  ///
+  /// [afterRound] is the round the order follows: the engine takes it only
+  /// while its [EngineEvent.round] is still [afterRound], so an order that
+  /// arrives after the wrap it was meant for is never kept for the round
+  /// after that. Throws, keeping no order, with code `stale-round` when the
+  /// round has moved on (the caller makes the next round's order when it
+  /// sees the new round), and with code `bad-round` unless [itemIds] are
+  /// exactly the queue's ids.
+  ///
+  /// A later wrap with no new order keeps the queue's order, which is then
+  /// the last round handed over: with no Dart running (the Flutter engine
+  /// gone for more than one lap) that round is played again, where the
+  /// firmware reshuffles every round. A known difference (decision 0014).
   @async
-  void setNextRound(List<String>? itemIds);
+  void setNextRound(int afterRound, List<String>? itemIds);
 
   /// Gapless on (the default, as on the device) or off. Off still moves on
   /// to the next entry by itself, with an ordinary stop and start between
@@ -391,9 +427,12 @@ abstract class AudioHostApi {
   @async
   void skipToNext();
 
-  /// After the first three seconds of a track this restarts it; otherwise it
-  /// goes to the previous track (the spec's skip-back rule, the same rule the
-  /// lock screen's previous button follows).
+  /// The skip-back rule, the firmware's `pq_prev` (the same rule the lock
+  /// screen's previous button follows): whole seconds played count, so from
+  /// 4.0 s into the track (floor(position in s) > 3) it restarts the track,
+  /// and before that it goes to the previous entry. On the first entry it
+  /// always restarts, and never wraps to the last, even under repeat all.
+  /// A restart counts a start ([EngineEvent.startCount]).
   @async
   void skipToPrevious();
 

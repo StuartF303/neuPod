@@ -217,7 +217,8 @@ enum EngineRepeatMode: Int, CaseIterable {
   case one = 1
   /// After the last entry the queue wraps to its first, in the order given
   /// with [AudioHostApi.setNextRound] if there is one (a new shuffled
-  /// round), otherwise in the same order. Next on the last entry wraps too.
+  /// round), otherwise in the same order. Next on the last entry wraps too;
+  /// Previous on the first entry does not (it restarts).
   case all = 2
 }
 
@@ -472,7 +473,26 @@ struct EngineEvent: Hashable, CustomStringConvertible {
   var queueLength: Int64
   var format: EngineFormat? = nil
   /// Set when the current item failed to open or decode.
+  ///
+  /// Unplayable entries (the firmware's rule, `service()` in
+  /// app/runtime/player.c; `QueueSession.service` in the Dart port): an
+  /// entry the queue reached by itself (the end of a track, a gapless or
+  /// loaded advance, a wrap, or an earlier skip) that fails is skipped with
+  /// Next's move (`pq_next`), never repeat one's: without repeat all only
+  /// while a later entry follows, under repeat all wrapping, for at most
+  /// one lap of failed entries in a row (the queue's length in skips), so an
+  /// all-broken queue ends in the error. An entry the user chose (setQueue,
+  /// skipTo, Next, Previous, play) that fails is not skipped: the error
+  /// stays. Any entry that starts playing resets the count. The engine
+  /// applies the rule itself, because on Android the session may play on
+  /// with no Flutter engine: see [skipsUnplayable].
   var errorMessage: String? = nil
+  /// True when this engine applies the unplayable-entry rule (see
+  /// [errorMessage]) itself; the Dart side then never skips. False in an
+  /// engine that does not yet (the contract PR's stubs): until it does, the
+  /// Dart player skips any failed entry once, as phase 1 did. Exactly one
+  /// side acts.
+  var skipsUnplayable: Bool
   /// Counts track starts: up by one each time an entry starts from its top
   /// or is loaded to play, whether a new entry (a new queue, a skip, an
   /// automatic or gapless advance, a wrap, a resume at a position) or the
@@ -480,8 +500,10 @@ struct EngineEvent: Hashable, CustomStringConvertible {
   /// the end). Not on a seek, a pause or play, or the engine rescheduling
   /// itself after a route change or an interruption. The firmware's
   /// `track_id` (app/runtime/player.c); play counts key on it (decision
-  /// 0011). Only its changes mean anything: a new engine may start it
-  /// anywhere.
+  /// 0011). Only its changes mean anything: a new engine (on Android, a new
+  /// Flutter engine's plugin until the count moves into the service) may
+  /// start it anywhere, from 0 again. A consumer counts a change as a start
+  /// only while the engine is the same one; a drop is never a start.
   var startCount: Int64
   /// Counts the repeat-all wraps of the current queue: 0 after setQueue, up
   /// by one at each wrap. When it moves, the queue may have been reordered
@@ -505,10 +527,11 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     let queueLength = pigeonVar_list[8] as! Int64
     let format: EngineFormat? = nilOrValue(pigeonVar_list[9])
     let errorMessage: String? = nilOrValue(pigeonVar_list[10])
-    let startCount = pigeonVar_list[11] as! Int64
-    let round = pigeonVar_list[12] as! Int64
-    let repeatMode = pigeonVar_list[13] as! EngineRepeatMode
-    let output = pigeonVar_list[14] as! EngineOutput
+    let skipsUnplayable = pigeonVar_list[11] as! Bool
+    let startCount = pigeonVar_list[12] as! Int64
+    let round = pigeonVar_list[13] as! Int64
+    let repeatMode = pigeonVar_list[14] as! EngineRepeatMode
+    let output = pigeonVar_list[15] as! EngineOutput
 
     return EngineEvent(
       queueId: queueId,
@@ -522,6 +545,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
       queueLength: queueLength,
       format: format,
       errorMessage: errorMessage,
+      skipsUnplayable: skipsUnplayable,
       startCount: startCount,
       round: round,
       repeatMode: repeatMode,
@@ -541,6 +565,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
       queueLength,
       format,
       errorMessage,
+      skipsUnplayable,
       startCount,
       round,
       repeatMode,
@@ -551,7 +576,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.status, rhs.status) && MessagesPigeonInternal.deepEquals(lhs.playWhenReady, rhs.playWhenReady) && MessagesPigeonInternal.deepEquals(lhs.isPlaying, rhs.isPlaying) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.positionMs, rhs.positionMs) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs) && MessagesPigeonInternal.deepEquals(lhs.queueLength, rhs.queueLength) && MessagesPigeonInternal.deepEquals(lhs.format, rhs.format) && MessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage) && MessagesPigeonInternal.deepEquals(lhs.startCount, rhs.startCount) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.output, rhs.output)
+    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.status, rhs.status) && MessagesPigeonInternal.deepEquals(lhs.playWhenReady, rhs.playWhenReady) && MessagesPigeonInternal.deepEquals(lhs.isPlaying, rhs.isPlaying) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.positionMs, rhs.positionMs) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs) && MessagesPigeonInternal.deepEquals(lhs.queueLength, rhs.queueLength) && MessagesPigeonInternal.deepEquals(lhs.format, rhs.format) && MessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage) && MessagesPigeonInternal.deepEquals(lhs.skipsUnplayable, rhs.skipsUnplayable) && MessagesPigeonInternal.deepEquals(lhs.startCount, rhs.startCount) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.output, rhs.output)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -567,6 +592,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: queueLength, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: format, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: errorMessage, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: skipsUnplayable, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: startCount, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: round, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: repeatMode, hasher: &hasher)
@@ -574,7 +600,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
   }
 
   public var description: String {
-    return "EngineEvent(queueId: \(String(describing: queueId)), status: \(String(describing: status)), playWhenReady: \(String(describing: playWhenReady)), isPlaying: \(String(describing: isPlaying)), index: \(String(describing: index)), itemId: \(String(describing: itemId)), positionMs: \(String(describing: positionMs)), durationMs: \(String(describing: durationMs)), queueLength: \(String(describing: queueLength)), format: \(String(describing: format)), errorMessage: \(String(describing: errorMessage)), startCount: \(String(describing: startCount)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), output: \(String(describing: output)))"
+    return "EngineEvent(queueId: \(String(describing: queueId)), status: \(String(describing: status)), playWhenReady: \(String(describing: playWhenReady)), isPlaying: \(String(describing: isPlaying)), index: \(String(describing: index)), itemId: \(String(describing: itemId)), positionMs: \(String(describing: positionMs)), durationMs: \(String(describing: durationMs)), queueLength: \(String(describing: queueLength)), format: \(String(describing: format)), errorMessage: \(String(describing: errorMessage)), skipsUnplayable: \(String(describing: skipsUnplayable)), startCount: \(String(describing: startCount)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), output: \(String(describing: output)))"
   }
 }
 
@@ -970,9 +996,21 @@ protocol AudioHostApi {
   /// hands it over in advance, so a wrap needs no round trip to Dart, even
   /// from the lock screen with the Flutter engine gone. Any change to the
   /// queue (setQueue, insert, remove, move, clear) drops it: give it again
-  /// after one. Throws (code `bad-round`) unless [itemIds] are exactly the
-  /// queue's ids.
-  func setNextRound(itemIds: [String]?) async throws
+  /// after one.
+  ///
+  /// [afterRound] is the round the order follows: the engine takes it only
+  /// while its [EngineEvent.round] is still [afterRound], so an order that
+  /// arrives after the wrap it was meant for is never kept for the round
+  /// after that. Throws, keeping no order, with code `stale-round` when the
+  /// round has moved on (the caller makes the next round's order when it
+  /// sees the new round), and with code `bad-round` unless [itemIds] are
+  /// exactly the queue's ids.
+  ///
+  /// A later wrap with no new order keeps the queue's order, which is then
+  /// the last round handed over: with no Dart running (the Flutter engine
+  /// gone for more than one lap) that round is played again, where the
+  /// firmware reshuffles every round. A known difference (decision 0014).
+  func setNextRound(afterRound: Int64, itemIds: [String]?) async throws
   /// Gapless on (the default, as on the device) or off. Off still moves on
   /// to the next entry by itself, with an ordinary stop and start between
   /// the tracks (the firmware's `player_gapless_enabled`).
@@ -983,9 +1021,12 @@ protocol AudioHostApi {
   /// Jumps to the start of [index].
   func skipTo(index: Int64) async throws
   func skipToNext() async throws
-  /// After the first three seconds of a track this restarts it; otherwise it
-  /// goes to the previous track (the spec's skip-back rule, the same rule the
-  /// lock screen's previous button follows).
+  /// The skip-back rule, the firmware's `pq_prev` (the same rule the lock
+  /// screen's previous button follows): whole seconds played count, so from
+  /// 4.0 s into the track (floor(position in s) > 3) it restarts the track,
+  /// and before that it goes to the previous entry. On the first entry it
+  /// always restarts, and never wraps to the last, even under repeat all.
+  /// A restart counts a start ([EngineEvent.startCount]).
   func skipToPrevious() async throws
   func getState() async throws -> EngineEvent
   func getSessionInfo() async throws -> SessionInfo
@@ -1157,16 +1198,29 @@ class AudioHostApiSetup {
     /// hands it over in advance, so a wrap needs no round trip to Dart, even
     /// from the lock screen with the Flutter engine gone. Any change to the
     /// queue (setQueue, insert, remove, move, clear) drops it: give it again
-    /// after one. Throws (code `bad-round`) unless [itemIds] are exactly the
-    /// queue's ids.
+    /// after one.
+    ///
+    /// [afterRound] is the round the order follows: the engine takes it only
+    /// while its [EngineEvent.round] is still [afterRound], so an order that
+    /// arrives after the wrap it was meant for is never kept for the round
+    /// after that. Throws, keeping no order, with code `stale-round` when the
+    /// round has moved on (the caller makes the next round's order when it
+    /// sees the new round), and with code `bad-round` unless [itemIds] are
+    /// exactly the queue's ids.
+    ///
+    /// A later wrap with no new order keeps the queue's order, which is then
+    /// the last round handed over: with no Dart running (the Flutter engine
+    /// gone for more than one lap) that round is played again, where the
+    /// firmware reshuffles every round. A known difference (decision 0014).
     let setNextRoundChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.setNextRound\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       setNextRoundChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let itemIdsArg: [String]? = nilOrValue(args[0])
+        let afterRoundArg = args[0] as! Int64
+        let itemIdsArg: [String]? = nilOrValue(args[1])
         Task { @MainActor in
           do {
-            try await api.setNextRound(itemIds: itemIdsArg)
+            try await api.setNextRound(afterRound: afterRoundArg, itemIds: itemIdsArg)
             reply(wrapResult(nil))
           } catch {
             reply(wrapError(error))
@@ -1276,9 +1330,12 @@ class AudioHostApiSetup {
     } else {
       skipToNextChannel.setMessageHandler(nil)
     }
-    /// After the first three seconds of a track this restarts it; otherwise it
-    /// goes to the previous track (the spec's skip-back rule, the same rule the
-    /// lock screen's previous button follows).
+    /// The skip-back rule, the firmware's `pq_prev` (the same rule the lock
+    /// screen's previous button follows): whole seconds played count, so from
+    /// 4.0 s into the track (floor(position in s) > 3) it restarts the track,
+    /// and before that it goes to the previous entry. On the first entry it
+    /// always restarts, and never wraps to the last, even under repeat all.
+    /// A restart counts a start ([EngineEvent.startCount]).
     let skipToPreviousChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.skipToPrevious\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       skipToPreviousChannel.setMessageHandler { _, reply in

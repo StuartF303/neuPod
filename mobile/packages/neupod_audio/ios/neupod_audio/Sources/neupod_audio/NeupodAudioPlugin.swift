@@ -61,6 +61,9 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       queueLength: Int64(engine.items.count),
       format: engine.format,
       errorMessage: engine.errorMessage,
+      // Phase 4 contract stub: the skip rule is not applied here yet; the
+      // Dart player's interim skip acts.
+      skipsUnplayable: false,
       startCount: Int64(engine.startCount),
       round: Int64(engine.round),
       repeatMode: engine.repeatMode,
@@ -108,9 +111,12 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
   func setRepeatMode(mode: EngineRepeatMode) async throws { engine.setRepeatMode(mode) }
 
   @MainActor
-  func setNextRound(itemIds: [String]?) async throws {
+  func setNextRound(afterRound: Int64, itemIds: [String]?) async throws {
     do {
-      try engine.setNextRound(itemIds)
+      try engine.setNextRound(afterRound: Int(afterRound), itemIds)
+    } catch AudioEngine.RoundError.stale {
+      throw PigeonError(
+        code: "stale-round", message: "The round has moved on; give the next one", details: nil)
     } catch {
       throw PigeonError(
         code: "bad-round", message: "The next round must list every entry of the queue once",

@@ -245,7 +245,8 @@ enum class EngineRepeatMode(val raw: Int) {
   /**
    * After the last entry the queue wraps to its first, in the order given
    * with [AudioHostApi.setNextRound] if there is one (a new shuffled
-   * round), otherwise in the same order. Next on the last entry wraps too.
+   * round), otherwise in the same order. Next on the last entry wraps too;
+   * Previous on the first entry does not (it restarts).
    */
   ALL(2);
 
@@ -531,8 +532,31 @@ data class EngineEvent (
   val durationMs: Long? = null,
   val queueLength: Long,
   val format: EngineFormat? = null,
-  /** Set when the current item failed to open or decode. */
+  /**
+   * Set when the current item failed to open or decode.
+   *
+   * Unplayable entries (the firmware's rule, `service()` in
+   * app/runtime/player.c; `QueueSession.service` in the Dart port): an
+   * entry the queue reached by itself (the end of a track, a gapless or
+   * loaded advance, a wrap, or an earlier skip) that fails is skipped with
+   * Next's move (`pq_next`), never repeat one's: without repeat all only
+   * while a later entry follows, under repeat all wrapping, for at most
+   * one lap of failed entries in a row (the queue's length in skips), so an
+   * all-broken queue ends in the error. An entry the user chose (setQueue,
+   * skipTo, Next, Previous, play) that fails is not skipped: the error
+   * stays. Any entry that starts playing resets the count. The engine
+   * applies the rule itself, because on Android the session may play on
+   * with no Flutter engine: see [skipsUnplayable].
+   */
   val errorMessage: String? = null,
+  /**
+   * True when this engine applies the unplayable-entry rule (see
+   * [errorMessage]) itself; the Dart side then never skips. False in an
+   * engine that does not yet (the contract PR's stubs): until it does, the
+   * Dart player skips any failed entry once, as phase 1 did. Exactly one
+   * side acts.
+   */
+  val skipsUnplayable: Boolean,
   /**
    * Counts track starts: up by one each time an entry starts from its top
    * or is loaded to play, whether a new entry (a new queue, a skip, an
@@ -541,8 +565,10 @@ data class EngineEvent (
    * the end). Not on a seek, a pause or play, or the engine rescheduling
    * itself after a route change or an interruption. The firmware's
    * `track_id` (app/runtime/player.c); play counts key on it (decision
-   * 0011). Only its changes mean anything: a new engine may start it
-   * anywhere.
+   * 0011). Only its changes mean anything: a new engine (on Android, a new
+   * Flutter engine's plugin until the count moves into the service) may
+   * start it anywhere, from 0 again. A consumer counts a change as a start
+   * only while the engine is the same one; a drop is never a start.
    */
   val startCount: Long,
   /**
@@ -569,11 +595,12 @@ data class EngineEvent (
       val queueLength = pigeonVar_list[8] as Long
       val format = pigeonVar_list[9] as EngineFormat?
       val errorMessage = pigeonVar_list[10] as String?
-      val startCount = pigeonVar_list[11] as Long
-      val round = pigeonVar_list[12] as Long
-      val repeatMode = pigeonVar_list[13] as EngineRepeatMode
-      val output = pigeonVar_list[14] as EngineOutput
-      return EngineEvent(queueId, status, playWhenReady, isPlaying, index, itemId, positionMs, durationMs, queueLength, format, errorMessage, startCount, round, repeatMode, output)
+      val skipsUnplayable = pigeonVar_list[11] as Boolean
+      val startCount = pigeonVar_list[12] as Long
+      val round = pigeonVar_list[13] as Long
+      val repeatMode = pigeonVar_list[14] as EngineRepeatMode
+      val output = pigeonVar_list[15] as EngineOutput
+      return EngineEvent(queueId, status, playWhenReady, isPlaying, index, itemId, positionMs, durationMs, queueLength, format, errorMessage, skipsUnplayable, startCount, round, repeatMode, output)
     }
   }
   fun toList(): List<Any?> {
@@ -589,6 +616,7 @@ data class EngineEvent (
       queueLength,
       format,
       errorMessage,
+      skipsUnplayable,
       startCount,
       round,
       repeatMode,
@@ -603,7 +631,7 @@ data class EngineEvent (
       return true
     }
     val other = other as EngineEvent
-    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.status, other.status) && MessagesPigeonUtils.deepEquals(this.playWhenReady, other.playWhenReady) && MessagesPigeonUtils.deepEquals(this.isPlaying, other.isPlaying) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.positionMs, other.positionMs) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs) && MessagesPigeonUtils.deepEquals(this.queueLength, other.queueLength) && MessagesPigeonUtils.deepEquals(this.format, other.format) && MessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && MessagesPigeonUtils.deepEquals(this.startCount, other.startCount) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.output, other.output)
+    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.status, other.status) && MessagesPigeonUtils.deepEquals(this.playWhenReady, other.playWhenReady) && MessagesPigeonUtils.deepEquals(this.isPlaying, other.isPlaying) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.positionMs, other.positionMs) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs) && MessagesPigeonUtils.deepEquals(this.queueLength, other.queueLength) && MessagesPigeonUtils.deepEquals(this.format, other.format) && MessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && MessagesPigeonUtils.deepEquals(this.skipsUnplayable, other.skipsUnplayable) && MessagesPigeonUtils.deepEquals(this.startCount, other.startCount) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.output, other.output)
   }
 
   override fun hashCode(): Int {
@@ -619,6 +647,7 @@ data class EngineEvent (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.queueLength)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.format)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.errorMessage)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.skipsUnplayable)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.startCount)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.round)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatMode)
@@ -626,7 +655,7 @@ data class EngineEvent (
     return result
   }
   override fun toString(): String {
-    return "EngineEvent(queueId=$queueId, status=$status, playWhenReady=$playWhenReady, isPlaying=$isPlaying, index=$index, itemId=$itemId, positionMs=$positionMs, durationMs=$durationMs, queueLength=$queueLength, format=$format, errorMessage=$errorMessage, startCount=$startCount, round=$round, repeatMode=$repeatMode, output=$output)"
+    return "EngineEvent(queueId=$queueId, status=$status, playWhenReady=$playWhenReady, isPlaying=$isPlaying, index=$index, itemId=$itemId, positionMs=$positionMs, durationMs=$durationMs, queueLength=$queueLength, format=$format, errorMessage=$errorMessage, skipsUnplayable=$skipsUnplayable, startCount=$startCount, round=$round, repeatMode=$repeatMode, output=$output)"
   }
 }
 
@@ -1051,10 +1080,22 @@ interface AudioHostApi {
    * hands it over in advance, so a wrap needs no round trip to Dart, even
    * from the lock screen with the Flutter engine gone. Any change to the
    * queue (setQueue, insert, remove, move, clear) drops it: give it again
-   * after one. Throws (code `bad-round`) unless [itemIds] are exactly the
-   * queue's ids.
+   * after one.
+   *
+   * [afterRound] is the round the order follows: the engine takes it only
+   * while its [EngineEvent.round] is still [afterRound], so an order that
+   * arrives after the wrap it was meant for is never kept for the round
+   * after that. Throws, keeping no order, with code `stale-round` when the
+   * round has moved on (the caller makes the next round's order when it
+   * sees the new round), and with code `bad-round` unless [itemIds] are
+   * exactly the queue's ids.
+   *
+   * A later wrap with no new order keeps the queue's order, which is then
+   * the last round handed over: with no Dart running (the Flutter engine
+   * gone for more than one lap) that round is played again, where the
+   * firmware reshuffles every round. A known difference (decision 0014).
    */
-  suspend fun setNextRound(itemIds: List<String>?)
+  suspend fun setNextRound(afterRound: Long, itemIds: List<String>?)
   /**
    * Gapless on (the default, as on the device) or off. Off still moves on
    * to the next entry by itself, with an ordinary stop and start between
@@ -1068,9 +1109,12 @@ interface AudioHostApi {
   suspend fun skipTo(index: Long)
   suspend fun skipToNext()
   /**
-   * After the first three seconds of a track this restarts it; otherwise it
-   * goes to the previous track (the spec's skip-back rule, the same rule the
-   * lock screen's previous button follows).
+   * The skip-back rule, the firmware's `pq_prev` (the same rule the lock
+   * screen's previous button follows): whole seconds played count, so from
+   * 4.0 s into the track (floor(position in s) > 3) it restarts the track,
+   * and before that it goes to the previous entry. On the first entry it
+   * always restarts, and never wraps to the last, even under repeat all.
+   * A restart counts a start ([EngineEvent.startCount]).
    */
   suspend fun skipToPrevious()
   suspend fun getState(): EngineEvent
@@ -1242,10 +1286,11 @@ interface AudioHostApi {
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
-            val itemIdsArg = args[0] as List<String>?
+            val afterRoundArg = args[0] as Long
+            val itemIdsArg = args[1] as List<String>?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.setNextRound(itemIdsArg)
+                api.setNextRound(afterRoundArg, itemIdsArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)

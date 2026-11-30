@@ -38,8 +38,10 @@ never repeats within a queue. `EngineItem.trackId` carries the library's track i
 `EngineQueue` (queue id, items, index, round, repeat, gapless), and `Player.adoptQueue()` uses it to take over a queue
 the Android service kept playing. `NeupodPlayer` finds the current entry in its mirror by entry id, not by index, so an
 event sent just before an edit still lands on the right entry. If an event names an entry the mirror does not have,
-`NeupodPlayer` reads the queue back with `getQueue`. The index arithmetic is in `domain/playback/queue_edits.dart`,
-shared with the fakes.
+`NeupodPlayer` reads the queue back with `getQueue`, and keeps showing the index it had until the read-back answers.
+A read-back can cross one of Dart's own edits: `NeupodPlayer` counts its edits, drops a read-back taken before the
+latest edit and reads again, and a read-back asked for while one is running runs after it rather than being dropped.
+The index arithmetic is in `domain/playback/queue_edits.dart`, shared with the fakes.
 
 **Repeat** is `setRepeatMode(off | one | all)`, applied by the engine with the firmware's rules, and reported back in
 every event (`EngineEvent.repeatMode`). Android's session can change it from a Bluetooth or system control.
@@ -54,14 +56,52 @@ event's entry is at the event's index. If it is not (for example, the wrap happe
 the queue back. So a wrap never waits on Dart, even from the lock screen with no Flutter engine, and the firmware's
 rules stay in one Dart port. After a wrap, the queue controller gives the order for the round after.
 
+An order is tied to a round: `setNextRound(afterRound, itemIds)` is taken only while the engine's round is still
+`afterRound`, and is otherwise refused with `stale-round`. Without that, an order that reached the engine just after
+the wrap it was meant for would be kept for the wrap after, while Dart thought it used up. `Player.setNextRound`
+returns false for a stale round, and the controller gives the next round's order when it sees `PlayerState.round`
+move. `NeupodPlayer` treats an order as the next round only after the engine has taken it, and drops it when the
+engine refuses it (`bad-round`) or when the round or the queue changed while the call was in flight. It reads the queue
+back once after every wrap, whatever it applied. `adoptQueue` clears the engine's next round (`setNextRound(round,
+null)`), because an order an earlier player gave is unknown to the new one.
+
+**A known difference from the firmware: laps with no Dart.** The firmware reshuffles every round. Here the engine
+wraps into the order Dart gave. A later wrap with no new order keeps the queue's order, which is the last round
+handed over. While Dart runs, the queue controller gives a new order after every wrap, so each round is shuffled anew.
+Only when the Flutter engine is gone for more than one lap (Android's service playing on alone) is the same shuffled
+round played again. Accepted: the alternative is a native copy of the shuffle (see Alternatives).
+
+**Previous** follows `pq_prev`: whole seconds played count, so it restarts the track from 4.0 s (floor(position s) >
+3, `PLAY_QUEUE_RESTART_S`) and goes to the previous entry before that. This is the Dart port's rule (`QueueSession`).
+The spec's "after three seconds" means the same thing. On the first entry Previous always restarts and never wraps to
+the last, even under repeat all. iOS compares whole seconds. Android sets Media3's `maxSeekToPreviousPositionMs` to
+3999: 3.999 s goes back, 4.000 s restarts.
+
+**Unplayable entries: the engine applies the firmware's rule** (lead decision, 30 November 2026). The rule is
+`service()` in `app/runtime/player.c` (lines 412 to 424) and `QueueSession.service` in the Dart port:
+- An entry the queue reached by itself fails: the end of a track, a gapless or loaded advance, a wrap, or an earlier
+  skip. It is skipped with Next's move (`pq_next`), never repeat one's, so a failed entry is never retried by repeat
+  one.
+- Without repeat all, the skip happens only while a later entry follows. Under repeat all it wraps, for at most one lap
+  of failed entries in a row (the queue's length in skips), so an all-broken queue ends in the error.
+- An entry the user chose fails (setQueue, skipTo, Next, Previous, play): it is not skipped, and the error stays.
+- An entry that starts playing resets the count.
+
+The engine applies the rule, not Dart, because on Android the session may play on with no Flutter engine. Exactly one
+side acts. `EngineEvent.skipsUnplayable` says which: an engine that applies the rule sets it true, and Dart then never
+skips. The stubs in this PR set it false, and until they apply the rule `NeupodPlayer` keeps phase 1's interim skip
+(any failed entry, once). The engine packages implement the rule and set the flag.
+
 **Gapless** is `setGapless(on)`, default On. Off still moves to the next entry by itself, with an ordinary stop and
-start.
+start. `PlayerState.gapless` shows it, read back from the engine when a queue is adopted.
 
 **Events.**
 - `startCount` goes up by one each time an entry starts from its top or is loaded to play. That includes a new entry, a
   wrap, a resume at a saved position, Previous after three seconds, repeat one, and Play after the end. It does not go
   up on a seek, on pause or play, or when the engine reschedules after a route change. Only changes matter: a new engine
-  may start counting from any number. `PlayerState.startCount` carries it.
+  may start counting from any number. Today Android's count lives in the plugin, so it starts again at 0 with every new
+  Flutter engine while the service plays on. A consumer counts a change as a start only while the engine is the same
+  one, and never counts a drop as a start. `PlayerState.startCount` carries it.
 - `round` counts the wraps.
 - `output` is an `EngineOutput`: route, name, sample rate and bit depth, where the rate and depth are what the
   platform reports for the output, never a bit-perfect claim. The route is one of `unknown`, `speaker`,
@@ -89,9 +129,20 @@ inert unless the app is debuggable. In a release Dart build, `NeupodAudio` throw
   is added in `buildAudioRenderers`, and float or 24-bit output and the PCM capture go in `buildAudioSink`.
 
 **This PR's native side** implements queue editing, `getQueue`, storing and reporting the modes, checking the next
-round, and the start counter. The rest are stubs that keep today's behaviour: repeat, gapless and the next round are
-stored but not applied, the route is `unknown`, and PCM capture answers `unimplemented` in debug builds. The engine
-packages fill these in.
+round (`bad-round`, `stale-round`), the start counter, and the 4.0 s skip-back boundary. The rest are stubs that keep
+today's behaviour:
+- repeat, gapless and the next round are stored but not applied;
+- the route is `unknown`;
+- `skipsUnplayable` is false, so Dart still skips;
+- PCM capture answers `unimplemented` in debug builds.
+
+The engine packages fill these in. `integration_test/playback_contract_test.dart` checks the contract on the emulator
+and the simulator:
+- the queue read back through the Android session;
+- entry ids through edits;
+- the start count on a restart;
+- the 3.9 s and 4.0 s Previous boundary;
+- the next round's refusals.
 
 ## Alternatives considered
 

@@ -56,7 +56,9 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     /**
      * Track starts this controller has seen ([EngineEvent.startCount]): every media item transition
      * (a new queue, a skip, an automatic or gapless advance, Media3's own repeat), plus the restarts
-     * of the same item the plugin makes itself. A restart from the lock screen is not seen yet.
+     * of the same item the plugin makes itself. A restart from the lock screen is not seen yet. It
+     * starts again at 0 with each new Flutter engine (a new plugin instance) while the service plays
+     * on, so a consumer must never count a drop as a start.
      */
     private var startCount = 0L
 
@@ -235,8 +237,10 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         emit(c)
     }
 
-    override suspend fun setNextRound(itemIds: List<String>?) {
+    override suspend fun setNextRound(afterRound: Long, itemIds: List<String>?) {
         val c = controller()
+        // No wrap yet (phase 4 contract stub): the round is always 0.
+        if (afterRound != 0L) throw FlutterError("stale-round", "The round has moved on; give the next one", null)
         if (itemIds == null) {
             nextRound = null
             return
@@ -343,6 +347,8 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
             queueLength = p.mediaItemCount.toLong(),
             format = audioFormat(p),
             errorMessage = p.playerError?.let { "${it.errorCodeName}: ${it.message}" },
+            // Not applied here yet (phase 4 contract stub): the Dart player's interim skip acts.
+            skipsUnplayable = false,
             startCount = startCount,
             round = 0,
             repeatMode = repeatMode,

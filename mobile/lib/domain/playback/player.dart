@@ -58,11 +58,17 @@ abstract interface class Player {
   /// ahead of the wrap: [order] lists every index of the current queue once,
   /// the first opening the round. At the wrap the queue takes that order.
   /// Null wraps in the same order (shuffle off). Any queue change drops it:
-  /// give it again after one.
-  Future<void> setNextRound(List<int>? order);
+  /// give it again after one, and after every change of
+  /// [PlayerState.round].
+  ///
+  /// True when the engine took it for the wrap out of the current round;
+  /// false when that wrap already happened (give the following round's
+  /// order once [PlayerState.round] has moved). Throws [ArgumentError] if
+  /// [order] is not a permutation of the queue's indexes.
+  Future<bool> setNextRound(List<int>? order);
 
   /// Gapless on (the default) or off. Off still moves on by itself, with an
-  /// ordinary stop and start between tracks.
+  /// ordinary stop and start between tracks. Shown in [PlayerState.gapless].
   Future<void> setGapless(bool on);
 
   /// Takes over the queue the engine is already playing (one the Android
@@ -81,8 +87,10 @@ abstract interface class Player {
 
   Future<void> skipToNext();
 
-  /// Restarts the track after its first three seconds, otherwise goes to the
-  /// previous track (the spec's skip-back rule).
+  /// The skip-back rule (`pq_prev`): from 4.0 s into the track (whole
+  /// seconds played > 3) it restarts the track, before that it goes to the
+  /// previous one; on the first entry it restarts and never wraps, even
+  /// under repeat all.
   Future<void> skipToPrevious();
 
   /// What the lock screen and notification show now.

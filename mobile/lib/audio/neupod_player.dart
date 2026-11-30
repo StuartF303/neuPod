@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_edits.dart';
@@ -59,8 +60,16 @@ class NeupodPlayer implements Player {
   /// for the same order.
   List<String>? _nextRound;
 
+  /// Counts this player's own queue edits (setQueue, insert, removeAt,
+  /// move, clear, adoptQueue). A read-back of the engine's queue taken
+  /// before the latest edit is out of date and is not applied.
+  int _edits = 0;
+
   /// A read-back of the engine's queue is in flight.
   bool _reconciling = false;
+
+  /// Another read-back was asked for while one was in flight.
+  bool _reconcileAgain = false;
 
   /// When [_state] was taken, on [_clock]; the base of [currentPosition].
   Duration _stateTakenAt = Duration.zero;
@@ -108,6 +117,7 @@ class NeupodPlayer implements Player {
     if (items.isNotEmpty) RangeError.checkValidIndex(startIndex, items);
     final queueId = _newQueueId();
     _queueId = queueId;
+    _edits++;
     _nextEntry = 0;
     _round = 0;
     _nextRound = null;
@@ -147,6 +157,7 @@ class NeupodPlayer implements Player {
     RangeError.checkValueInInterval(index, 0, queue.length, 'index');
     final ids = _newEntryIds(items.length);
     _entryIds = insertedAt(_entryIds, index, ids);
+    _edits++;
     _nextRound = null;
     final wasEmpty = _state.current == null;
     final current = indexAfterInsert(_state.index, index, items.length);
@@ -168,6 +179,7 @@ class NeupodPlayer implements Player {
     final queue = _state.queue;
     RangeError.checkValidIndex(index, queue);
     _entryIds = removedAt(_entryIds, index);
+    _edits++;
     _nextRound = null;
     final rest = removedAt(queue, index);
     _publish(
@@ -186,6 +198,7 @@ class NeupodPlayer implements Player {
     RangeError.checkValidIndex(to, queue, 'to');
     if (from == to) return;
     _entryIds = moved(_entryIds, from, to);
+    _edits++;
     _nextRound = null;
     _publish(
       _state.copyWith(
@@ -201,6 +214,7 @@ class NeupodPlayer implements Player {
     // The engine's queue id becomes null, and so does ours: its events
     // about the emptied queue are then this player's own.
     _queueId = null;
+    _edits++;
     _entryIds = const [];
     _nextEntry = 0;
     _round = 0;
@@ -230,28 +244,45 @@ class NeupodPlayer implements Player {
   }
 
   @override
-  Future<void> setNextRound(List<int>? order) async {
-    if (order == null) {
-      _nextRound = null;
-      return _audio.setNextRound(null);
+  Future<bool> setNextRound(List<int>? order) async {
+    List<String>? ids;
+    if (order != null) {
+      final n = _entryIds.length;
+      final seen = <int>{};
+      if (order.length != n ||
+          !order.every((i) => i >= 0 && i < n && seen.add(i))) {
+        throw ArgumentError.value(
+          order,
+          'order',
+          'must list every index of the queue (0 to ${n - 1}) once',
+        );
+      }
+      ids = List.unmodifiable([for (final i in order) _entryIds[i]]);
     }
-    final n = _entryIds.length;
-    final seen = <int>{};
-    if (order.length != n ||
-        !order.every((i) => i >= 0 && i < n && seen.add(i))) {
-      throw ArgumentError.value(
-        order,
-        'order',
-        'must list every index of the queue (0 to ${n - 1}) once',
-      );
+    final round = _round;
+    final edits = _edits;
+    // Not the mirror's next round until the engine has taken it.
+    _nextRound = null;
+    try {
+      await _audio.setNextRound(round, ids);
+    } on PlatformException catch (e) {
+      // The wrap it was meant for has happened: the round moved on.
+      if (e.code == 'stale-round') return false;
+      rethrow;
     }
-    final ids = [for (final i in order) _entryIds[i]];
+    // Taken; unless the round or the queue changed while the call was in
+    // flight (the engine then dropped it, or used it at the wrap, which the
+    // read-back after a wrap sorts out).
+    if (_round != round || _edits != edits) return _round == round;
     _nextRound = ids;
-    await _audio.setNextRound(ids);
+    return true;
   }
 
   @override
-  Future<void> setGapless(bool on) => _audio.setGapless(on);
+  Future<void> setGapless(bool on) async {
+    _publish(_state.copyWith(gapless: on));
+    await _audio.setGapless(on);
+  }
 
   @override
   Future<bool> adoptQueue() async {
@@ -259,8 +290,17 @@ class NeupodPlayer implements Player {
     final queueId = q.queueId;
     if (queueId == null || q.items.isEmpty) return false;
     _queueId = queueId;
+    _edits++;
     _skippedAfterError = null;
     _applyEngineQueue(q);
+    // A next round the earlier player handed over is not known here: drop
+    // it, so the engine's plan and the mirror agree (the queue controller
+    // gives a new one).
+    try {
+      await _audio.setNextRound(q.round, null);
+    } on PlatformException {
+      // The round moved on meanwhile; the event and its read-back follow.
+    }
     // The transport (status, position, format) comes with the snapshot.
     _onEvent(await _audio.getState());
     return true;
@@ -323,6 +363,9 @@ class NeupodPlayer implements Player {
         (event.queueId != null || event.queueLength == 0);
     final wrapped = ours && event.round != _round;
     final reordered = wrapped ? _wrapped(event) : null;
+    // After every wrap the queue is read back once: an order handed over
+    // just before the wrap may or may not have been used for it.
+    if (wrapped) unawaited(_reconcile());
     // Engine-wide, whoever's queue it is.
     final engine = _state.copyWith(
       repeatMode: _repeat(event.repeatMode),
@@ -401,26 +444,49 @@ class NeupodPlayer implements Player {
     if (index < _entryIds.length && _entryIds[index] == id) return index;
     final found = exact ? -1 : _entryIds.indexOf(id);
     if (found >= 0) return found;
+    // Not in the mirror: keep the index shown until the read-back says.
     unawaited(_reconcile());
-    return index;
+    return _state.index;
   }
 
-  /// Reads the engine's queue back and makes the mirror match it.
+  /// Reads the engine's queue back and makes the mirror match it. A
+  /// read-back taken before one of this player's own edits is out of date
+  /// (the engine may not have had the edit yet), so it is dropped and taken
+  /// again; one asked for while another is in flight runs after it.
   Future<void> _reconcile() async {
-    if (_reconciling) return;
+    if (_reconciling) {
+      _reconcileAgain = true;
+      return;
+    }
     _reconciling = true;
     try {
-      final q = await _audio.getQueue();
-      if (_states.isClosed || q.queueId != _queueId || _queueId == null) {
-        return;
+      for (var attempt = 0; attempt < _maxReadBacks; attempt++) {
+        _reconcileAgain = false;
+        final edits = _edits;
+        final queueId = _queueId;
+        if (queueId == null) return;
+        final EngineQueue q;
+        try {
+          q = await _audio.getQueue();
+        } on Object {
+          return; // The next event that needs it asks again.
+        }
+        if (_states.isClosed || _queueId != queueId) return;
+        // Taken before an edit of ours: out of date, take it again.
+        if (_edits != edits) continue;
+        // The engine holds another queue (one set after it, or none): the
+        // events about it are not this player's.
+        if (q.queueId != queueId) return;
+        _applyEngineQueue(q);
+        if (!_reconcileAgain) return;
       }
-      _applyEngineQueue(q);
-    } on Object {
-      // The next event tries again.
     } finally {
       _reconciling = false;
     }
   }
+
+  /// Read-backs in a row before giving up until the next event asks.
+  static const _maxReadBacks = 8;
 
   /// Makes the mirror the engine's queue [q]: entries this player knows
   /// keep their [QueueItem]; others are rebuilt from the engine's items.
@@ -443,6 +509,7 @@ class NeupodPlayer implements Player {
         index: () => q.index,
         repeatMode: _repeat(q.repeatMode),
         round: q.round,
+        gapless: q.gapless,
       ),
     );
   }
@@ -462,8 +529,13 @@ class NeupodPlayer implements Player {
   /// An unplayable file never stops the queue (spec, Formats): go on to the
   /// next entry, once per failed entry, and only if the queue is still the
   /// one that failed when the skip is sent.
+  ///
+  /// Only for an engine that does not apply the rule itself
+  /// ([EngineEvent.skipsUnplayable]); one that does skips (or keeps the
+  /// error) by the firmware's rule, and this never acts.
   void _skipIfUnplayable(EngineEvent event) {
     final index = event.index;
+    if (event.skipsUnplayable) return;
     if (event.errorMessage == null || index == null) return;
     final entry = '${event.queueId}/${event.itemId}';
     if (_skippedAfterError == entry) return;

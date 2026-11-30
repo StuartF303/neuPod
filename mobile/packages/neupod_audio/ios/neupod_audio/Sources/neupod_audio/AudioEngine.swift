@@ -266,10 +266,15 @@ final class AudioEngine {
 
   func setGapless(_ on: Bool) { gapless = on }
 
-  enum RoundError: Error { case notThisQueue }
+  /// `PLAY_QUEUE_RESTART_S` (app/include/play_queue.h).
+  static let restartAfterWholeSeconds: Int64 = 3
 
-  /// Keeps the next round's order: exactly the queue's entry ids, each once.
-  func setNextRound(_ ids: [String]?) throws {
+  enum RoundError: Error { case notThisQueue, stale }
+
+  /// Keeps the next round's order: exactly the queue's entry ids, each once,
+  /// for the wrap out of round [afterRound] only.
+  func setNextRound(afterRound: Int, _ ids: [String]?) throws {
+    guard afterRound == round else { throw RoundError.stale }
     guard let ids else {
       nextRound = nil
       return
@@ -328,13 +333,15 @@ final class AudioEngine {
     load(index + 1, positionMs: 0)
   }
 
-  /// The skip-back rule: after three seconds restart the track, otherwise go
-  /// to the previous one (the first track restarts).
+  /// The skip-back rule, the firmware's `pq_prev`: whole seconds played
+  /// count, so from 4.0 s (floor(position s) > 3) restart the track,
+  /// otherwise go to the previous one. The first track restarts, and never
+  /// wraps to the last, even under repeat all.
   func skipToPrevious() {
     guard let index else { return }
     // A restart is a new start too (the firmware's begin_track "restart").
     startCount += 1
-    if positionMs > 3000 || index == 0 {
+    if positionMs / 1000 > Self.restartAfterWholeSeconds || index == 0 {
       load(index, positionMs: 0)
     } else {
       load(index - 1, positionMs: 0)
