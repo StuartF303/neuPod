@@ -117,6 +117,36 @@ class _Allowed {
 /// download request. Nothing else.
 const _allowed = <_Allowed>[
   _Allowed(
+    'lib/data/playback/library_scan_marker.dart',
+    'await file.parent.create(recursive: true);',
+    "the library database's own folder in the app's data directory, never a music folder",
+  ),
+  _Allowed(
+    'lib/data/playback/library_scan_marker.dart',
+    "await file.writeAsString('1', flush: true);",
+    'the library_scanned mark beside the library database, never a music file',
+  ),
+  _Allowed(
+    'lib/data/playback/file_resume_store.dart',
+    'if (await file.exists()) await file.delete();',
+    "the resume record's own files (resume_*.json) in the app's settings folder, never a music file",
+  ),
+  _Allowed(
+    'lib/data/playback/file_resume_store.dart',
+    'await file.parent.create(recursive: true);',
+    "the settings folder (settings/) in the app's data directory, never a music folder",
+  ),
+  _Allowed(
+    'lib/data/playback/file_resume_store.dart',
+    'await temp.writeAsString(text, flush: true);',
+    "the resume record is written to a temp file beside it in the app's own settings folder",
+  ),
+  _Allowed(
+    'lib/data/playback/file_resume_store.dart',
+    'await temp.rename(file.path);',
+    'the same temp file, moved over its resume_*.json in the same folder (atomic write)',
+  ),
+  _Allowed(
     'lib/data/settings/file_settings_store.dart',
     'await file.parent.create(recursive: true);',
     "the settings file's own folder (settings/) in the app's data directory, never a music folder",
