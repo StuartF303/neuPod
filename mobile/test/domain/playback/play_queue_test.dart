@@ -267,6 +267,25 @@ void main() {
       expect(s.seek(to, const Duration(minutes: 3)), isA<SeekRefused>());
     });
 
+    test('a seek with no queue is refused, even to the end', () {
+      const len = Duration(minutes: 3);
+      final fresh = QueueSession();
+      expect(fresh.seek(Duration.zero, len), isA<SeekRefused>());
+      expect(fresh.seek(len, len), isA<SeekRefused>());
+      final ended = QueueSession()
+        ..playList(
+          1,
+          0,
+          shuffle: ShuffleMode.off,
+          repeat: RepeatMode.off,
+          entropy: 1,
+        )
+        ..started();
+      expect(ended.next(), isA<EndOfQueue>());
+      expect(ended.seek(len, len), isA<SeekRefused>());
+      expect(ended.queue.isEmpty, isTrue);
+    });
+
     test('Previous with a negative time counts it as 0', () {
       final s = QueueSession()
         ..playList(

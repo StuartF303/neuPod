@@ -64,7 +64,8 @@ jobs:
           #   - scripts/app and the audio fixtures count because android-integration runs the folder-access script and
           #     picker driver and pushes these audio fixtures.
           #   - the firmware sources the vector checks compile: the play queue ("Queue vectors match the firmware") and
-          #     the play tracker, ratings and plays stores ("Play count vectors match the firmware").
+          #     the play tracker, ratings and plays stores ("Play count vectors match the firmware"), and the headers
+          #     those and the vector programs include.
           paths=(
             "mobile/"
             ".github/workflows/app.yml"
@@ -72,12 +73,16 @@ jobs:
             "tests/assets/audio/"
             "app/runtime/play_queue.c"
             "app/include/play_queue.h"
+            "app/include/storage_service.h"
             "app/runtime/play_tracker.c"
             "app/include/play_tracker.h"
             "app/settings/ratings_store.c"
             "app/include/ratings_store.h"
             "app/settings/plays_store.c"
             "app/include/plays_store.h"
+            "hal/include/hal_storage.h"
+            "app/include/nfs.h"
+            "app/include/settings_store.h"
           )
           app=false
           update_goldens=false

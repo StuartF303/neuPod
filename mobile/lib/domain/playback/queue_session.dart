@@ -288,16 +288,21 @@ final class QueueSession {
 
   /// `player_seek`: a seek to [to] in a track of [length] (null or zero: not
   /// known). First [service] (a skip it starts wins, and the seek is
-  /// dropped). The seek is refused ([SeekRefused]) while a failed song shows,
-  /// when [seekable] is false (the track cannot seek) or the length is not
-  /// known; to or past the end it is the end of the track ([trackEnded]);
-  /// otherwise [SeekWithinTrack], the queue does not move (the engine seeks).
-  /// The controller calls this only while a track is playing or paused (or
-  /// a seek is still opening), as `player_seek` checks.
+  /// dropped). The seek is refused ([SeekRefused]) with no queue (the
+  /// firmware has no file source then), while a failed song shows, when
+  /// [seekable] is false (the track cannot seek) or the length is not known;
+  /// to or past the end it is the end of the track ([trackEnded]); otherwise
+  /// [SeekWithinTrack], the queue does not move (the engine seeks). The
+  /// controller calls this only while a track is playing or paused (or a
+  /// seek is still opening), as `player_seek` checks.
   QueueStep seek(Duration to, Duration? length, {bool seekable = true}) {
     final skip = service();
     if (skip != null) return skip;
-    if (_failed || !seekable || length == null || length <= Duration.zero) {
+    if (queue.isEmpty ||
+        _failed ||
+        !seekable ||
+        length == null ||
+        length <= Duration.zero) {
       return const SeekRefused();
     }
     return to >= length ? trackEnded() : SeekWithinTrack(to);
