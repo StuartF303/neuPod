@@ -61,15 +61,12 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       queueLength: Int64(engine.items.count),
       format: engine.format,
       errorMessage: engine.errorMessage,
-      // Phase 4 contract stub: the skip rule is not applied here yet; the
-      // Dart player's interim skip acts.
-      skipsUnplayable: false,
+      // The engine skips unplayable entries itself (AudioEngine.load).
+      skipsUnplayable: true,
       startCount: Int64(engine.startCount),
       round: Int64(engine.round),
       repeatMode: engine.repeatMode,
-      // Phase 4 contract stub: the route and the achieved rate are not
-      // reported yet (README, "Phase 4 contract").
-      output: EngineOutput(route: .unknown))
+      output: engine.output)
   }
 
   // MARK: - AudioHostApi
@@ -154,13 +151,19 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
   // MARK: - PCM capture (debug builds only)
 
   #if DEBUG
-    // Phase 4 contract stub: the iOS engine package adds the capture (a tap
-    // on the player node, in its own `#if DEBUG` file) and answers here.
+    // A tap on the player node (PcmCapture.swift).
+    @MainActor
     func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
-      throw PigeonError(code: "unimplemented", message: "PCM capture is not built yet", details: nil)
+      do {
+        try engine.startPcmCapture(path: path, maxDurationMs: maxDurationMs)
+      } catch {
+        throw PigeonError(
+          code: "capture-failed", message: error.localizedDescription, details: nil)
+      }
     }
 
-    func stopPcmCapture() async throws -> PcmCapture? { nil }
+    @MainActor
+    func stopPcmCapture() async throws -> PcmCapture? { engine.stopPcmCapture() }
   #else
     func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
       throw PigeonError(code: "unavailable", message: "PCM capture is debug-only", details: nil)

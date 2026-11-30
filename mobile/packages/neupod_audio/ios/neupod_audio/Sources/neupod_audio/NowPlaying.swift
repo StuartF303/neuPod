@@ -47,7 +47,10 @@ final class NowPlaying {
     }
     if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
     center.nowPlayingInfo = info
-    commands.nextTrackCommand.isEnabled = index + 1 < engine.items.count
+    // On the last entry Next wraps under repeat all (and would only stop
+    // otherwise, which the lock screen does not offer).
+    commands.nextTrackCommand.isEnabled =
+      index + 1 < engine.items.count || engine.repeatMode == .all
     commands.previousTrackCommand.isEnabled = true
     commands.changePlaybackPositionCommand.isEnabled = engine.durationMs != nil
   }

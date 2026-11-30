@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// The iOS engine's own phase 4 checks (AudioEngine.swift, the package
+// README "iOS engine package: fill in"), on the simulator: the joins the
+// engine pre-schedules (repeat one's restart, repeat all's wrap into the
+// next round) are sample-exact in the PCM capture, a mode change lets a
+// failed entry the queue reached be skipped (the firmware's service()
+// poll), and the output is reported with the achieved rate. The
+// platform-neutral rules are in the other playback tests. Runs on iOS only.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:neupod/audio/test_media.dart';
+import 'package:neupod_audio/neupod_audio.dart';
+
+const _timeout = Duration(seconds: 30);
+const _rate = 44100;
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  if (!Platform.isIOS) {
+    test('iOS engine checks', () {}, skip: 'iOS only');
+    return;
+  }
+
+  // As in playback_test.dart: under `xcodebuild test` iOS turns
+  // accessibility on moments after launch; wait for it.
+  setUpAll(() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!binding.platformDispatcher.semanticsEnabled &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  });
+
+  final audio = NeupodAudio();
+
+  Future<void> reset() async {
+    await audio.stopPcmCapture();
+    await audio.clear();
+    await audio.setRepeatMode(EngineRepeatMode.off);
+    await audio.setGapless(true);
+  }
+
+  setUp(reset);
+  tearDownAll(reset);
+
+  Future<EngineEvent> reaches(
+    String queueId,
+    bool Function(EngineEvent e) test, {
+    required String reason,
+  }) async {
+    final found = Completer<EngineEvent>();
+    EngineEvent? last;
+    void check(EngineEvent e) {
+      if (e.queueId != queueId) return;
+      last = e;
+      if (test(e) && !found.isCompleted) found.complete(e);
+    }
+
+    final sub = audio.events.listen(check);
+    try {
+      check(await audio.getState());
+      return await found.future.timeout(
+        _timeout,
+        onTimeout: () => throw TimeoutException(
+          '$reason not reached; last: index ${last?.index}, '
+          'status ${last?.status}, round ${last?.round}, '
+          'start ${last?.startCount}, error ${last?.errorMessage}',
+        ),
+      );
+    } finally {
+      await sub.cancel();
+    }
+  }
+
+  Future<String> capturePath(String name) async {
+    final file = File(
+      '${Directory.systemTemp.path}/neupod_ios_engine/$name.wav',
+    );
+    await file.parent.create(recursive: true);
+    if (file.existsSync()) file.deleteSync();
+    return file.path;
+  }
+
+  testWidgets('repeat one restarts a FLAC gaplessly, sample for sample', (
+    tester,
+  ) async {
+    final flac = await const TestMedia().flacItem();
+    const q = 'ios-repeat-one';
+    await audio.setRepeatMode(EngineRepeatMode.one);
+    final path = await capturePath(q);
+    await audio.startPcmCapture(path, maxDuration: const Duration(seconds: 10));
+    PcmCapture? cap;
+    try {
+      await audio.setQueue(q, [EngineItem(id: '$q:0', uri: flac.uri)]);
+      final first = await reaches(
+        q,
+        (e) => e.status == EngineStatus.ready,
+        reason: 'ready',
+      );
+      await audio.play();
+      // Two restarts: three plays of the entry back to back.
+      final again = await reaches(
+        q,
+        (e) => e.startCount >= first.startCount + 2,
+        reason: 'two repeat-one restarts',
+      );
+      expect(again.index, 0);
+      expect(again.round, 0);
+      // Let the third play reach the capture.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    } finally {
+      cap = await audio.stopPcmCapture();
+    }
+    expect(cap, isNotNull);
+    final marks = cap!.marks.where((m) => m.itemId == '$q:0').toList();
+    // ignore: avoid_print
+    print(
+      'IOS repeat-one capture: ${cap.sampleRate} Hz ${cap.channelCount} ch '
+      '${cap.bitsPerSample}-bit float ${cap.isFloat}, ${cap.frameCount} '
+      'frames, marks ${marks.map((m) => m.frame)}',
+    );
+    expect(cap.isFloat, isTrue);
+    expect(cap.bitsPerSample, 32);
+    expect(cap.sampleRate, _rate);
+    expect(marks.length, greaterThanOrEqualTo(3));
+    final length = marks[1].frame - marks[0].frame;
+    expect(length, greaterThan(0));
+    expect(
+      marks[2].frame - marks[1].frame,
+      length,
+      reason: 'each repeat starts right where the last one ended',
+    );
+    final wav = await _FloatWav.read(path);
+    expect(wav.frames, cap.frameCount);
+    // The second play is the first again, exactly: no frame lost or added
+    // at the join.
+    var worst = 0.0;
+    for (var i = 0; i < length; i++) {
+      for (var c = 0; c < wav.channels; c++) {
+        final d =
+            (wav.at(marks[0].frame + i, c) - wav.at(marks[1].frame + i, c))
+                .abs();
+        if (d > worst) worst = d;
+      }
+    }
+    expect(worst, 0.0, reason: 'the repeat matches the first play exactly');
+  });
+
+  testWidgets('repeat all wraps into the next round gaplessly', (tester) async {
+    const la = 17640; // 0.4 s
+    const lb = 13230; // 0.3 s
+    final a = await _noiseWav('wrap_a', 0, la);
+    final b = await _noiseWav('wrap_b', la, lb);
+    const q = 'ios-wrap';
+    await audio.setRepeatMode(EngineRepeatMode.all);
+    final path = await capturePath(q);
+    await audio.startPcmCapture(path, maxDuration: const Duration(seconds: 10));
+    PcmCapture? cap;
+    try {
+      await audio.setQueue(q, [
+        EngineItem(id: '$q:a', uri: a),
+        EngineItem(id: '$q:b', uri: b),
+      ]);
+      await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
+      // The next round opens with b: b plays twice in a row across the wrap.
+      await audio.setNextRound(0, ['$q:b', '$q:a']);
+      await audio.play();
+      final wrapped = await reaches(
+        q,
+        (e) => e.round == 1 && e.index == 1,
+        reason: 'the wrap, then a in the new round',
+      );
+      expect(wrapped.itemId, '$q:a');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    } finally {
+      cap = await audio.stopPcmCapture();
+    }
+    final queue = await audio.getQueue();
+    expect(queue.items.map((i) => i.id), ['$q:b', '$q:a']);
+    final marks = cap!.marks.map((m) => '${m.itemId}@${m.frame}').toList();
+    // ignore: avoid_print
+    print('IOS wrap capture marks: $marks');
+    expect(cap.marks.length, greaterThanOrEqualTo(4));
+    final m = cap.marks;
+    expect(m.take(4).map((x) => x.itemId), ['$q:a', '$q:b', '$q:b', '$q:a']);
+    expect(m[1].frame - m[0].frame, la, reason: 'a, then b with no gap');
+    expect(m[2].frame - m[1].frame, lb, reason: 'the wrap joins with no gap');
+    expect(m[3].frame - m[2].frame, lb);
+    final wav = await _FloatWav.read(path);
+    // Every frame from a's mark on is the source: a, b, b, a.
+    final expected = [
+      for (var i = 0; i < la; i++) _noise(i),
+      for (var r = 0; r < 2; r++)
+        for (var i = 0; i < lb; i++) _noise(la + i),
+      for (var i = 0; i < 1000; i++) _noise(i),
+    ];
+    var firstBad = -1;
+    for (var i = 0; i < expected.length; i++) {
+      if (wav.at(m[0].frame + i, 0) != expected[i] / 32768) {
+        firstBad = i;
+        break;
+      }
+    }
+    expect(firstBad, -1, reason: 'the capture is the source, frame for frame');
+  });
+
+  testWidgets('repeat all set on a failed entry the queue reached skips it', (
+    tester,
+  ) async {
+    final good = await _noiseWav('fail_good', 0, 8820);
+    final bad = await _damaged('fail_bad');
+    const q = 'ios-mode-skip';
+    await audio.setQueue(q, [
+      EngineItem(id: '$q:0', uri: good),
+      EngineItem(id: '$q:1', uri: bad),
+    ]);
+    final state = await audio.getState();
+    expect(state.skipsUnplayable, isTrue);
+    await audio.play();
+    // Repeat off and nothing after it: the failed entry stays failed.
+    final failed = await reaches(
+      q,
+      (e) => e.index == 1 && e.errorMessage != null,
+      reason: 'the error on the last entry',
+    );
+    expect(failed.round, 0);
+    // Now it may wrap: the firmware's next poll would skip it.
+    await audio.setRepeatMode(EngineRepeatMode.all);
+    final skipped = await reaches(
+      q,
+      (e) => e.round == 1 && e.index == 0 && e.errorMessage == null,
+      reason: 'skipped by the wrap',
+    );
+    expect(skipped.startCount, greaterThan(failed.startCount));
+  });
+
+  testWidgets('the output names the route and the achieved rate', (
+    tester,
+  ) async {
+    final tone = await _noiseWav('route', 0, _rate * 2);
+    const q = 'ios-output';
+    await audio.setQueue(q, [EngineItem(id: '$q:0', uri: tone)]);
+    await audio.play();
+    final playing = await reaches(q, (e) => e.isPlaying, reason: 'playing');
+    final out = playing.output;
+    // ignore: avoid_print
+    print(
+      'IOS output: route ${out.route.name}, name ${out.name}, '
+      'rate ${out.sampleRate}, depth ${out.bitDepth}',
+    );
+    expect(out.route, isNot(EngineRoute.unknown));
+    expect(out.name, isNotNull);
+    expect(out.sampleRate, isNotNull);
+    expect(out.sampleRate, greaterThan(0));
+    expect(out.bitDepth, isNull, reason: 'iOS does not report the depth');
+    await audio.pause();
+  });
+}
+
+/// The test signal: deterministic noise, never periodic, so a frame lost or
+/// added anywhere shows. Sample [i] of the whole signal, 16-bit.
+int _noise(int i) {
+  final x = (i * 2654435761) & 0xffffffff;
+  return ((x >> 16) & 0x0fff) - 0x800;
+}
+
+/// A mono 16-bit 44.1 kHz WAV holding frames [from] .. [from] + [frames] of
+/// [_noise]; its file URI.
+Future<String> _noiseWav(String name, int from, int frames) async {
+  final bytes = ByteData(44 + frames * 2);
+  void ascii(int at, String s) {
+    for (var i = 0; i < s.length; i++) {
+      bytes.setUint8(at + i, s.codeUnitAt(i));
+    }
+  }
+
+  ascii(0, 'RIFF');
+  bytes.setUint32(4, 36 + frames * 2, Endian.little);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  bytes
+    ..setUint32(16, 16, Endian.little)
+    ..setUint16(20, 1, Endian.little)
+    ..setUint16(22, 1, Endian.little)
+    ..setUint32(24, _rate, Endian.little)
+    ..setUint32(28, _rate * 2, Endian.little)
+    ..setUint16(32, 2, Endian.little)
+    ..setUint16(34, 16, Endian.little);
+  ascii(36, 'data');
+  bytes.setUint32(40, frames * 2, Endian.little);
+  for (var i = 0; i < frames; i++) {
+    bytes.setInt16(44 + i * 2, _noise(from + i), Endian.little);
+  }
+  final file = File('${Directory.systemTemp.path}/neupod_ios_engine/$name.wav');
+  await file.parent.create(recursive: true);
+  await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
+  return file.uri.toString();
+}
+
+/// A file no decoder opens: a FLAC marker and then nothing a decoder reads.
+Future<String> _damaged(String name) async {
+  final file = File(
+    '${Directory.systemTemp.path}/neupod_ios_engine/$name.flac',
+  );
+  await file.parent.create(recursive: true);
+  await file.writeAsBytes([
+    ...'fLaC'.codeUnits,
+    for (var i = 0; i < 4096; i++) (i * 37 + 11) & 0xff,
+  ], flush: true);
+  return file.uri.toString();
+}
+
+/// The capture: a canonical WAV of 32-bit IEEE float samples.
+class _FloatWav {
+  _FloatWav(this.channels, this.samples);
+
+  final int channels;
+  final Float32List samples;
+
+  int get frames => samples.length ~/ channels;
+
+  double at(int frame, int channel) => samples[frame * channels + channel];
+
+  static Future<_FloatWav> read(String path) async {
+    final raw = await File(path).readAsBytes();
+    final data = ByteData.sublistView(raw);
+    expect(String.fromCharCodes(raw.sublist(0, 4)), 'RIFF');
+    var at = 12;
+    var channels = 0;
+    while (at + 8 <= raw.length) {
+      final id = String.fromCharCodes(raw.sublist(at, at + 4));
+      final size = data.getUint32(at + 4, Endian.little);
+      if (id == 'fmt ') {
+        expect(data.getUint16(at + 8, Endian.little), 3, reason: 'IEEE float');
+        channels = data.getUint16(at + 10, Endian.little);
+      } else if (id == 'data') {
+        final count = size ~/ 4;
+        final out = Float32List(count);
+        for (var i = 0; i < count; i++) {
+          out[i] = data.getFloat32(at + 8 + i * 4, Endian.little);
+        }
+        return _FloatWav(channels, out);
+      }
+      at += 8 + size;
+    }
+    throw const FormatException('no data chunk');
+  }
+}

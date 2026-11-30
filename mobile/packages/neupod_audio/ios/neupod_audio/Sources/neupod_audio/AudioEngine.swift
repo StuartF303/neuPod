@@ -16,10 +16,15 @@ import QuartzCore
 /// decoders (owner decision 5, phase 4), a [TrackSource] of their own. Today
 /// such a file fails to open and is reported as unplayable.
 ///
-/// The phase 4 contract (decision 0014): repeat, gapless and the next
-/// round are stored and reported but not yet acted on, the route is
-/// reported as unknown, and the start count moves on every track start.
-/// What the engine package fills in is listed in the package README.
+/// The phase 4 contract (decision 0014, the package README): repeat one
+/// and repeat all (with the next round handed over by Dart) are applied
+/// here, gaplessly where the formats allow; gapless off moves on with an
+/// ordinary stop and start; Next on the last entry with repeat off stops
+/// (idle, the queue kept); an entry the queue reached by itself that cannot
+/// be opened is skipped with the firmware's rule (`service()` in
+/// app/runtime/player.c); the output route and the achieved rate are
+/// reported (RouteMonitor.swift); debug builds can capture the node's PCM
+/// (PcmCapture.swift).
 ///
 /// All state is main-actor isolated; the node's completion callbacks hop back
 /// to the main actor and are matched by `generation` so callbacks from
@@ -35,15 +40,17 @@ final class AudioEngine {
   private(set) var errorMessage: String?
   private(set) var currentSource: TrackSource?
 
-  /// Repeat (EngineRepeatMode). Stored and reported; not yet applied.
+  /// Repeat (EngineRepeatMode), the firmware's rules: repeat one restarts
+  /// only an entry that ended by itself; repeat all wraps at the end.
   private(set) var repeatMode: EngineRepeatMode = .off
 
-  /// Gapless on or off. Stored; not yet applied (the next track is always
-  /// pre-scheduled when it can be).
+  /// Gapless on: what follows by itself is pre-scheduled on the node so
+  /// the join is sample-accurate. Off: it is loaded when the current entry
+  /// has finished (an ordinary stop and start).
   private(set) var gapless = true
 
   /// The entry ids of the next repeat-all round; nil for the same order.
-  /// Dropped by every queue change. Not yet applied (no wrap yet).
+  /// Dropped by every queue change, used up by the wrap.
   private(set) var nextRound: [String]?
 
   /// Repeat-all wraps of the current queue (EngineEvent.round).
@@ -60,23 +67,70 @@ final class AudioEngine {
   /// The id of the current queue entry (ids are unique within a queue).
   private var currentId: String?
 
+  /// How the current entry was reached: by itself (the end of a track, a
+  /// gapless or loaded advance, a wrap, a skip) rather than by a command
+  /// (setQueue, skipTo, Next, Previous, play, an edit). The firmware's
+  /// `g_auto`: only such an entry is skipped when it cannot be opened.
+  private var automatic = false
+
+  /// Unplayable entries skipped in a row (the firmware's `g_skips`): reset
+  /// when an entry opens, and by every command.
+  private var skips = 0
+
+  /// The current entry could not be opened, and nothing has opened since
+  /// (the firmware's PLAYER_ERROR state for it).
+  private var openFailed = false
+
+  /// The audio session is active (the achieved rate is reported only then).
+  private(set) var sessionActive = false
+
+  #if DEBUG
+    /// The PCM capture running, if any (PcmCapture.swift).
+    var recorder: PcmRecorder?
+  #endif
+
   private let engine = AVAudioEngine()
   private let node = AVAudioPlayerNode()
   private var connectedFormat: AVAudioFormat?
 
+  /// How a scheduled segment came to be.
+  private enum Kind: Equatable {
+    /// The current entry (loaded, or reached by a join).
+    case current
+    /// The next entry of the queue.
+    case advance
+    /// The same entry again, from its top (repeat one).
+    case restart
+    /// The first entry of the next repeat-all round.
+    case wrap
+  }
+
   /// A scheduled stretch of one file, in the node's timeline.
   private struct Segment {
+    let serial: Int
     let id: String
+    let kind: Kind
     let source: TrackSource
     let startFrame: AVAudioFramePosition
     let frameCount: AVAudioFrameCount
     let timelineStart: AVAudioFramePosition
   }
 
+  /// Where the queue goes from the current entry.
+  private enum Follow {
+    /// The same entry from its top (repeat one, pq_auto_next).
+    case restart
+    /// The entry at this index.
+    case next(Int)
+    /// A repeat-all wrap, opening with this entry id.
+    case wrap(String)
+  }
+
   /// The current segment first, then the pre-scheduled next one, if any.
   private var scheduled: [Segment] = []
   private var timelineEnd: AVAudioFramePosition = 0
   private var generation = 0
+  private var serials = 0
   /// Position reported while the node is not rendering (paused, loading).
   private var heldPositionMs: Int64 = 0
 
@@ -142,6 +196,9 @@ final class AudioEngine {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
     onChange = nil
+    #if DEBUG
+      _ = stopPcmCapture()
+    #endif
     flush()
     engine.stop()
     deactivateSession()
@@ -190,6 +247,28 @@ final class AudioEngine {
 
   var format: EngineFormat? { currentSource?.format }
 
+  /// Where the sound goes, and the rate the session achieved while active.
+  var output: EngineOutput { RouteMonitor.output(sessionActive: sessionActive) }
+
+  #if DEBUG
+    /// For the PCM capture (PcmCapture.swift): the node it taps, and the
+    /// segments scheduled after the current one.
+    var playerNode: AVAudioPlayerNode { node }
+
+    var pendingSegments: [(id: String, start: AVAudioFramePosition)] {
+      scheduled.dropFirst().map { ($0.id, $0.timelineStart) }
+    }
+
+    var engineRunning: Bool { engine.isRunning }
+
+    /// After a capture: stops the engine an end left running for it.
+    func stopEngineIfEnded() {
+      guard status == .ended, engine.isRunning else { return }
+      engine.stop()
+      deactivateSession()
+    }
+  #endif
+
   // MARK: - Queue
 
   func setQueue(_ newItems: [EngineItem], queueId: String, startIndex: Int, startPositionMs: Int64) {
@@ -204,7 +283,7 @@ final class AudioEngine {
     round = 0
     nextRound = nil
     startCount += 1
-    load(min(max(startIndex, 0), items.count - 1), positionMs: startPositionMs)
+    load(min(max(startIndex, 0), items.count - 1), positionMs: startPositionMs, automatic: false)
   }
 
   func insert(_ newItems: [EngineItem], at index: Int) {
@@ -212,7 +291,7 @@ final class AudioEngine {
     nextRound = nil
     if currentId == nil, !items.isEmpty {
       startCount += 1
-      load(0, positionMs: 0)
+      load(0, positionMs: 0, automatic: false)
     } else {
       queueChanged()
     }
@@ -227,7 +306,7 @@ final class AudioEngine {
     if removingCurrent, let oldIndex {
       if oldIndex < items.count {
         startCount += 1
-        load(oldIndex, positionMs: 0)
+        load(oldIndex, positionMs: 0, automatic: false)
       } else if let last = items.last {
         // The current track was the last: end on the new last track.
         currentId = last.id
@@ -256,15 +335,22 @@ final class AudioEngine {
     clearPlayback(status: .idle)
   }
 
-  // MARK: - Modes (phase 4 contract: stored, not yet applied)
+  // MARK: - Modes
 
+  /// Takes effect at once: what is pre-scheduled to follow is brought in
+  /// step, and an entry that failed after the queue reached it by itself
+  /// may now be skipped (repeat all), as the firmware's next poll would.
   func setRepeatMode(_ mode: EngineRepeatMode) {
     guard mode != repeatMode else { return }
     repeatMode = mode
-    notify()
+    queueChanged()
   }
 
-  func setGapless(_ on: Bool) { gapless = on }
+  func setGapless(_ on: Bool) {
+    guard on != gapless else { return }
+    gapless = on
+    queueChanged()
+  }
 
   /// `PLAY_QUEUE_RESTART_S` (app/include/play_queue.h).
   static let restartAfterWholeSeconds: Int64 = 3
@@ -277,12 +363,15 @@ final class AudioEngine {
     guard afterRound == round else { throw RoundError.stale }
     guard let ids else {
       nextRound = nil
+      queueChanged()
       return
     }
     guard ids.count == items.count, Set(ids) == Set(items.map(\.id)),
       Set(ids).count == ids.count
     else { throw RoundError.notThisQueue }
     nextRound = ids
+    // On the last entry under repeat all, the wrap's opener may change.
+    queueChanged()
   }
 
   // MARK: - Transport
@@ -292,9 +381,10 @@ final class AudioEngine {
     playWhenReady = true
     switch status {
     case .ended, .idle:
-      // After the end, play starts the last track again; after an error it retries.
+      // After the end, play starts the last track again; after an error it
+      // retries (a command: if it fails again, the error stays).
       startCount += 1
-      load(index, positionMs: status == .ended ? 0 : heldPositionMs)
+      load(index, positionMs: status == .ended ? 0 : heldPositionMs, automatic: false)
     case .ready where needsReload:
       // The engine was stopped under the node: reschedule from where it was.
       load(index, positionMs: heldPositionMs)
@@ -311,26 +401,37 @@ final class AudioEngine {
     heldPositionMs = positionMs
     playWhenReady = false
     anchorTime = nil
+    #if DEBUG
+      recorder?.pausing(node: node)
+    #endif
     node.pause()
     engine.pause()
     notify()
   }
 
   func seek(toMs positionMs: Int64) {
-    guard let index else { return }
+    // A failed entry refuses the seek, as `player_seek` does.
+    guard let index, !openFailed else { return }
     load(index, positionMs: positionMs)
   }
 
   func skip(to index: Int) {
     guard items.indices.contains(index) else { return }
     startCount += 1
-    load(index, positionMs: 0)
+    load(index, positionMs: 0, automatic: false)
   }
 
+  /// The firmware's `player_next` (pq_next): the next entry; on the last,
+  /// under repeat all the wrap, otherwise stop (idle, the queue and the
+  /// index kept, no error, the play intent dropped).
   func skipToNext() {
-    guard let index, index + 1 < items.count else { return }
+    guard let index else { return }
+    guard let follow = nextMove(from: index) else {
+      stopAtEnd()
+      return
+    }
     startCount += 1
-    load(index + 1, positionMs: 0)
+    load(take(follow), positionMs: 0, automatic: false)
   }
 
   /// The skip-back rule, the firmware's `pq_prev`: whole seconds played
@@ -342,40 +443,147 @@ final class AudioEngine {
     // A restart is a new start too (the firmware's begin_track "restart").
     startCount += 1
     if positionMs / 1000 > Self.restartAfterWholeSeconds || index == 0 {
-      load(index, positionMs: 0)
+      load(index, positionMs: 0, automatic: false)
     } else {
-      load(index - 1, positionMs: 0)
+      load(index - 1, positionMs: 0, automatic: false)
     }
+  }
+
+  // MARK: - Queue moves (play_queue.c)
+
+  /// Next's move from [index] (pq_next): the following entry, or under
+  /// repeat all the wrap; nil at the end.
+  private func nextMove(from index: Int) -> Follow? {
+    if index + 1 < items.count { return .next(index + 1) }
+    if repeatMode == .all, let first = nextRound?.first ?? items.first?.id {
+      return .wrap(first)
+    }
+    return nil
+  }
+
+  /// What follows when the current entry ends by itself (pq_auto_next):
+  /// repeat one restarts it, otherwise Next's move.
+  private func autoMove() -> Follow? {
+    guard let index else { return nil }
+    if repeatMode == .one { return .restart }
+    return nextMove(from: index)
+  }
+
+  /// The skip of an unplayable entry (`service()` in player.c): Next's
+  /// move, never repeat one's; without repeat all only while a later entry
+  /// follows, under repeat all at most the queue's length in a row.
+  private func skipMove() -> Follow? {
+    guard let index, !items.isEmpty else { return nil }
+    if repeatMode == .all {
+      return skips < items.count ? nextMove(from: index) : nil
+    }
+    return index + 1 < items.count ? .next(index + 1) : nil
+  }
+
+  private func entryId(_ follow: Follow) -> String? {
+    switch follow {
+    case .restart: return currentId
+    case .next(let i): return items[i].id
+    case .wrap(let id): return id
+    }
+  }
+
+  private func kind(_ follow: Follow) -> Kind {
+    switch follow {
+    case .restart: return .restart
+    case .next: return .advance
+    case .wrap: return .wrap
+    }
+  }
+
+  /// Makes the move and returns the index to start. A wrap reorders the
+  /// queue to the next round (if one was given), uses it up and counts the
+  /// round.
+  private func take(_ follow: Follow) -> Int {
+    switch follow {
+    case .restart: return index ?? 0
+    case .next(let i): return i
+    case .wrap:
+      if let order = nextRound {
+        var byId: [String: EngineItem] = [:]
+        for item in items { byId[item.id] = item }
+        let reordered = order.compactMap { byId[$0] }
+        if reordered.count == items.count { items = reordered }
+      }
+      nextRound = nil
+      round += 1
+      return 0
+    }
+  }
+
+  /// Next on the last entry with repeat off: the firmware's `go_idle`,
+  /// except that the engine keeps the queue and the index (Dart decides
+  /// what Now Playing shows).
+  private func stopAtEnd() {
+    flush()
+    engine.stop()
+    deactivateSession()
+    anchorTime = nil
+    needsReload = false
+    heldPositionMs = 0
+    errorMessage = nil
+    openFailed = false
+    playWhenReady = false
+    status = .idle
+    notify()
   }
 
   // MARK: - Scheduling
 
-  /// Opens items[index], schedules it from positionMs and pre-schedules the
-  /// next item, then renders if the user asked to play.
-  private func load(_ index: Int, positionMs: Int64) {
-    flush()
-    let item = items[index]
-    currentId = item.id
-    errorMessage = nil
-    needsReload = false
-    anchorTime = nil
-    heldPositionMs = max(positionMs, 0)
-    let source: TrackSource
-    do {
-      source = try open(item)
-    } catch {
-      currentSource = nil
-      status = .idle
-      errorMessage = error.localizedDescription
-      notify()
-      return
+  /// Opens items[index], schedules it from positionMs and pre-schedules
+  /// what follows, then renders if the user asked to play. [automatic] says
+  /// how the entry was reached (nil: as the current one was, for a seek or
+  /// a reschedule). An entry reached by itself that cannot be opened is
+  /// skipped with [skipMove], each skip counting a start; one reached by a
+  /// command stays failed, with the error.
+  private func load(_ index: Int, positionMs: Int64, automatic: Bool? = nil) {
+    if let automatic {
+      self.automatic = automatic
+      if !automatic { skips = 0 }
     }
+    var index = index
+    var positionMs = positionMs
+    var opened: TrackSource?
+    while opened == nil {
+      flush()
+      let item = items[index]
+      currentId = item.id
+      errorMessage = nil
+      needsReload = false
+      anchorTime = nil
+      heldPositionMs = max(positionMs, 0)
+      do {
+        opened = try open(item)
+      } catch {
+        currentSource = nil
+        if self.automatic, let follow = skipMove() {
+          skips += 1
+          startCount += 1
+          index = take(follow)
+          positionMs = 0
+          continue
+        }
+        openFailed = true
+        status = .idle
+        errorMessage = error.localizedDescription
+        notify()
+        return
+      }
+    }
+    guard let source = opened else { return }
+    openFailed = false
+    skips = 0
     currentSource = source
     connect(source.processingFormat)
     let rate = source.processingFormat.sampleRate
     let start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), source.length)
     heldPositionMs = Int64(Double(start) * 1000 / rate)
-    schedule(id: item.id, source: source, from: start)
+    schedule(id: items[index].id, kind: .current, source: source, from: start)
     scheduleNext()
     status = .ready
     if playWhenReady { startRendering() }
@@ -397,76 +605,120 @@ final class AudioEngine {
     return try TrackSources.open(url)
   }
 
-  private func schedule(id: String, source: TrackSource, from start: AVAudioFramePosition) {
+  private func schedule(
+    id: String, kind: Kind, source: TrackSource, from start: AVAudioFramePosition
+  ) {
     let count = AVAudioFrameCount(clamping: max(source.length - start, 0))
+    serials += 1
+    let serial = serials
     let segment = Segment(
-      id: id, source: source, startFrame: start, frameCount: count, timelineStart: timelineEnd)
+      serial: serial, id: id, kind: kind, source: source, startFrame: start, frameCount: count,
+      timelineStart: timelineEnd)
     timelineEnd += AVAudioFramePosition(count)
     scheduled.append(segment)
+    #if DEBUG
+      recorder?.scheduled(id: id, timelineStart: segment.timelineStart)
+    #endif
     let generation = self.generation
     if count == 0 {
       // Seeked to the very end: finish at once, on the next turn of the run loop.
       DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated { self?.segmentFinished(generation: generation, id: id) }
+        MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
       }
       return
     }
     source.schedule(on: node, from: start, frameCount: count) { [weak self] in
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.segmentFinished(generation: generation, id: id) }
+        MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
       }
     }
   }
 
-  /// Pre-schedules the item after the current one when it can join gaplessly.
-  private func scheduleNext() {
-    guard scheduled.count == 1, let index, index + 1 < items.count,
-      let connectedFormat
-    else { return }
-    let next = items[index + 1]
-    guard let source = try? open(next) else { return }  // reported when it becomes current
-    guard sameStream(source.processingFormat, connectedFormat) else { return }
-    schedule(id: next.id, source: source, from: 0)
+  /// What should be pre-scheduled after the current segment: the entry
+  /// that follows by itself ([autoMove]), with gapless on.
+  private func wantedNext() -> (id: String, kind: Kind)? {
+    guard gapless, let follow = autoMove(), let id = entryId(follow) else { return nil }
+    return (id, kind(follow))
   }
 
-  private func segmentFinished(generation: Int, id: String) {
-    guard generation == self.generation, !needsReload, scheduled.first?.id == id else { return }
+  /// Pre-schedules what follows the current entry (the next entry, the
+  /// same one again under repeat one, or the next round's first under
+  /// repeat all) when it can join gaplessly. Always a source of its own,
+  /// even for a repeat: one source serves one schedule at a time.
+  private func scheduleNext() {
+    guard scheduled.count == 1, let wanted = wantedNext(), let connectedFormat,
+      let item = items.first(where: { $0.id == wanted.id })
+    else { return }
+    guard let source = try? open(item) else { return }  // reported when it becomes current
+    guard sameStream(source.processingFormat, connectedFormat) else { return }
+    schedule(id: item.id, kind: wanted.kind, source: source, from: 0)
+  }
+
+  private func segmentFinished(generation: Int, serial: Int) {
+    guard generation == self.generation, !needsReload, scheduled.first?.serial == serial else {
+      return
+    }
+    #if DEBUG
+      recorder?.noteOffset(node: node)
+    #endif
     scheduled.removeFirst()
     if let next = scheduled.first, items.contains(where: { $0.id == next.id }) {
-      // The pre-scheduled next track is already playing: a gapless join.
+      // The pre-scheduled entry is already playing: a gapless join (an
+      // advance, a repeat-one restart, or a wrap).
+      if next.kind == .wrap { _ = take(.wrap(next.id)) }
       currentId = next.id
       currentSource = next.source
+      automatic = true
+      skips = 0
       startCount += 1
       heldPositionMs = 0
       setAnchor(0)
       scheduleNext()
       notify()
-    } else if let index, index + 1 < items.count {
-      // Not pre-scheduled (a different format, or the queue changed): load it.
+    } else if let follow = autoMove() {
+      // Not pre-scheduled (gapless off, a different format, or the queue
+      // changed): an ordinary stop and start.
       startCount += 1
-      load(index + 1, positionMs: 0)
+      load(take(follow), positionMs: 0, automatic: true)
     } else {
       heldPositionMs = durationMs ?? heldPositionMs
       anchorTime = nil
       status = .ended
       node.stop()
+      #if DEBUG
+        // A capture keeps the engine running until it stops, so the tap
+        // still delivers the last buffers rendered (stopPcmCapture).
+        if recorder != nil {
+          notify()
+          return
+        }
+      #endif
       engine.stop()
       deactivateSession()
       notify()
     }
   }
 
-  /// Keeps the pre-scheduled next segment in step with an edited queue. A
-  /// scheduled segment cannot be withdrawn on its own, so if the wrong one is
-  /// queued, the current track is rescheduled from where it is.
+  /// Keeps the pre-scheduled segment in step with an edited queue or a
+  /// changed mode. A scheduled segment cannot be withdrawn on its own, so
+  /// if the wrong one is queued, the current track is rescheduled from
+  /// where it is. An entry that failed after the queue reached it by
+  /// itself is skipped now if the change allows it (the firmware's
+  /// `service()` runs on every poll while the error shows).
   private func queueChanged() {
     guard let index else {
       notify()
       return
     }
-    let wanted = index + 1 < items.count ? items[index + 1].id : nil
-    let queued = scheduled.count > 1 ? scheduled[1].id : nil
-    if queued != nil && queued != wanted {
+    if openFailed, automatic, let follow = skipMove() {
+      skips += 1
+      startCount += 1
+      load(take(follow), positionMs: 0)
+      return
+    }
+    let wanted = wantedNext()
+    let queued = scheduled.count > 1 ? scheduled[1] : nil
+    if let queued, queued.id != wanted?.id || queued.kind != wanted?.kind {
       load(index, positionMs: positionMs)
     } else {
       if queued == nil { scheduleNext() }
@@ -475,6 +727,9 @@ final class AudioEngine {
   }
 
   private func flush() {
+    #if DEBUG
+      recorder?.timelineReset(node: node)
+    #endif
     generation += 1
     node.stop()
     scheduled = []
@@ -491,6 +746,7 @@ final class AudioEngine {
     currentSource = status == .idle ? nil : currentSource
     heldPositionMs = status == .idle ? 0 : (durationMs ?? 0)
     errorMessage = nil
+    openFailed = false
     self.status = status
     if status == .idle { playWhenReady = false }
     notify()
@@ -502,8 +758,12 @@ final class AudioEngine {
     engine.disconnectNodeOutput(node)
     engine.connect(node, to: engine.mainMixerNode, format: format)
     connectedFormat = format
+    #if DEBUG
+      recorder?.reinstall(on: node)
+    #endif
     // A hint only (QA1631): ask the hardware for the file's rate so the
-    // system need not resample. What was achieved is reported in phase 4.
+    // system need not resample. What was achieved is reported as
+    // EngineOutput.sampleRate (RouteMonitor.swift).
     try? AVAudioSession.sharedInstance().setPreferredSampleRate(format.sampleRate)
   }
 
@@ -538,10 +798,12 @@ final class AudioEngine {
       sessionConfigured = true
     }
     try session.setActive(true)
+    sessionActive = true
   }
 
   /// Lets other apps' audio resume once the queue is cleared or has ended.
   private func deactivateSession() {
+    sessionActive = false
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
@@ -589,14 +851,18 @@ final class AudioEngine {
   }
 
   /// Headphones unplugged (a personal output went away): pause, as Android
-  /// does on becoming noisy. Other route changes need nothing here; the
-  /// engine's configuration change handles a restart.
+  /// does on becoming noisy. Any other route change only sends an event
+  /// with the new output (EngineEvent.output); the engine's configuration
+  /// change handles a restart.
   private func routeChanged(reason: AVAudioSession.RouteChangeReason?, previous: Set<AVAudioSession.Port>) {
     let now = Set(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType))
     defer { lastOutputs = now }
     guard reason == .oldDeviceUnavailable, playWhenReady,
       Self.unplugged(lost: previous.subtracting(now), now: now)
-    else { return }
+    else {
+      notify()
+      return
+    }
     heldPositionMs = positionMs
     anchorTime = nil
     playWhenReady = false
