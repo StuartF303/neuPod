@@ -17,6 +17,7 @@ import java.security.MessageDigest
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.json.JSONObject
 import org.junit.Test
@@ -118,6 +119,14 @@ class AlacNativeTest {
         assertEquals(44000, frames(file, itunes(0, 1056, 44000), padding = 1056, offsetUs = 1_000_000_000_000L))
         // Padding from an edit list (iTunSMPB disagrees with the format): no end, every decoded frame.
         assertEquals(44100, frames(file, itunes(0, 956, 44100), padding = 0))
+        // iTunSMPB with no length: the padding is still iTunSMPB's (the sink gets none), and every frame is output.
+        val noLength = Format.Builder()
+            .setEncoderPadding(956)
+            .setMetadata(Metadata(InternalFrame("com.apple.iTunes", "iTunSMPB", " 00000000 00000000 000003BC")))
+            .build()
+        assertTrue(AlacGapless.paddingIsItunes(noLength))
+        assertNull(AlacGapless.endFrame(noLength))
+        assertEquals(44100, frames(file, " 00000000 00000000 000003BC", padding = 956))
     }
 
     // --- Helpers ----------------------------------------------------------------------------------------------

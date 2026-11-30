@@ -128,6 +128,24 @@ platform codec's float output is the source exactly on both, so no API-level gua
   uncompressed in the APK: about 46 KB in the universal release APK, about 15 KB on an arm64 phone from a store
   bundle, plus a few KB of dex.
 
+## Not verified
+
+Recorded from the review of 2026-11-30; none of these has a fixture or test yet.
+- An edit-list ALAC file whose last packet is a full frameLength (padding encoded as samples). The edit list's padding
+  is then counted from the sample table and should be trimmed by the sink as Media3 gives it, but no such file was
+  played.
+- The cut through a real player when `iTunSMPB`'s length is shorter than the decoded frames. `AlacNativeTest` checks
+  the decoder's own cut (44,000 of 44,100 frames, with and without a renderer offset); no fixture plays it through
+  ExoPlayer.
+- The fuzz test cannot see reads that land inside the scratch buffer but past the packet (they read zeros, by design).
+  Only the 16-bit and 24-bit fixtures, with frameLength 4096, were fuzzed: frameLength 16384 (the largest the decoder
+  takes) and 20-bit streams were not.
+- Rounding when the track's timescale differs from the sample rate: the end frame is found from each packet's
+  timestamp in microseconds, rounded to the nearest frame, which could be one frame off if Media3's timestamps were
+  rounded from another timescale. The fixtures' timescale is their sample rate.
+- When `iTunSMPB` gives the delay and padding but no length (or 0), the sink is still given no padding, and the
+  decoder outputs every decoded frame: right when the last packet is short, as Apple's encoder writes it; untested.
+
 ## Alternatives considered
 
 - **MediaCodec where the phone has an ALAC codec, ours elsewhere.** Rejected above: two behaviours, one of them

@@ -10,6 +10,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.decoder.CryptoConfig
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer
@@ -85,13 +86,29 @@ class AlacAudioRenderer private constructor(
     override fun getOutputFormat(decoder: AlacDecoder): Format = decoder.outputFormat
 
     /**
+     * Never reuse a decoder across formats: its end point ([AlacGapless.endFrame]) and stream offset
+     * are fixed when it is made, for the one stream it decodes. This is also Media3's default today;
+     * it is stated here because the end point depends on it.
+     */
+    override fun canReuseDecoder(decoderName: String, oldFormat: Format, newFormat: Format): DecoderReuseEvaluation =
+        DecoderReuseEvaluation(
+            decoderName,
+            oldFormat,
+            newFormat,
+            DecoderReuseEvaluation.REUSE_RESULT_NO,
+            DecoderReuseEvaluation.DISCARD_REASON_REUSE_NOT_IMPLEMENTED,
+        )
+
+    /**
      * The sink as given, except that a stream whose padding came from `iTunSMPB` is configured with
-     * none: its decoder already stopped at the right frame.
+     * none: its decoder already stopped at the right frame, or, when `iTunSMPB` gives no length,
+     * returned the short last packet as it is (the sample table's length), which is the better of the
+     * two (trimming whole-packet padding again would cut real audio).
      */
     private class ItunesPaddingSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
             val format = audioSinkConfig.format
-            if (format.encoderPadding <= 0 || AlacGapless.endFrame(format) == null) {
+            if (format.encoderPadding <= 0 || !AlacGapless.paddingIsItunes(format)) {
                 super.configure(audioSinkConfig)
                 return
             }
@@ -135,13 +152,13 @@ class AlacAudioRenderer private constructor(
 object AlacGapless {
     private const val DOMAIN = "com.apple.iTunes"
     private const val DESCRIPTION = "iTunSMPB"
-    private val PATTERN = Regex("^ [0-9a-fA-F]{8} ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{16})")
+    // Media3's own pattern (GaplessInfoHolder) for the delay and padding, then the length if there is one.
+    private val PATTERN = Regex("^ [0-9a-fA-F]{8} ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8})(?: ([0-9a-fA-F]{16}))?")
 
-    /**
-     * The frame where the audio ends (delay + length, counted from the stream's first frame), or
-     * null when the format's padding did not come from `iTunSMPB` or it gives no length.
-     */
-    fun endFrame(format: Format): Long? {
+    private class Smpb(val delay: Long, val padding: Long, val length: Long?)
+
+    /** The first `iTunSMPB` whose delay and padding are the format's: where Media3 took them from. */
+    private fun source(format: Format): Smpb? {
         val metadata = format.metadata ?: return null
         for (i in 0 until metadata.length()) {
             val text = when (val entry = metadata.get(i)) {
@@ -152,11 +169,22 @@ object AlacGapless {
             val match = PATTERN.find(text) ?: continue
             val delay = match.groupValues[1].toLongOrNull(16) ?: continue
             val padding = match.groupValues[2].toLongOrNull(16) ?: continue
-            val length = match.groupValues[3].toLongOrNull(16) ?: continue
-            if (length <= 0) return null
-            if (delay != format.encoderDelay.toLong() || padding != format.encoderPadding.toLong()) return null
-            return delay + length
+            if (delay != format.encoderDelay.toLong() || padding != format.encoderPadding.toLong()) continue
+            return Smpb(delay, padding, match.groupValues[3].toLongOrNull(16))
         }
         return null
+    }
+
+    /** Whether the format's delay and padding came from `iTunSMPB` (so the padding counts whole packets). */
+    fun paddingIsItunes(format: Format): Boolean = source(format) != null
+
+    /**
+     * The frame where the audio ends (delay + length, counted from the stream's first frame), or
+     * null when the format's padding did not come from `iTunSMPB` or it gives no length (or 0).
+     */
+    fun endFrame(format: Format): Long? {
+        val smpb = source(format) ?: return null
+        val length = smpb.length?.takeIf { it > 0 } ?: return null
+        return smpb.delay + length
     }
 }

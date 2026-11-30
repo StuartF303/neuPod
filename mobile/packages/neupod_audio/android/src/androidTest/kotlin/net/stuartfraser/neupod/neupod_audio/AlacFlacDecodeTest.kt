@@ -136,6 +136,9 @@ class AlacFlacDecodeTest {
                 "frames; sink trims delay ${format.encoderDelay} padding ${format.encoderPadding}",
         )
         assertEquals(entry.getInt("frames"), frames - format.encoderDelay - format.encoderPadding, "frames played")
+        // The fix ran: the extractor's iTunSMPB padding (whole packets) is not what the real sink trims.
+        assertEquals(if (bits == 16) 956 else 576, extracted.encoderPadding, "extractor padding")
+        assertEquals(0, format.encoderPadding, "sink padding")
     }
 
     // --- Playback harness -------------------------------------------------------------------------------------
