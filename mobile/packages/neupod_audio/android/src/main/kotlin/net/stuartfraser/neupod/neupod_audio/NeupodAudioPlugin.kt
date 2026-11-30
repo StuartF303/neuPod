@@ -4,7 +4,6 @@ package net.stuartfraser.neupod.neupod_audio
 
 import android.content.ComponentName
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -42,7 +41,6 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     private var scope: CoroutineScope? = null
     private var flutterApi: AudioFlutterApi? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var debuggable = false
     private var testChannel: MethodChannel? = null
 
     /** The engine this plugin listens to. */
@@ -52,7 +50,6 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val context: Context = binding.applicationContext
         this.context = context
-        debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val scope = MainScope().also { scope = it }
         AudioHostApi.setUp(binding.binaryMessenger, this)
         flutterApi = AudioFlutterApi(binding.binaryMessenger)
@@ -64,10 +61,9 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
                 // Detached before the service connected.
             }
         }
-        if (debuggable) {
-            testChannel = MethodChannel(binding.binaryMessenger, TEST_CHANNEL).also {
-                it.setMethodCallHandler(EngineTestHooks(this::engine, this::controller, this::reconnect, scope, context))
-            }
+        // Debug builds only: the Android engine's own integration tests (DebugTools, src/debug).
+        DebugTools.testHooks(this::engine, this::controller, this::reconnect, scope, context)?.let { hooks ->
+            testChannel = MethodChannel(binding.binaryMessenger, TEST_CHANNEL).also { it.setMethodCallHandler(hooks) }
         }
     }
 
@@ -82,19 +78,41 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         context = null
     }
 
+    /**
+     * Connects a controller, which binds (and if need be creates) the service. If the service
+     * goes away under it (the system stopped it), the plugin connects again, which creates a new
+     * service, and sends Dart its state: Dart never sits on a dead engine.
+     */
     private fun connect(context: Context) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        controllerFuture = MediaController.Builder(context, token).buildAsync()
+        var mine: ListenableFuture<MediaController>? = null
+        val listener = object : MediaController.Listener {
+            override fun onDisconnected(controller: MediaController) {
+                if (mine == null || controllerFuture !== mine) return // one this plugin let go of
+                scope?.launch {
+                    try {
+                        reconnect()
+                    } catch (_: FlutterError) {
+                        // Detached meanwhile: the next plugin connects.
+                    }
+                }
+            }
+        }
+        mine = MediaController.Builder(context, token).setListener(listener).buildAsync()
+        controllerFuture = mine
     }
 
     private fun disconnect() {
         attached?.removeChangeListener(onChange)
         attached = null
-        controllerFuture?.let(MediaController::releaseFuture)
+        // Forget it first: releasing it tells its listener it disconnected, and that must not
+        // read as the service going away.
+        val future = controllerFuture
         controllerFuture = null
+        future?.let(MediaController::releaseFuture)
     }
 
-    /** Drops the controller and connects again, as a new Flutter engine's plugin would (tests). */
+    /** Drops the controller and connects again, as a new Flutter engine's plugin would. */
     private suspend fun reconnect() {
         val context = context ?: throw FlutterError("detached", "The audio engine is not attached", null)
         disconnect()
@@ -185,7 +203,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
 
     /** The start of [index]; the entry that is current starts again (a start). */
     override suspend fun skipTo(index: Long) {
-        engine().seekTo(index.toInt(), 0)
+        engine().skipTo(index.toInt())
     }
 
     override suspend fun skipToNext() {
@@ -232,11 +250,12 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     }
 
     /**
-     * Debug builds only ([PcmRecorder]). While something is loaded, the capture starts at a seek
-     * to where the player is, so that audio the sink already took is not captured as if new.
+     * Debug builds only (DebugTools; a release build has no capture code and answers
+     * `unavailable`). While something is loaded, the capture starts at a seek to where the player
+     * is, so that audio the sink already took is not captured as if new.
      */
     override suspend fun startPcmCapture(path: String, maxDurationMs: Long) {
-        if (!debuggable) throw FlutterError("unavailable", "PCM capture is debug-only", null)
+        if (!DebugTools.ENABLED) throw FlutterError("unavailable", "PCM capture is debug-only", null)
         // Only into the app's own data folder (a test's temporary file), never beside the music.
         val app = context ?: throw FlutterError("detached", "The audio engine is not attached", null)
         if (!File(path).canonicalFile.startsWith(app.dataDir.canonicalFile)) {
@@ -246,14 +265,14 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         val loaded = e.mediaItemCount > 0 &&
             (e.playbackState == Player.STATE_READY || e.playbackState == Player.STATE_BUFFERING)
         try {
-            PcmRecorder.start(path, maxDurationMs, afterFlush = loaded)
+            DebugTools.startCapture(path, maxDurationMs, afterFlush = loaded)
         } catch (err: IOException) {
             throw FlutterError("io", "Cannot write the capture: ${err.message}", null)
         }
         if (loaded) e.seekTo(e.currentPosition)
     }
 
-    override suspend fun stopPcmCapture(): PcmCapture? = if (debuggable) PcmRecorder.stop() else null
+    override suspend fun stopPcmCapture(): PcmCapture? = DebugTools.stopCapture()
 
     override suspend fun getSessionInfo(): SessionInfo {
         val c = controller()

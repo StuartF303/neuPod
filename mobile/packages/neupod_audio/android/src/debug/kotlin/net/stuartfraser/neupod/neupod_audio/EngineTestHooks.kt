@@ -61,6 +61,9 @@ class EngineTestHooks(
                 result.success(null)
             } catch (e: FlutterError) {
                 result.error(e.code, e.message, null)
+            } catch (e: Exception) {
+                // Always answer: a test waiting on a call that never returns hangs to its timeout.
+                result.error("failed", e.toString(), null)
             }
         }
     }

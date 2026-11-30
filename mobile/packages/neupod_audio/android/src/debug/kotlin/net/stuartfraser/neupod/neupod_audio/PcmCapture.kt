@@ -18,17 +18,20 @@ import java.nio.ByteOrder
 
 /**
  * The debug-only PCM capture ([AudioHostApi.startPcmCapture], decision 0014): a WAV file of the
- * PCM the engine hands to the AudioTrack (decoded, after Media3's trimming of encoder delay and
+ * decoded PCM the engine hands to the audio sink (after Media3's trimming of encoder delay and
  * padding, before the system mixer), and where each entry's audio starts in it.
  *
- * [NeupodRenderersFactory] puts [bufferSink] in the audio sink through a TeeAudioProcessor and
- * wraps the sink with [wrap], only in a debuggable app; in a release build nothing here is built
- * and the plugin refuses the calls.
+ * [DebugTools] (this debug source set only) puts [bufferSink] in the audio sink through a
+ * TeeAudioProcessor and wraps the sink with [wrap]. A release build has none of this.
  *
  * **Where the PCM is taken.** 16-bit PCM goes through the sink's audio processors, so the tee
- * sees it after the trimming. High-resolution PCM (24-bit, 32-bit, float: the sink has float
- * output on) goes to the AudioTrack with no processor at all, so the tee never sees it; it is
- * taken from the sink's input instead ([wrap]), which is then exactly what the AudioTrack gets.
+ * sees it after the trimming, as the AudioTrack gets it. High-resolution PCM (24-bit, 32-bit,
+ * float: the sink has float output on) goes past every processor, so the tee never sees it; it
+ * is taken from the sink's input instead ([wrap]): the decoder's output, before the sink turns
+ * integer PCM into float for the AudioTrack (no processor of ours can see after that). 24-bit
+ * integers are exact in float, so for them the two are the same samples; 32-bit integer PCM
+ * loses its low bits in that conversion, which this capture does not show (a known limit,
+ * README "Phase 4 contract").
  *
  * **Marks.** Where a stream starts is found in the sink, not from the player's events (which come
  * when the sound is heard, long after the sink took it):

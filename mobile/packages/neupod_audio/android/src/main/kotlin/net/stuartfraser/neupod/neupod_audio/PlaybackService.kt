@@ -60,9 +60,8 @@ class PlaybackService : MediaSessionService() {
             .build()
         // The engine: the firmware's queue rules, the modes and the counters (NeupodPlayer.kt).
         val neupod = NeupodPlayer(player)
-        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            neupod.startListener = PcmRecorder::entryStarted
-        }
+        // Debug builds only: the PCM capture's marks (DebugTools, src/debug).
+        neupod.startListener = DebugTools.entryStarted
         routes = RouteMonitor(this, player) { neupod.notifyChanged() }
 
         val executor = Executors.newSingleThreadExecutor().also { artExecutor = it }

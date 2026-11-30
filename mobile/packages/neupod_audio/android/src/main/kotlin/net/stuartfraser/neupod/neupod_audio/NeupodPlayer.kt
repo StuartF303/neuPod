@@ -235,7 +235,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         if (exo.mediaItemCount > 0) {
             when (exo.playbackState) {
                 Player.STATE_IDLE -> prepare()
-                Player.STATE_ENDED -> seekToDefaultPosition()
+                Player.STATE_ENDED -> moveTo(exo.currentMediaItemIndex, 0)
             }
         }
         exo.play()
@@ -250,17 +250,33 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         exo.prepare()
     }
 
+    /**
+     * The app's skipTo: the start of [index]. The entry that is current starts again (a start).
+     * Another controller's seek to the current entry's top is only a seek ([seekTo]).
+     */
+    fun skipTo(index: Int) = batch { moveTo(index, 0) }
+
+    /** Another entry is a move (it counts at its transition); within the current one, a seek. */
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) = batch {
-        if (mediaItemIndex == exo.currentMediaItemIndex && positionMs != 0L) {
+        if (mediaItemIndex == exo.currentMediaItemIndex) {
             exo.seekTo(mediaItemIndex, positionMs)
         } else {
             moveTo(mediaItemIndex, positionMs)
         }
     }
 
-    override fun seekToDefaultPosition() = batch { moveTo(exo.currentMediaItemIndex, 0) }
+    /** After the end it is Play's restart (Media3's play button does this), else a seek to the top. */
+    override fun seekToDefaultPosition() = batch { toTop(exo.currentMediaItemIndex) }
 
-    override fun seekToDefaultPosition(mediaItemIndex: Int) = batch { moveTo(mediaItemIndex, 0) }
+    override fun seekToDefaultPosition(mediaItemIndex: Int) = batch { toTop(mediaItemIndex) }
+
+    private fun toTop(index: Int) {
+        if (index != exo.currentMediaItemIndex || exo.playbackState == Player.STATE_ENDED) {
+            moveTo(index, 0)
+        } else {
+            exo.seekTo(index, 0)
+        }
+    }
 
     override fun seekToNext() = batch { next() }
 
@@ -478,8 +494,12 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
                 batchDepth++
                 try {
                     round++
-                    nextRound?.let(::reorderTo)
+                    // The ExoPlayer went on to the round's first entry only if the round was
+                    // handed over before it moved: a round that arrived later is dropped, the wrap
+                    // keeps the queue's order, and Dart sees the round move and plans again.
+                    val order = nextRound
                     nextRound = null
+                    if (order != null && order[0] == exo.currentMediaItem?.mediaId) reorderTo(order)
                 } finally {
                     batchDepth--
                 }
@@ -508,9 +528,10 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
             }
         }
 
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            // An entry that starts playing resets the skip count (`player_file_started`).
-            if (playbackState == Player.STATE_READY) {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // An entry whose sound starts resets the skip count (`player_file_started`). Not on
+            // READY: a file that gets ready and then fails must not restart the lap.
+            if (isPlaying) {
                 failed = false
                 skips = 0
             }

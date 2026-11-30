@@ -39,12 +39,31 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The app's profile build matches this rather than falling back to debug (Flutter's profile build type
+    // lists debug first), so it gets the release DebugTools.
+    buildTypes {
+        create("profile") {
+            initWith(getByName("release"))
+        }
+    }
+
     sourceSets {
         getByName("main") {
             java.srcDirs("src/main/kotlin")
         }
         getByName("test") {
             java.srcDirs("src/test/kotlin")
+        }
+        // The PCM capture and the engine test hooks (DebugTools) are in the debug build only; release and
+        // profile get the empty DebugTools, so neither is in an APK a user installs.
+        getByName("debug") {
+            java.srcDirs("src/debug/kotlin")
+        }
+        getByName("release") {
+            java.srcDirs("src/release/kotlin")
+        }
+        getByName("profile") {
+            java.srcDirs("src/release/kotlin")
         }
         // Instrumented tests (./gradlew :neupod_audio:connectedDebugAndroidTest from mobile/android) decode the
         // app's audio fixtures in place, so nothing is copied.

@@ -10,9 +10,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- ExoPlayer's local wake lock (C.WAKE_MODE_LOCAL), so playback does not stall with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Android 14+, a USB DAC: setPreferredMixerAttributes, so the mixer runs at the file's rate
-         (RouteMonitor.kt; decision 0001). A normal permission, granted at install. -->
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Media3 ExoPlayer asks for this to estimate network bandwidth for streaming. R1 makes no network
          connection, so it is removed; Media3 treats the missing permission as an unknown network type. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />

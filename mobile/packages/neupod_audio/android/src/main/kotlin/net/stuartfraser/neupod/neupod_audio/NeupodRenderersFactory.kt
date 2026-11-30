@@ -54,22 +54,16 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
      * Media3's DefaultAudioSink with float output on, so 24-bit and 32-bit decodes reach the
      * AudioTrack whole instead of cut to 16 bits (constitution V: no processing). With it on,
      * Media3 also asks MediaCodec decoders for float where they can give it (the platform FLAC
-     * decoder does; 16-bit samples are exact in float); 16-bit integer PCM stays 16-bit. Only in
-     * a debuggable app, the PCM capture: a TeeAudioProcessor that copies the 16-bit PCM going to
-     * the AudioTrack to [PcmRecorder], and a wrapper around the sink that takes high-resolution
-     * PCM (which float output sends past every processor) and tells it where streams start.
+     * decoder does; 16-bit samples are exact in float); 16-bit integer PCM stays 16-bit. In a
+     * debug build DebugTools (src/debug) adds the PCM capture; a release build has none of it.
      */
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): AudioSink? {
-        val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        val builder = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+    ): AudioSink? = DebugTools.audioSink(
+        androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(true)
-            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-        if (!debuggable) return builder.build()
-        builder.setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(PcmRecorder.bufferSink)))
-        return PcmRecorder.wrap(builder.build())
-    }
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams),
+    )
 }
