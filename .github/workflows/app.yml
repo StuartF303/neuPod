@@ -344,7 +344,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-24.04
-    # The builds (about 14 min) plus the integration step's limit (101 min).
+    # The steps before the tests (4 min in runs 46601981618 and 46676084312; allow 14 for a cold Gradle cache) plus the
+    # integration step's limit (101 min).
     timeout-minutes: 122
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -409,14 +410,14 @@ jobs:
           mkdir -p build/folder_it && cp build/app/outputs/flutter-apk/app-debug.apk build/folder_it/app-debug.apk
       # One instrumentation run per test file (tool/android_integration_tests.sh). No retry: a Dart test failure fails
       # the instrumentation test, which fails Gradle, which fails the step; a hang is caught by the script's per-file
-      # timeout, then by the step timeout. The script is one line because the action runs each script line on its own.
-      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (11 files x 8 min:
-      # alac_flac, album_art, app_launch, backup_paths, folder_access, media_store, playback,
-      # playback_android_engine, playback_contract, resume, scan_service), the audio package's instrumented decode test
-      # (about 2 min; killed at 5 min by its own timeout,
-      # so a hang reports), plus 3 min of margin, so
-      # a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
-      # added.
+      # timeout (8 min), then by the step timeout. The script is one line because the action runs each script line on
+      # its own.
+      # Measured: the whole step (emulator boot about 1 min, each file 0.3 to 0.8 min, the audio package's instrumented
+      # decode test about 0.5 min, killed at 5 min by its own timeout) took 6.2 min for 11 files in run 46601981618 and
+      # 9.3 min for 14 files in run 46676084312. The script stops at the first failing or hanging file, so the worst
+      # case is the files before it at their normal pace plus one 8 min per-file limit (under 20 min today). The 101 min
+      # limit leaves room for several times as many files, so a hang is reported by the script's own message, not by
+      # the step timeout.
       #
       # -feature RefCountPipe: the API 29 emulator's graphics stack sometimes deadlocks on the first frame (RenderThread
       # stuck in QemuPipeStream::commitBufferAndReadFully <- rcOpenColorBuffer2_enc <- gralloc.ranchu; ~4 in 10 runs).
@@ -443,11 +444,25 @@ jobs:
   # scraping `simctl spawn log stream`; on the hosted runner that stream sometimes misses the "Dart VM service is
   # listening" line and the tool waits forever (runs 44977190298, both attempts). Under xcodebuild the Dart tests run
   # inside the app and report to XCTest through the integration_test plugin: no VM service, no log scrape.
+  #
+  # Sharded: each matrix job ("ios (1/2)", "ios (2/2)") is its own runner with its own simulator and builds, and runs
+  # every COUNTth file of the sorted list (mobile/tool/ios_integration_tests.sh). One job ran them all until the file
+  # count outgrew it: 13 files took 30.4 min of tests in run 46601981618 (main, #194) and 16 took 41.2 min in run
+  # 46676084312 (#196) against a 42 min limit. To add a shard, add a number to `shard`; nothing else changes, and
+  # app-gate reads the matrix as one result (success only when every shard succeeded).
   ios:
+    name: ios (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
-    timeout-minutes: 70
+    strategy:
+      # A failing shard does not cancel the others: each reports its own files.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    # Everything before the tests took 11 min in both runs above (Flutter set-up, pub get, the first simulator
+    # build at ~7 min), plus the integration step's limit (50 min), plus room for a slow runner.
+    timeout-minutes: 75
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -491,51 +506,23 @@ jobs:
       - name: Prebuilt SQLite for the build hook
         run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - run: flutter build ios --simulator --debug --no-codesign
-      # One app build per test file: `flutter build ios --config-only <file>` makes that file the app's Dart entry
-      # point, and xcodebuild builds Runner.app with it plus RunnerTests.xctest. Debug, simulator, ad-hoc signed by
-      # Xcode (no team). No retry: a Dart test failure fails XCTest, which fails xcodebuild, which fails the job; a hang
-      # is caught by XCTest's time allowance, then by the step timeout. Each file takes about 3 min (5 files: 15 min
-      # in run 45655153546); with 10 files (about 30 min) the limit leaves room for a slow runner.
+      # One app build per test file, then `xcodebuild test-without-building` (mobile/tool/ios_integration_tests.sh,
+      # which also fails a shard with no files and a file in which no Dart test passed). Per file, measured in runs
+      # 46601981618 and 46676084312: 1.4 to 3.0 min, and 4.9 to 6.0 min for a shard's first file, which pays the
+      # first native build. So a shard of 8 files (16 files, 2 shards) takes about 24 min: the 50 min limit is about
+      # twice that. Add a shard (above) when a shard passes about 10 files.
       #
       # Platform-only files, by name: a file with `_android_` in its name holds checks of one engine and runs only in
       # the Android loop (tool/android_integration_tests.sh, which in turn leaves out files with `_ios_`), so neither
-      # loop runs a file whose tests all skip on its platform, and the Android loop's "ran no tests" check still holds
-      # for every file it runs (docs/app/ENVIRONMENT.md, "Platform-only integration tests").
+      # loop runs a file whose tests all skip on its platform (docs/app/ENVIRONMENT.md, "Platform-only integration
+      # tests").
       - name: Integration tests
-        timeout-minutes: 42
+        timeout-minutes: 50
         env:
           UDID: ${{ steps.sim.outputs.udid }}
-        run: |
-          shopt -s nullglob
-          files=()
-          for f in integration_test/*_test.dart; do
-            case "$(basename "$f")" in
-              *_android_*) echo "skipping $f: Android only (runs in android-integration)" ;;
-              *) files+=("$f") ;;
-            esac
-          done
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::no integration tests in mobile/integration_test"
-            exit 1
-          fi
-          for file in "${files[@]}"; do
-            name=$(basename "$file" .dart)
-            echo "::group::$file"
-            flutter build ios --config-only --simulator --debug --no-codesign "$file"
-            (cd ios && xcodebuild build-for-testing \
-              -workspace Runner.xcworkspace -scheme Runner -configuration Debug \
-              -destination "id=$UDID" -derivedDataPath ../build/ios_integ \
-              -quiet)
-            echo "Waiting for the simulator to finish booting"
-            xcrun simctl bootstatus "$UDID" -b
-            (cd ios && xcodebuild test-without-building \
-              -workspace Runner.xcworkspace -scheme Runner -configuration Debug \
-              -destination "id=$UDID" -derivedDataPath ../build/ios_integ \
-              -parallel-testing-enabled NO \
-              -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
-              -resultBundlePath "../build/ios_integ/$name.xcresult")
-            echo "::endgroup::"
-          done
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: bash tool/ios_integration_tests.sh "$SHARD" "$SHARDS"
       - name: Simulator state on failure
         if: failure()
         run: |
@@ -557,9 +544,9 @@ jobs:
   # --update-goldens write only on GitHub Actions; the Linux check job renders the same tests without comparing.
   #
   # A job of its own rather than a step in ios: it costs ~2 macOS minutes more per run (its own checkout and Flutter
-  # set-up), but a golden failure doesn't stop the integration tests, it runs in parallel with ios instead of after
-  # its ~25 minutes, and regenerating (workflow_dispatch with update_goldens) runs this job alone, ~3 minutes, instead
-  # of dragging the whole ios job along. Regenerating: docs/app/ENVIRONMENT.md "Goldens".
+  # set-up), but a golden failure doesn't stop the integration tests, it runs in parallel with the ios shards instead of
+  # after their tests (about 20 min each), and regenerating (workflow_dispatch with update_goldens) runs this job alone,
+  # ~3 minutes, instead of dragging the ios jobs along. Regenerating: docs/app/ENVIRONMENT.md "Goldens".
   goldens:
     needs: changes
     if: needs.changes.outputs.app == 'true' || needs.changes.outputs.update_goldens == 'true'
@@ -633,6 +620,8 @@ jobs:
 
   # The one check to require in branch protection. Passes when every app job succeeded, or when they were all skipped
   # because the change did not touch the app. Fails on any failure or cancellation, and on a skip when the app changed.
+  # `needs` names job ids, not display names: `ios` is the sharded matrix, and needs.ios.result is the matrix's one
+  # result, success only when every shard succeeded.
   app-gate:
     needs: [changes, check, android, android-integration, ios, goldens]
     if: always()
