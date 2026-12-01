@@ -68,6 +68,12 @@ final class AVAudioFileSource: TrackSource {
 
   init(url: URL) throws {
     file = try AVAudioFile(forReading: url)
+    // AVAudioFile opens an ALAC file with damaged packets and plays it
+    // (noise, then silence) without an error: decode its first packets
+    // (AlacCheck.swift).
+    if file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatAppleLossless {
+      try AlacCheck.verify(url, length: file.length)
+    }
   }
 
   var processingFormat: AVAudioFormat { file.processingFormat }
