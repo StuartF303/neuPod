@@ -10,9 +10,11 @@
 //   the app itself resampled nothing (the system mixer may still convert,
 //   after the AudioTrack); a 24-bit file reaches it as float, never cut to
 //   16 bits (the mixer may still reduce it, after the AudioTrack);
-// - iOS: the output reports a rate (the session's, chosen by the hardware;
-//   the app's preferred rate is only a hint) and no depth, which iOS does
-//   not expose.
+// - iOS: a sanity check only. The output reports some rate above zero and
+//   no depth (iOS does not expose it); the rate itself is printed, not
+//   asserted, because the hardware chooses it (the app's preferred rate is
+//   only a hint) and it may be above or below the file's: a 44.1 kHz file
+//   on a 48 kHz-only output reports 48000.
 // Each fixture's numbers are printed (`OUTPUT_RATE`) for the passthrough
 // write-up. A simulator's or an emulator's numbers are not a phone's.
 
@@ -147,7 +149,10 @@ void main() {
       expect(out.sampleRate, greaterThan(0));
       if (Platform.isAndroid) {
         // The AudioTrack runs at the file's rate: nothing in the app
-        // resampled it.
+        // resampled it. Checked on the emulators; a real phone may cap the
+        // AudioTrack's rate (192 kHz has not been tried on the Pixel 7), so a
+        // failure on a phone is not automatically a regression: read the
+        // printed OUTPUT_RATE line first (docs/app/passthrough.md, section 4).
         expect(out.sampleRate, rate, reason: 'the AudioTrack at the file rate');
         // Never fewer bits than the file: 24-bit goes as float (32). With
         // float output on, Media3 asks the MediaCodec decoder for float
@@ -159,8 +164,9 @@ void main() {
           reason: 'the AudioTrack depth for a $bits-bit file',
         );
       } else {
-        // iOS reports the session's rate, which the hardware chooses, and
-        // no depth.
+        // A sanity check only: iOS reports the session's rate, which the
+        // hardware chooses (printed above, not compared with the file's),
+        // and no depth.
         expect(out.bitDepth, isNull, reason: 'iOS does not report the depth');
       }
       await audio.pause();

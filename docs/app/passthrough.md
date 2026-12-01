@@ -17,10 +17,11 @@ report, and it lists the device checks still to run.
 
 The app decodes each file once, at the file's own rate, and hands the platform the decoded samples with no
 resampling, no EQ, no volume scaling, no dither and no effects. On **Android** the engine opens its `AudioTrack` at the
-file's rate (measured for 44.1, 48, 96 and 192 kHz) and as 32-bit float (16-bit FLAC included, which float holds
-exactly), so no bit is cut; the system mixer then converts to the output's rate and format (48 kHz on the emulator and
-on the Pixel 7's speaker; 16-bit on the emulator) unless a USB DAC is set up for it on Android 14 and later, which the
-app does not do yet. On **iOS** the engine asks
+file's rate (measured on the emulator for 44.1, 48, 96 and 192 kHz) and as 32-bit float (16-bit FLAC included, which
+float holds exactly), so no bit is cut. **16-bit integer PCM (16-bit WAV, 16-bit ALAC) was not measured**; by Media3's
+code it goes as 16-bit integer. The system mixer then converts to the output's rate and format (48 kHz and 16-bit on
+the emulator; the Pixel 7's speaker outputs are configured for 48 kHz in an idle policy dump, unconfirmed until device
+check a1) unless a USB DAC is set up for it on Android 14 and later, which the app does not do yet. On **iOS** the engine asks
 for the file's rate as a hint; the hardware decides, and iOS's own output path converts to whatever rate the hardware
 runs at. Neither platform lets an app pass a file through untouched over Bluetooth or AirPlay. The Now Playing format
 line shows the file's format (`FLAC 24/96`), not what the output achieved; the achieved rate is in `EngineOutput` but
@@ -80,23 +81,19 @@ attributes (section 2).
 
 ### Findings from the audit
 
-1. **External controllers can still set speed and volume (Android).** The session's player commands are Media3's
-   defaults minus shuffle (`NeupodPlayer.kt:239-243`) and, for other apps, minus queue editing
-   (`PlaybackService.kt:128-131`). So `COMMAND_SET_SPEED_AND_PITCH` and `COMMAND_SET_VOLUME` stay available to the
-   system UI, Bluetooth, Android Auto and any app with a `MediaController`. A controller that set speed 1.5 would make
-   Media3 time-stretch 16-bit integer PCM (16-bit WAV and ALAC) through Sonic; one that set volume 0.5 would scale the track in the mixer. No
-   known system controller sends either for music, so this is a gap, not a fault seen. Fix: remove both commands in
-   `getAvailableCommands` and `onConnectAsync`. Not done here: those files belong to the engine change in PR #199.
-2. **The format line does not say what was achieved.** The spec asks the format line to "say what was achieved";
+1. **The format line does not say what was achieved.** The spec asks the format line to "say what was achieved";
    `now_playing_format.dart:46-52` shows the stream's own format on purpose ("not what the output is doing"), and
    `EngineOutput.sampleRate` is shown nowhere. What to show (for example `FLAC 24/96 → 48`) is a UI question for the
    owner, and on Android the reported rate is the `AudioTrack`'s, not the mixer's, so a line built from it today
    would claim passthrough that did not happen (see section 3).
-3. **iOS asks for the rate after connecting** (`AudioEngine.swift:1093` then `:1101`). If the hardware then changes
-   rate, the engine's configuration-change handling reloads from the current frame, as for any route change. The
-   current Apple page allows the request before or after activation ([setPreferredSampleRate][apple-setpref]); the
-   archived QA1631 prefers it while the session is inactive. Worth a look on the device with a DAC (check i3 below);
-   nothing to change blind.
+2. **When iOS is asked for the rate.** `connect` asks for the file's rate after connecting the node
+   (`AudioEngine.swift:1093` then `:1101`). On the **first track** that is before the session is activated: the load
+   connects (`:725`), then `startRendering` activates the session (`:732`, `:1123`). On a **later track with another
+   rate** the session is already active, so the request reaches a running session; if the hardware changes rate, the
+   engine's configuration-change handling reloads from the current frame, as for any route change. The current Apple
+   page allows the request before or after activation ([setPreferredSampleRate][apple-setpref]); the archived QA1631
+   prefers it while the session is inactive. The later-track case is the one to watch on the device with a DAC (check
+   i3 below); nothing to change blind.
 
 No resampling, EQ, volume scaling, dither or effect is applied by app code on either platform.
 
@@ -121,21 +118,24 @@ for bit-perfect output and none for the output's bit depth.
 | --- | --- | --- | --- |
 | Any mixed output, API 29 to 33 | The mixer's rate, usually 48 kHz, after the system volume. | AudioFlinger's resampler (OEM-customisable). | [Sample rate conversion][aosp-src], [terminology][aosp-terms] |
 | Speaker, wired jack, USB, API 34+ without mixer attributes | As above. | AudioFlinger. | as above |
-| USB DAC, API 34+, with `setPreferredMixerAttributes` (default behaviour) | The mixer runs at the format the app sets (for example 96 kHz, 24-bit), so a track at that format is not resampled; the system volume and other apps' sounds still mix. Only USB devices; only `USAGE_MEDIA`; per app (uid); needs `MODIFY_AUDIO_SETTINGS`; mandatory for Android 14 USB audio. | Nobody, if the track's format matches. | [AudioManager.setPreferredMixerAttributes][and-am], [preferred mixer attributes][aosp-pma] |
-| USB DAC, API 34+, `MIXER_BEHAVIOR_BIT_PERFECT` | "No audio mixing, volume adjustment, or audio processed effect is applied"; "the hardware controls the volume". **Optional** for vendors (AIDL HAL with `AUDIO_OUTPUT_FLAG_BIT_PERFECT`). | Nobody. | [AudioMixerAttributes][and-ama], [improve audio playback][and-improve], [preferred mixer attributes][aosp-pma] |
+| USB DAC, API 34+, with `setPreferredMixerAttributes` (default behaviour) | The mixer runs at the format the app sets (for example 96 kHz, 24-bit), so a track at that format is not resampled; the system volume and other apps' sounds still mix. Only USB devices ("Only USB devices are allowed to set preferred mixer attributes", AOSP); "mandatory for Android 14" except bit-perfect (AOSP). From the `setPreferredMixerAttributes` javadoc: "only `AudioAttributes.USAGE_MEDIA` is supported"; "The ownership of preferred mixer attributes is recognized by uid"; "Requires `Manifest.permission.MODIFY_AUDIO_SETTINGS`". | Nobody, if the track's format matches. | [AudioManager][and-am] (`setPreferredMixerAttributes`), [preferred mixer attributes][aosp-pma] |
+| USB DAC, API 34+, `MIXER_BEHAVIOR_BIT_PERFECT` | "No audio mixing, volume adjustment, or audio processed effect is applied to the playback" ([improve audio playback][and-improve]). "The hardware controls the volume as the framework doesn't provide any software volume control", and the attribute is **optional** for vendors (AIDL HAL with `AUDIO_OUTPUT_FLAG_BIT_PERFECT`) ([preferred mixer attributes][aosp-pma]). | Nobody. | [AudioMixerAttributes][and-ama], [improve audio playback][and-improve], [preferred mixer attributes][aosp-pma] |
 | Direct playback (API 33 `getDirectPlaybackSupport`) | "Not altered by the framework … not be resampled, volume scaled, downmixed or mixed". Media3's sink never asks for it for PCM. | — | [AudioManager][and-am], [AudioTrackAudioOutputProvider][m3-output] |
 | Bluetooth A2DP | Always re-encoded: "the device routes all audio through the selected encoder" (SBC, AAC, aptX, aptX HD, LDAC; LDAC up to 990 kbps, still lossy). | The codec. | [Bluetooth services][aosp-bt], [Sony LDAC][sony-ldac] |
 | Bluetooth LE Audio (API 33+) | LC3, lossy. | The codec. | [LE Audio overview][and-lea] |
 
 **Pixel 7.** Google documents nothing for the Pixel 7 (a press report has Google confirming bit-perfect USB audio for
 the Pixel 8 series, not the 7). Read from the owner's Pixel 7 (Android 17, API 37) on 2026-12-01 with `dumpsys
-media.audio_policy` and `dumpsys media.audio_flinger`, nothing played:
+media.audio_policy` and `dumpsys media.audio_flinger`. **This was an idle dump, with nothing playing**: it shows how
+the outputs are configured, not what happens to a track. Everything below is **unconfirmed until device check a1**
+(and a2 to a4 for USB):
 
-- every speaker and primary output thread runs at **48 kHz**, float or 16/32-bit at the HAL;
+- every speaker and primary output thread is configured at **48 kHz**, float or 16/32-bit at the HAL (all in
+  standby);
 - the USB module has a `hifi_playback` mix port with **dynamic** formats, channels and rates for `USB Device Out` and
-  `USB Headset Out`, flags `AUDIO_OUTPUT_FLAG_NONE` (no `BIT_PERFECT` flag) and `mixerBehaviors: 0`. That reads as:
-  preferred mixer attributes at the DAC's own rates are possible, bit-perfect is not offered. A real DAC must confirm
-  it (check a4 below);
+  `USB Headset Out`, flags `AUDIO_OUTPUT_FLAG_NONE` (no `BIT_PERFECT` flag) and `mixerBehaviors: 0`. Our reading,
+  not confirmed: preferred mixer attributes at the DAC's own rates may be possible, bit-perfect does not appear to be
+  offered. Only a real DAC can confirm it (checks a2 and a4 below);
 - A2DP offers SBC, AAC and Opus; LE Audio LC3. There is no LDAC or aptX listed in the policy's encoded formats.
 
 ## 3. Measured: what the engines report
@@ -147,22 +147,25 @@ holds on any phone:
 - the stream is reported at the file's own rate and depth;
 - Android: the `AudioTrack` runs at the file's rate (nothing in the app resampled) and 24-bit goes as float (32), never
   16;
-- iOS: a positive output rate and no depth.
+- iOS: a sanity check only, a positive output rate and no depth. The rate is printed, not compared with the file's:
+  the hardware chooses it, and a 44.1 kHz file on a 48 kHz-only output rightly reports 48000.
 
 It prints one `OUTPUT_RATE` line per fixture. **These are a simulator's and an emulator's numbers, not a phone's.**
 
 ### iOS simulator (iPhone 17e, iOS 27.2, Xcode 27.2), 2026-12-01
 
-The Mac's output device ran at 48 kHz throughout (`system_profiler SPAudioDataType`).
+The Mac's output device ran at 48 kHz before and after the run (`system_profiler SPAudioDataType`). Only the first five
+columns were measured. The last is inferred from Apple's documentation and the Mac's rate: no conversion was observed,
+neither the Mac's to 48 kHz nor the 192 to 96 kHz step in AVAudioEngine's mixer.
 
-| Source | Stream reported | `EngineOutput` route | Output rate reported | Depth | Who converts |
+| Source | Stream reported | `EngineOutput` route | Output rate reported | Depth | Likely who converts (inferred, not observed) |
 | --- | --- | --- | --- | --- | --- |
 | FLAC 44.1/16 | `flac` 44100/16 | `speaker` ("Speaker") | 44100 | null | The simulator took the hint; the Mac converts 44.1 to 48 kHz after it. |
 | WAV 48/24 | `pcm` 48000/24 | `speaker` | 48000 | null | Nobody in the simulator. |
 | FLAC 96/24 | `flac` 96000/24 | `speaker` | 96000 | null | The simulator took the hint; the Mac converts to 48 kHz. |
 | FLAC 192/24 | `flac` 192000/24 | `speaker` | **96000** | null | The simulator's output stops at 96 kHz, so AVAudioEngine's mixer converts 192 to 96 kHz in the app's process; the Mac then converts to 48 kHz. |
 
-So the hint works on the simulator up to 96 kHz, and the report follows what the session actually ran at (the 192
+So the hint is taken on the simulator up to 96 kHz, and the report follows what the session actually ran at (the 192
 kHz file shows 96000, not 192000). That is the behaviour wanted from the report. What a phone's speaker does is
 another matter: Apple says the iPhone's built-in output needs an external DAC above 48 kHz, so 48000 for every file
 is the likely answer on the iPhone 15 Pro (check i1).
@@ -181,7 +184,7 @@ is the likely answer on the iPhone 15 Pro (check i1).
 HAL and processing format**, track gain −33 dB (the emulator's media volume). So on the emulator the app hands over
 every file whole, and the system resamples it to 48 kHz, reduces it to 16 bits and scales it by the volume. The
 app's report (`AudioTrack` rate and depth) says what the app did, not what the listener gets: that is why it must
-not be shown as "achieved" without the mixer's side (Finding 2).
+not be shown as "achieved" without the mixer's side (Finding 1).
 
 Two things the run corrected: 16-bit FLAC reaches the `AudioTrack` as float, not 16-bit integer, because Media3 asks
 the MediaCodec decoder for float whatever the depth once float output is on (exact, nothing lost). 16-bit integer PCM
@@ -193,10 +196,18 @@ above, and the printed numbers are in those jobs' logs only when a test fails.
 ## 4. Device checks (phase 4 device check)
 
 Owner's hands needed: the phones, a USB-C DAC if there is one, Bluetooth headphones. Each check records the
-`OUTPUT_RATE` lines (or the debug screen's output line) with the date. Run `output_rate_test.dart` on the device with
-the route in place (iOS: `flutter test integration_test/output_rate_test.dart -d <iPhone>`; Android: the
-`connectedDebugAndroidTest` command in `mobile/tool/android_integration_tests.sh` with `ANDROID_SERIAL` set). The test
-plays short tones: keep the volume low.
+`OUTPUT_RATE` lines with the date. The test plays short tones: keep the volume low.
+
+How to run the one file, from `mobile/`, with the route in place (`flutter devices` lists the ids):
+
+- **iPhone:** `flutter test integration_test/output_rate_test.dart -d <iPhone id>`. The `OUTPUT_RATE` lines print in
+  the terminal; if the run is made from Xcode instead (`ios/RunnerTests`), they are in Xcode's console.
+- **Pixel 7:** `flutter test integration_test/output_rate_test.dart -d <Pixel serial>`, or the instrumentation form CI
+  uses: `cd android && ANDROID_SERIAL=<serial> ./gradlew app:connectedDebugAndroidTest
+  -Ptarget=$PWD/../integration_test/output_rate_test.dart` (run `flutter build apk --debug` once first if
+  `android/gradlew` is missing). Read the lines with `adb -s <serial> logcat -d -s flutter | grep OUTPUT_RATE`.
+- On a phone, a failed check is not automatically a regression: a phone may refuse a rate the emulator takes (192
+  kHz has not been tried on the Pixel 7). Read the printed line first.
 
 **iPhone 15 Pro**
 
@@ -222,12 +233,13 @@ plays short tones: keep the volume low.
   and the USB output thread at the HAL's default rate (dumpsys).
 - **a3, Bluetooth.** Expect route `bluetooth`; the A2DP thread's rate in dumpsys; the codec in Settings, Developer
   options, Bluetooth audio codec.
-- **a4, USB mixer attributes (decision 0001 check 5).** With the DAC: `AudioManager.getSupportedMixerAttributes(dac)`
+- **a4, USB mixer attributes (decision 0001 check 5). Blocked** until a debug hook that calls
+  `getSupportedMixerAttributes` and `setPreferredMixerAttributes` exists in the engine; the app has no way to make
+  these calls today. Then, with the DAC: `AudioManager.getSupportedMixerAttributes(dac)`
   — list every entry (format, rate, channels, behaviour). If an entry matches the file (for example float or 24-bit
   at 96 kHz), set it with `setPreferredMixerAttributes`, play, and check in dumpsys that the USB thread runs at that
   rate and the track is not resampled; check what happens to 16-bit files and to other apps' sounds; clear it with
-  `clearPreferredMixerAttributes` and check it is gone after the app closes. Needs a debug hook; this is the trial
-  decision 0001 deferred, and its results decide whether the engine sets mixer attributes on USB.
+  `clearPreferredMixerAttributes` and check it is gone after the app closes. This is the trial decision 0001 deferred, and its results decide whether the engine sets mixer attributes on USB.
 
 ## Sources
 
