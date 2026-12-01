@@ -107,13 +107,20 @@ class NeupodAudio {
   /// [stopPcmCapture]. For the gapless join and decode checksum tests. In a
   /// release build it throws without reaching the engine (which has the
   /// capture compiled out or inert as well).
-  Future<void> startPcmCapture(String path, {required Duration maxDuration}) {
+  ///
+  /// [holdAtEnd]: see [AudioHostApi.startPcmCapture]; false for a capture
+  /// kept only for its dropouts under a play timed by the clock.
+  Future<void> startPcmCapture(
+    String path, {
+    required Duration maxDuration,
+    bool holdAtEnd = true,
+  }) {
     if (kReleaseMode) {
       return Future.error(
         UnsupportedError('PCM capture is for debug builds only'),
       );
     }
-    return _host.startPcmCapture(path, maxDuration.inMilliseconds);
+    return _host.startPcmCapture(path, maxDuration.inMilliseconds, holdAtEnd);
   }
 
   /// Ends a capture and describes the file written; null if none ran.

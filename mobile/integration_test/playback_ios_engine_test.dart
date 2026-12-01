@@ -222,28 +222,34 @@ void main() {
     // round, the capture); a play the output dropped out of is played again.
     final (:cap, :queue) = await untilUndisturbed(q, () async {
       await audio.setRepeatMode(EngineRepeatMode.all);
-      final (_, cap) = await underCapture(audio, path, () async {
-        await audio.setQueue(q, [
-          EngineItem(id: '$q:a', uri: a),
-          EngineItem(id: '$q:b', uri: b),
-        ]);
-        await reaches(
-          q,
-          (e) => e.status == EngineStatus.ready,
-          reason: 'ready',
-        );
-        // The next round opens with b: b plays twice in a row across the
-        // wrap.
-        await audio.setNextRound(0, ['$q:b', '$q:a']);
-        await audio.play();
-        final wrapped = await reaches(
-          q,
-          (e) => e.round == 1 && e.index == 1,
-          reason: 'the wrap, then a in the new round',
-        );
-        expect(wrapped.itemId, '$q:a');
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-      }, max: const Duration(seconds: 10));
+      final (_, cap) = await underCapture(
+        audio,
+        path,
+        () async {
+          await audio.setQueue(q, [
+            EngineItem(id: '$q:a', uri: a),
+            EngineItem(id: '$q:b', uri: b),
+          ]);
+          await reaches(
+            q,
+            (e) => e.status == EngineStatus.ready,
+            reason: 'ready',
+          );
+          // The next round opens with b: b plays twice in a row across the
+          // wrap.
+          await audio.setNextRound(0, ['$q:b', '$q:a']);
+          await audio.play();
+          final wrapped = await reaches(
+            q,
+            (e) => e.round == 1 && e.index == 1,
+            reason: 'the wrap, then a in the new round',
+          );
+          expect(wrapped.itemId, '$q:a');
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        },
+        max: const Duration(seconds: 10),
+        holdAtEnd: true,
+      );
       return ((cap: cap, queue: await audio.getQueue()), cap);
     }, reset: reset);
     expect(queue.items.map((i) => i.id), ['$q:b', '$q:a']);

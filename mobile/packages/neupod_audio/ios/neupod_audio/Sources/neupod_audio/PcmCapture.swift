@@ -38,6 +38,11 @@
   /// simulator).
   final class PcmRecorder: @unchecked Sendable {
     let path: String
+    /// The engine is left running at the end of the queue until the capture
+    /// stops, so the tail reaches the file (AudioEngine's end path). False:
+    /// the capture is kept only for its dropouts, and the engine ends as it
+    /// would without one.
+    let holdAtEnd: Bool
     private let maxFrames: Int64?
     private let lock = NSLock()
     private let handle: FileHandle
@@ -73,8 +78,12 @@
 
     /// Creates the file at [path] (replacing any) and taps [node].
     /// [currentId] is the entry playing now, marked at frame 0.
-    init(path: String, maxDurationMs: Int64, node: AVAudioPlayerNode, currentId: String?) throws {
+    init(
+      path: String, maxDurationMs: Int64, holdAtEnd: Bool, node: AVAudioPlayerNode,
+      currentId: String?
+    ) throws {
       self.path = path
+      self.holdAtEnd = holdAtEnd
       // Only into the app's own temporary folder (a test's file), never
       // anywhere else, a music folder least of all (the read-only guard).
       // Symlinks resolved on both sides (/var is /private/var on iOS), so
@@ -362,9 +371,10 @@
   /// player node's timeline, so that stretch of the entry is never rendered
   /// and the tap's buffers hold silence in its place. Each render cycle's
   /// timestamp is compared with the end of the one before; a jump forward
-  /// is a dropout (a jump back is the output's time starting again). An output stopped and started again (the engine reconnecting
-  /// for another format, or stopping at an error) is not one: the unit's
-  /// running state is watched, and the cycle after a start begins afresh.
+  /// is a dropout (a jump back is the output's time starting again). An
+  /// output stopped and started again (the engine reconnecting for another
+  /// format, or stopping at an error) is not one: the unit's running state
+  /// is watched, and the cycle after a start begins afresh.
   ///
   /// The render notify runs on the IO thread: it only writes into memory
   /// allocated here, never locks or allocates. It is read once the notify
@@ -468,11 +478,12 @@
   extension AudioEngine {
     /// Starts a capture to [path], replacing one already running. The
     /// segments already scheduled after the current one are registered so
-    /// a join that comes up is marked.
-    func startPcmCapture(path: String, maxDurationMs: Int64) throws {
+    /// a join that comes up is marked. [holdAtEnd]: see PcmRecorder.
+    func startPcmCapture(path: String, maxDurationMs: Int64, holdAtEnd: Bool) throws {
       _ = stopPcmCapture()
       let recorder = try PcmRecorder(
-        path: path, maxDurationMs: maxDurationMs, node: playerNode, currentId: currentItem?.id)
+        path: path, maxDurationMs: maxDurationMs, holdAtEnd: holdAtEnd, node: playerNode,
+        currentId: currentItem?.id)
       for segment in pendingSegments { recorder.scheduled(id: segment.id, timelineStart: segment.start) }
       self.recorder = recorder
     }

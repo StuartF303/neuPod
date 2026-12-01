@@ -219,16 +219,21 @@ Future<T> untilUndisturbed<T>(
 /// Runs [run] under a PCM capture to [path] (replaced) and returns its
 /// result with the capture; the capture is stopped even if [run] throws.
 /// For a play measured by the clock or the events, whose capture is read
-/// only for its dropouts ([untilUndisturbed]).
+/// only for its dropouts ([untilUndisturbed]): by default the capture does
+/// not hold the engine at the end of the queue, so the engine stops and
+/// deactivates the session before reporting `ended`, as it does without a
+/// capture, and a test timing the end times all of it. [holdAtEnd] true
+/// for a capture whose file is read to its end (the tail must reach it).
 Future<(T, PcmCapture)> underCapture<T>(
   NeupodAudio audio,
   String path,
   Future<T> Function() run, {
   Duration max = const Duration(seconds: 20),
+  bool holdAtEnd = false,
 }) async {
   await File(path).parent.create(recursive: true);
   if (File(path).existsSync()) File(path).deleteSync();
-  await audio.startPcmCapture(path, maxDuration: max);
+  await audio.startPcmCapture(path, maxDuration: max, holdAtEnd: holdAtEnd);
   final T result;
   PcmCapture? cap;
   try {

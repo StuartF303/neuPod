@@ -1443,7 +1443,18 @@ class AudioHostApi {
   /// gapless join and decode checksum tests compare. A capture already
   /// running is replaced. In a release build it is compiled out (iOS) or
   /// inert (Android) and throws (code `unavailable`).
-  Future<void> startPcmCapture(String path, int maxDurationMs) async {
+  ///
+  /// [holdAtEnd] (iOS): at the end of the queue the engine is left running
+  /// until the capture stops, so the last buffers reach the file; `ended`
+  /// is reported before the engine stops. False: a capture kept only for
+  /// its dropouts, with the engine's normal end path (stopped, session
+  /// deactivated, then `ended`), for a play timed by the clock. Android
+  /// ignores it.
+  Future<void> startPcmCapture(
+    String path,
+    int maxDurationMs,
+    bool holdAtEnd,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.startPcmCapture$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1452,7 +1463,7 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[path, maxDurationMs],
+      <Object?>[path, maxDurationMs, holdAtEnd],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(

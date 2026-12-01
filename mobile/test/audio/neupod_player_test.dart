@@ -107,6 +107,7 @@ class FakeNeupodAudio implements NeupodAudio {
   Future<void> startPcmCapture(
     String path, {
     required Duration maxDuration,
+    bool holdAtEnd = true,
   }) async => calls.add('startPcmCapture');
 
   @override
