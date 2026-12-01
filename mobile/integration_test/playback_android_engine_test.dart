@@ -170,7 +170,9 @@ void main() {
   testWidgets('Next after a plain Stop behaves as when not stopped', (
     tester,
   ) async {
-    // Mid-queue: a Bluetooth Next moves on to the next entry.
+    // Mid-queue: a Bluetooth Next moves on to the next entry, and plays: a
+    // Stop from playing keeps the play intent (a Stop from paused would leave
+    // it paused, decision 0014).
     const mid = 'android-stop-next-mid';
     await audio.setQueue(mid, items(mid, 3));
     await audio.play();
@@ -184,9 +186,10 @@ void main() {
     await _hooks.invokeMethod<void>('transport', 'next');
     final moved = await reaches(
       mid,
-      (e) => e.index == 1 && e.status != EngineStatus.idle,
-      reason: 'moved on after Stop',
+      (e) => e.index == 1 && e.isPlaying,
+      reason: 'moved on and playing after Stop',
     );
+    expect(moved.playWhenReady, isTrue);
     expect(moved.stopReason, isNull);
 
     // On the last entry: Next ends the queue, as when not stopped.
@@ -209,6 +212,58 @@ void main() {
     expect(ended.index, 1);
     expect(ended.status, EngineStatus.idle);
     expect((await audio.getQueue()).endedQueueId, last);
+  }, skip: skip != null);
+
+  testWidgets('removing the current entry after Next at the end drops the '
+      'reason and the ended mark', (tester) async {
+    const q = 'android-next-end-remove';
+    await audio.setQueue(q, items(q, 2), startIndex: 1);
+    await audio.play();
+    await reaches(q, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await _hooks.invokeMethod<void>('transport', 'next');
+    final ended = await reaches(
+      q,
+      (e) => e.stopReason == EngineStopReason.nextAtEnd,
+      reason: 'nextAtEnd',
+    );
+    expect((await audio.getQueue()).endedQueueId, q);
+    await audio.remove(ended.index);
+    final after = await reaches(
+      q,
+      (e) => e.queueLength == 1,
+      reason: 'the current entry removed',
+    );
+    expect(after.stopReason, isNull);
+    expect((await audio.getQueue()).endedQueueId, isNull);
+  }, skip: skip != null);
+
+  testWidgets('no controller changes the speed or the volume', (tester) async {
+    // A MediaController (a car, a watch, any app) and the platform session's
+    // transport controls (the system UI, Bluetooth) ask for speed 2 and, the
+    // MediaController, volume 0.5: refused, so the samples are not processed.
+    const q = 'android-no-processing';
+    await audio.setQueue(q, items(q, 1));
+    for (final path in ['controller', 'platform']) {
+      await audio.seekTo(0);
+      await _hooks.invokeMethod<void>('tryProcessing', path);
+      // Each path's seek to 3 s follows its requests: once it shows, they
+      // were handled.
+      await reaches(
+        q,
+        (e) => e.positionMs >= 3000,
+        reason: 'the $path seek after the requests',
+      );
+      final levels = (await _hooks.invokeMapMethod<String, Object?>('levels'))!;
+      expect(levels['speed'], 1.0, reason: path);
+      expect(levels['pitch'], 1.0, reason: path);
+      expect(levels['volume'], 1.0, reason: path);
+    }
+    final levels = (await _hooks.invokeMapMethod<String, Object?>('levels'))!;
+    expect(levels['controllerSpeed'], isFalse);
+    expect(levels['controllerVolume'], isFalse);
+    // The volume keys and the device's volume bar adjust the system's
+    // stream: the session plays locally (PlaybackInfo.PLAYBACK_TYPE_LOCAL).
+    expect(levels['playbackType'], 1);
   }, skip: skip != null);
 
   testWidgets('a plain Stop keeps the queue and says stop, not nextAtEnd', (

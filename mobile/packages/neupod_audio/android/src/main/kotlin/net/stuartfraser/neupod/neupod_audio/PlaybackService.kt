@@ -122,14 +122,19 @@ class PlaybackService : MediaSessionService() {
         /**
          * Other apps' controllers (the system UI, Bluetooth, Android Auto) may play, pause, seek,
          * skip and set repeat, but not edit the queue or shuffle it: the queue is the app's, and
-         * shuffle is a Dart rule (the engine reports shuffle off).
+         * shuffle is a Dart rule (the engine reports shuffle off). No controller, this app's
+         * included, may change the speed, the pitch or the player's volume (that would process
+         * the samples) or set the device volume through the session (the system volume is the
+         * system's): NeupodPlayer.NO_PROCESSING_COMMANDS.
          */
         override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.ConnectionResult> {
             val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-            val commands = base.availablePlayerCommands.buildUpon().remove(Player.COMMAND_SET_SHUFFLE_MODE)
+            val commands = base.availablePlayerCommands.buildUpon()
+                .remove(Player.COMMAND_SET_SHUFFLE_MODE)
+                .removeAll(*NeupodPlayer.NO_PROCESSING_COMMANDS)
             if (controller.packageName != packageName) {
                 commands.removeAll(Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SET_MEDIA_ITEM)
             }

@@ -5,6 +5,7 @@ package net.stuartfraser.neupod.neupod_audio
 import android.content.Context
 import android.media.AudioManager
 import android.view.KeyEvent
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -24,6 +25,14 @@ import kotlinx.coroutines.launch
  *   path a car's (Android Auto) or a watch's controller takes.
  * - `reattach`: drops the plugin's controller and engine listener and connects again, as a new
  *   Flutter engine's plugin does.
+ * - `tryProcessing` (`controller`, `platform`): asks for speed 2 and, through the MediaController,
+ *   player volume 0.5, then a seek to 3 s by the same path. The seek comes after the requests on
+ *   that path, so once it is seen, the requests were handled (or refused). `platform` is the
+ *   platform session's transport controls, the system UI's and Bluetooth's path.
+ * - `levels`: what the ExoPlayer itself runs at (`speed`, `pitch`, `volume`), whether the
+ *   plugin's MediaController is offered speed or volume (`controllerSpeed`, `controllerVolume`),
+ *   and the platform session's playback type (`playbackType`: 1 local, where the volume keys
+ *   adjust the system's stream).
  */
 class EngineTestHooks(
     private val engine: suspend () -> NeupodPlayer,
@@ -64,6 +73,36 @@ class EngineTestHooks(
                         }
                     }
                     "reattach" -> reconnect()
+                    "tryProcessing" -> when (call.arguments as String) {
+                        "controller" -> controller().run {
+                            setPlaybackSpeed(2f)
+                            volume = 0.5f
+                            seekTo(3000)
+                        }
+                        "platform" -> platformController().transportControls.run {
+                            setPlaybackSpeed(2f)
+                            seekTo(3000)
+                        }
+                        else -> {
+                            result.notImplemented()
+                            return@launch
+                        }
+                    }
+                    "levels" -> {
+                        val exo = engine().wrappedPlayer
+                        val offered = controller().availableCommands
+                        result.success(
+                            mapOf(
+                                "speed" to exo.playbackParameters.speed.toDouble(),
+                                "pitch" to exo.playbackParameters.pitch.toDouble(),
+                                "volume" to exo.volume.toDouble(),
+                                "controllerSpeed" to offered.contains(Player.COMMAND_SET_SPEED_AND_PITCH),
+                                "controllerVolume" to offered.contains(Player.COMMAND_SET_VOLUME),
+                                "playbackType" to platformController().playbackInfo?.playbackType,
+                            ),
+                        )
+                        return@launch
+                    }
                     else -> {
                         result.notImplemented()
                         return@launch
@@ -77,5 +116,12 @@ class EngineTestHooks(
                 result.error("failed", e.toString(), null)
             }
         }
+    }
+
+    /** A platform MediaController on the session's platform token, as the system UI holds. */
+    private suspend fun platformController(): android.media.session.MediaController {
+        engine()
+        val token = checkNotNull(PlaybackService.current?.platformToken) { "no session" }
+        return android.media.session.MediaController(context, token)
     }
 }

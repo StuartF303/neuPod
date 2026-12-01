@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -220,8 +221,10 @@ class NeupodPlayer(
         if (exo.mediaItemCount == 1) emptyQueueId = queueId
         if (index == exo.currentMediaItemIndex) {
             command()
-            // As on iOS, where removing the current entry loads another or clears: not stopped
-            // any more, and not ended.
+            // Media3 makes the entry that followed (or, for the last, the one before) current and
+            // keeps the player's state: idle stays idle and nothing is loaded. The stop reason and
+            // the ended mark go all the same, so both engines report alike: iOS loads another entry
+            // or clears here, which drops them there.
             stoppedBy = null
             endedQueueId = null
         }
@@ -282,14 +285,36 @@ class NeupodPlayer(
      * Shuffle is never offered. Next always is while there is a queue: on the last entry it
      * wraps or stops (`player_next`), where Media3 would refuse it, and a headset's or Bluetooth
      * device's Next must reach the rule.
+     *
+     * Speed and pitch and the player's own volume are never offered ([NO_PROCESSING_COMMANDS]):
+     * either would process the samples (Sonic's time-stretch, a gain in the sink), against the
+     * constitution's no-processing rule. Nor is setting the device volume through the player: the
+     * system volume is the system's (owner decision 10). The volume keys and the device's volume
+     * bar do not need it: the session plays locally, so the platform adjusts the stream itself.
      */
     override fun getAvailableCommands(): Player.Commands {
-        val commands = super.getAvailableCommands().buildUpon().remove(Player.COMMAND_SET_SHUFFLE_MODE)
+        val commands = super.getAvailableCommands().buildUpon()
+            .remove(Player.COMMAND_SET_SHUFFLE_MODE)
+            .removeAll(*NO_PROCESSING_COMMANDS)
         if (exo.mediaItemCount > 0) commands.addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         return commands.build()
     }
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    // The second guard for [NO_PROCESSING_COMMANDS]: whatever reaches the player, the speed and
+    // pitch stay 1 and the volume 1. (The device-volume setters are already no-ops: the ExoPlayer
+    // is built without device volume control.)
+
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {}
+
+    override fun setPlaybackSpeed(speed: Float) {}
+
+    override fun setVolume(volume: Float) {}
+
+    override fun mute() {}
+
+    override fun unmute() {}
 
     /** Every listener added, with the wrapper that reports this player's commands ([commandsListener]). */
     private val listeners = HashMap<Player.Listener, Player.Listener>()
@@ -698,6 +723,20 @@ class NeupodPlayer(
         const val QUEUE_ID = "net.stuartfraser.neupod.queueId"
         const val TRACK_ID = "net.stuartfraser.neupod.trackId"
 
+        /**
+         * Commands no controller is given, the app's own included: speed and pitch, the player's
+         * volume, and setting or adjusting the device volume. The engine never offers them
+         * ([getAvailableCommands]) and the session takes them from every controller
+         * (PlaybackService's `onConnectAsync`).
+         */
+        val NO_PROCESSING_COMMANDS = intArrayOf(
+            Player.COMMAND_SET_SPEED_AND_PITCH,
+            Player.COMMAND_SET_VOLUME,
+            Player.COMMAND_SET_DEVICE_VOLUME,
+            Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
+            Player.COMMAND_ADJUST_DEVICE_VOLUME,
+            Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
+        )
     }
 }
 
