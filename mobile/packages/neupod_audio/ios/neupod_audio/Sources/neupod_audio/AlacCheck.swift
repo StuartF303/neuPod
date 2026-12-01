@@ -17,12 +17,17 @@ import Foundation
 /// (decision 0016).
 ///
 /// So the first packets are decoded here, one at a time, with the same
-/// system decoder (AudioConverter), and each must give exactly the frames
-/// it holds: every packet but the last a full packet, the last at least one
-/// frame. A file that fails is unplayable, as one AVAudioFile cannot open:
-/// the engine reports it, or skips it when the queue reached it by itself
-/// (decision 0014). Damage only later in the file is not seen here; it plays
-/// as AVAudioFile plays it.
+/// system decoder (AudioConverter), and each must give the frames the
+/// packet table says it holds (the frames up to the next packet); the
+/// file's last packet may give fewer, down to what the file's length leaves
+/// for it (an encoder's partial last frame). A packet that gives no frames
+/// always fails. A file that fails is unplayable, as one AVAudioFile cannot
+/// open: the engine reports it, or skips it when the queue reached it by
+/// itself (decision 0014). Damage only later in the file is not seen here;
+/// it plays as AVAudioFile plays it.
+///
+/// A file that passed is remembered by path, size and modification time,
+/// so a seek or a reload of it does not decode its packets again.
 enum AlacCheck {
   /// Packets decoded at open: about 0.75 s at 44.1 kHz. The whole check
   /// costs about 2 ms on an M-series Mac, most of it opening the file and
@@ -30,8 +35,16 @@ enum AlacCheck {
   static let packetsChecked = 8
 
   /// Throws if the ALAC file at [url] has no packet table that covers its
-  /// [length], or one of its first packets does not decode in full.
+  /// [length], or one of its first packets does not decode in full. On any
+  /// thread.
   static func verify(_ url: URL, length: Int64) throws {
+    let key = Passed.key(url)
+    if let key, Passed.contains(key) { return }
+    try check(url, length: length)
+    if let key { Passed.insert(key) }
+  }
+
+  private static func check(_ url: URL, length: Int64) throws {
     func failure(_ reason: String) -> NSError {
       NSError(
         domain: "neupod_audio", code: 2,
@@ -58,13 +71,15 @@ enum AlacCheck {
       AudioFileGetProperty(file, kAudioFilePropertyMagicCookieData, &cookieSize, &cookie) == noErr
     else { throw failure("it has no ALAC configuration") }
 
-    var packets: UInt64 = 0
+    var packetCount: UInt64 = 0
     size = UInt32(MemoryLayout<UInt64>.size)
     guard
-      AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &size, &packets) == noErr
+      AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &size, &packetCount)
+        == noErr
     else { throw failure("its packet table cannot be read") }
-    let perPacket = UInt64(format.mFramesPerPacket)
-    guard length <= 0 || (packets > 0 && (perPacket == 0 || packets * perPacket >= UInt64(length)))
+    let packets = Int64(packetCount)
+    let perPacket = Int64(format.mFramesPerPacket)
+    guard length <= 0 || (packets > 0 && (perPacket == 0 || packets * perPacket >= length))
     else { throw failure("its packet table does not cover its length") }
     guard packets > 0 else { return }
 
@@ -74,6 +89,23 @@ enum AlacCheck {
       AudioFileGetProperty(file, kAudioFilePropertyMaximumPacketSize, &size, &maxPacket) == noErr,
       maxPacket > 0
     else { throw failure("its packet table cannot be read") }
+
+    var table = AudioFilePacketTableInfo()
+    size = UInt32(MemoryLayout<AudioFilePacketTableInfo>.size)
+    if AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &size, &table) != noErr {
+      table = AudioFilePacketTableInfo()
+    }
+
+    /// The first frame of packet [i] in the decoded stream (priming
+    /// included), from the packet table; nil if the file cannot say.
+    func frame(ofPacket i: Int64) -> Int64? {
+      var t = AudioFramePacketTranslation(mFrame: 0, mPacket: i, mFrameOffsetInPacket: 0)
+      var tsize = UInt32(MemoryLayout<AudioFramePacketTranslation>.size)
+      if AudioFileGetProperty(file, kAudioFilePropertyPacketToFrame, &tsize, &t) == noErr {
+        return t.mFrame
+      }
+      return perPacket > 0 ? i * perPacket : nil
+    }
 
     // Interleaved float, any rate and depth: only the frame count matters.
     var pcm = AudioStreamBasicDescription(
@@ -91,13 +123,13 @@ enum AlacCheck {
         converter, kAudioConverterDecompressionMagicCookie, cookieSize, cookie) == noErr
     else { throw failure("its ALAC configuration is not valid") }
 
-    // Room for one packet's frames, plus one to see a packet that claims more.
-    let room = max(perPacket, 4096) + 1
+    // Room for the largest packet ALAC allows (frameLength 16384), plus one
+    // to see a packet that gives more than it holds.
+    let room = max(perPacket, 16384) + 1
     let feed = PacketFeed(capacity: Int(maxPacket))
     var out = [Float](repeating: 0, count: Int(room) * Int(format.mChannelsPerFrame))
-    let checked = min(packets, UInt64(packetsChecked))
-    for i in 0..<checked {
-      guard feed.read(file, packet: Int64(i)) else { throw failure("packet \(i) cannot be read") }
+    for i in 0..<min(packets, Int64(packetsChecked)) {
+      guard feed.read(file, packet: i) else { throw failure("packet \(i) cannot be read") }
       AudioConverterReset(converter)
       var frames = UInt32(room)
       let status: OSStatus = out.withUnsafeMutableBytes { raw in
@@ -110,18 +142,49 @@ enum AlacCheck {
           converter, PacketFeed.supply, Unmanaged.passUnretained(feed).toOpaque(), &frames, &list,
           nil)
       }
+      // What the packet holds, from the packet table: the frames up to the
+      // next packet. The last packet may give fewer (a partial last frame),
+      // but at least what the file's length leaves for it.
+      let got = Int64(frames)
+      let first = frame(ofPacket: i)
       let last = i == packets - 1
+      let next = last ? nil : frame(ofPacket: i + 1)
       let whole: Bool
-      if perPacket == 0 {
-        whole = frames > 0
-      } else if last {
-        whole = frames > 0 && UInt64(frames) <= perPacket
+      if let first, let next, next > first {
+        whole = got == next - first
+      } else if last, let first, length > 0 {
+        let left = Int64(table.mPrimingFrames) + length - first
+        whole = got >= max(1, left) && got < room
       } else {
-        whole = UInt64(frames) == perPacket
+        whole = got > 0 && got < room
       }
       guard status == noErr || status == PacketFeed.drained, whole else {
         throw failure("its audio does not decode (packet \(i): \(frames) frames, status \(status))")
       }
+    }
+  }
+}
+
+/// Files that passed [AlacCheck], by path, size and modification time (a
+/// file rewritten in place is checked again). Bounded: cleared when full.
+private enum Passed {
+  private static let lock = NSLock()
+  private static var keys: Set<String> = []
+  private static let limit = 512
+
+  static func key(_ url: URL) -> String? {
+    guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+      let size = values.fileSize, let date = values.contentModificationDate
+    else { return nil }
+    return "\(url.path)\n\(size)\n\(date.timeIntervalSince1970)"
+  }
+
+  static func contains(_ key: String) -> Bool { lock.withLock { keys.contains(key) } }
+
+  static func insert(_ key: String) {
+    lock.withLock {
+      if keys.count >= limit { keys.removeAll() }
+      keys.insert(key)
     }
   }
 }

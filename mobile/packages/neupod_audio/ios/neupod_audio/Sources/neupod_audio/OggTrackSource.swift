@@ -72,6 +72,13 @@ final class OggTrackSource: TrackSource, @unchecked Sendable {
   /// system has): stop decoding for them now.
   func cancel() { feeds.cancelAll() }
 
+  #if DEBUG
+    /// Feeds alive now (debugEngine `liveOggFeeds`): a feed lives while its
+    /// source, its node buffers' callbacks or its queue work hold it.
+    fileprivate static let feedCount = SharedInt()
+    static var liveFeeds: Int { feedCount.value }
+  #endif
+
   /// The feed [prepare] made, kept for the [schedule] of the same range.
   private var prepared: OggFeed?
 
@@ -207,7 +214,14 @@ private final class OggFeed: @unchecked Sendable {
     self.frameCount = frameCount
     chunks = (frameCount + chunkFrames - 1) / chunkFrames
     ring = Ring(channels: Int(format.channelCount))
+    #if DEBUG
+      OggTrackSource.feedCount.value += 1
+    #endif
   }
+
+  #if DEBUG
+    deinit { OggTrackSource.feedCount.value -= 1 }
+  #endif
 
   func cancel() { lock.withLock { cancelled = true } }
 

@@ -196,10 +196,31 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
   current segment with nothing after it, the entry wanted, the format); otherwise it is dropped. The node and all
   engine state stay on the main actor; the source is handed over once, one thread using it at a time. What stays on
   the main thread is handing the buffers to the node: about 1 us per buffer, one per 0.7 s of audio (3 to 6 ms for
-  an hour). The join itself is unchanged (the node already plays the pre-scheduled segment); if the new current entry
-  ended before its follower was ready, the end would load the follower with an ordinary stop and start, as it does
-  for a format change. Checked by `gapless_join_test`, `playback_contract_test`, `playback_ios_engine_test` and
-  `ogg_opus_ios_test` on CI.
+  an hour). The join itself is unchanged (the node already plays the pre-scheduled segment).
+
+  The rules around it (after review, 2026-12-01):
+  - **Short entries stay on the main thread.** When the new current entry is under 1 s (`offMainShortest`), its
+    follower is opened and scheduled on the main thread as before, so a short track (CI's 0.3 to 0.75 s fixtures, a
+    real short track) never risks its join on the queue's latency. From 1 s up the work goes to the queue.
+  - **A late result is dropped.** If the result comes back with the node within 100 ms (`lateMargin`, two render
+    cycles of iOS's largest 93 ms IO buffer) of the current segment's end, or past it, it is not scheduled: the node
+    may have played out, and a follower scheduled then would start after a gap that would pass for a gapless join.
+    The end then finds nothing pre-scheduled and loads the follower with an ordinary stop and start, as for a format
+    change; the load's flush drops anything still in flight.
+  - **Stale work stops early.** The queue reads the engine's generation (a lock-protected copy) before opening and
+    before preparing; a flush meanwhile skips the rest.
+  - **No second open.** A queue change that wants the entry a prepare in flight is already opening does not open it
+    again on the main thread.
+
+  Tests (`engine_prepare_ios_test.dart`, iOS; debug hooks `delayPrepare:<ms>` to force the off-main path for short
+  entries and hold the result back, `prepareStats`, `liveOggFeeds`): a Vorbis A, B, A queue and an Opus track under
+  repeat one, both joined off main, start each entry exactly its length after the one before and repeat the first
+  play sample for sample; a result held back 800 ms past Next, a seek, repeat one, gapless off, a new queue or a media
+  services reset is dropped, with the start count and the capture's marks as the command alone gives (with a WAV and
+  with an Opus file as the follower); a result still out when a 0.3 s current entry ends is dropped and the follower
+  plays once, by a load; no Ogg feed outlives `clear()`. The pre-existing tests (`gapless_join_test`,
+  `playback_contract_test`, `playback_ios_engine_test`, `ogg_opus_ios_test`) keep the main-thread path covered: their
+  Ogg and gapless pairs are two-entry queues, or under 1 s, so none of them prepares off main.
 - **Very long files** (hours) schedule one buffer per 0.7 s up front, about 5,000 per hour. Cheap, but measured only
   on the simulator.
 - Opus's patent licences: libopus's `COPYING` points to the royalty-free licences of Xiph.Org, Microsoft and
