@@ -8,6 +8,11 @@
 // file failing as unplayable. Fixtures and their expected values:
 // integration_test/assets/audio (README.md, manifest.json).
 //
+// The timed plays run under the engine's PCM capture, read for its dropouts:
+// a play the output dropped out of (an audio overload, which ends it early
+// by the clock; see untilUndisturbed in support/engine_driver.dart) is not
+// measured, and the case is set up again, at most three times.
+//
 // The playback tests are iOS only: Android plays Ogg through Media3, which
 // its own engine work checks. The unreadable-file test runs on both.
 
@@ -20,6 +25,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod_audio/neupod_audio.dart';
+
+import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
 
 const _timeout = Duration(seconds: 30);
 const _fixtures = 'integration_test/assets/audio';
@@ -135,8 +142,25 @@ void main() {
     await audio.clear();
   });
 
+  /// Where a timed play's capture goes (read only for its dropouts).
+  final capturePath = '${Directory.systemTemp.path}/neupod_ogg_it/timed.wav';
+
+  /// Runs [play] (a timed play, from setting the queue to its end) under a
+  /// capture, and returns what it measured once a play had no dropout.
+  Future<T> undisturbed<T>(String what, Future<T> Function() play) =>
+      untilUndisturbed(
+        what,
+        () => underCapture(
+          audio,
+          capturePath,
+          play,
+          max: const Duration(seconds: 5),
+        ),
+        reset: audio.clear,
+      );
+
   /// Plays [names] as one queue from the top and returns the events, timed.
-  Future<List<(Duration, EngineEvent)>> playToEnd(
+  Future<List<(Duration, EngineEvent)>> playOnce(
     String q,
     List<String> names,
   ) async {
@@ -155,6 +179,12 @@ void main() {
     await rec.stop();
     return rec.events;
   }
+
+  /// [playOnce], set up again if the output dropped out.
+  Future<List<(Duration, EngineEvent)>> playToEnd(
+    String q,
+    List<String> names,
+  ) => undisturbed(q, () => playOnce(q, names));
 
   /// When the engine first reported [test] true.
   Duration firstAt(
@@ -222,24 +252,26 @@ void main() {
     tester,
   ) async {
     const q = 'ogg-seek';
-    await audio.setQueue(q, [
-      EngineItem(id: '$q:0', uri: await fixture('opus_48k_st.opus')),
-    ]);
-    await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
-    await audio.seekTo(600);
-    final seeked = await reaches(
-      q,
-      (e) => e.positionMs == 600,
-      reason: 'seeked',
-    );
+    final uri = await fixture('opus_48k_st.opus');
+    final (:seeked, :events) = await undisturbed(q, () async {
+      await audio.setQueue(q, [EngineItem(id: '$q:0', uri: uri)]);
+      await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
+      await audio.seekTo(600);
+      final seeked = await reaches(
+        q,
+        (e) => e.positionMs == 600,
+        reason: 'seeked',
+      );
+      final rec = record(q);
+      await audio.play();
+      await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'ended');
+      await rec.stop();
+      return (seeked: seeked, events: rec.events);
+    });
     expect(seeked.errorMessage, isNull);
-    final rec = record(q);
-    await audio.play();
-    await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'ended');
-    await rec.stop();
     final took =
-        (firstAt(rec.events, (e) => e.status == EngineStatus.ended) -
-                firstAt(rec.events, (e) => e.isPlaying))
+        (firstAt(events, (e) => e.status == EngineStatus.ended) -
+                firstAt(events, (e) => e.isPlaying))
             .inMilliseconds;
     debugPrint('opus from 600 ms: played the last 400 ms in $took ms');
     expect(took, inInclusiveRange(300, 1000));
@@ -253,12 +285,16 @@ void main() {
     // The engine's own PCM capture (debug builds, decision 0014) measures
     // the join to the frame; the events show B starts without the queue
     // ever leaving ready, and the wall clock that it is on time.
-    await audio.startPcmCapture(
-      '${Directory.systemTemp.path}/neupod_ogg_it/join.wav',
-      maxDuration: const Duration(seconds: 3),
-    );
-    final events = await playToEnd(q, [a, b]);
-    final capture = await audio.stopPcmCapture();
+    // A play the output dropped out of is played again (see above).
+    final (:events, :capture) = await untilUndisturbed(q, () async {
+      final (events, capture) = await underCapture(
+        audio,
+        '${Directory.systemTemp.path}/neupod_ogg_it/join.wav',
+        () => playOnce(q, [a, b]),
+        max: const Duration(seconds: 3),
+      );
+      return ((events: events, capture: capture), capture);
+    }, reset: audio.clear);
 
     final first = events.firstWhere((t) => t.$2.isPlaying).$2;
     expectFormat(first, codec: 'vorbis', rate: 44100, channels: 2);
@@ -295,8 +331,8 @@ void main() {
     expect(total, inInclusiveRange(1400, 2100));
 
     // 66150 frames in all, B's first exactly 32989 after A's.
-    expect(capture, isNotNull, reason: 'the iOS engine wrote no capture');
-    final marks = {for (final m in capture!.marks) m.itemId: m.frame};
+    // (underCapture fails the test if the iOS engine wrote no capture.)
+    final marks = {for (final m in capture.marks) m.itemId: m.frame};
     expect(marks['$q:1']! - marks['$q:0']!, 32989);
     expect(capture.frameCount - marks['$q:0']!, greaterThanOrEqualTo(66150));
   }, skip: _notIos);

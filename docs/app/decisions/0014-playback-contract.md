@@ -120,7 +120,8 @@ The result has the file's format and a mark (entry id and frame) where each entr
 test can find the join without guessing. It also lists the dropouts (`dropouts`, capture frames): where the output
 skipped a render cycle (an audio overload, frequent on a loaded CI simulator), so that a stretch of the entry was never
 rendered and the capture holds silence there. A test does not measure such a capture; it sets the case up again (at
-most three attempts, `EngineDriver.undisturbed`), and a capture with no dropout must pass. iOS reads a break in the
+most three attempts, `untilUndisturbed` in `integration_test/support/engine_driver.dart`; a play timed by the clock
+runs under a capture for its dropouts too), and a capture with no dropout must pass. iOS reads a jump forward in the
 output unit's sample time; Android captures before the AudioTrack, where an underrun takes nothing out, and reports
 none. On iOS it is compiled out of release builds (`#if DEBUG`). On Android it is
 inert unless the app is debuggable. In a release Dart build, `NeupodAudio` throws before it reaches the engine.

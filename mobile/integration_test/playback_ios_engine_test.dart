@@ -7,6 +7,10 @@
 // failed entry the queue reached be skipped (the firmware's service()
 // poll), and the output is reported with the achieved rate. The
 // platform-neutral rules are in the other playback tests. Runs on iOS only.
+//
+// A capture the output dropped out of (an audio overload, see
+// untilUndisturbed in support/engine_driver.dart) is not measured: the case
+// is set up again, at most three times.
 
 import 'dart:async';
 import 'dart:io';
@@ -16,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod/audio/test_media.dart';
 import 'package:neupod_audio/neupod_audio.dart';
+
+import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
 
 const _timeout = Duration(seconds: 30);
 const _rate = 44100;
@@ -93,48 +99,70 @@ void main() {
   ) async {
     final flac = await const TestMedia().flacItem();
     const q = 'ios-repeat-one';
-    await audio.setRepeatMode(EngineRepeatMode.one);
     final path = await capturePath(q);
-    await audio.startPcmCapture(path, maxDuration: const Duration(seconds: 10));
-    PcmCapture? cap;
-    late EngineEvent first;
-    late int startsBefore;
-    late int startsAfter;
-    final counts = <int>[];
-    final sub = audio.events.listen((e) {
-      if (e.queueId == q && (counts.isEmpty || counts.last != e.startCount)) {
-        counts.add(e.startCount);
+    // Set up from scratch each attempt (repeat one, the capture, the start
+    // counts); a play the output dropped out of is played again.
+    final (
+      :cap,
+      :startsBefore,
+      :startsAfter,
+      :counts,
+    ) = await untilUndisturbed(q, () async {
+      await audio.setRepeatMode(EngineRepeatMode.one);
+      await audio.startPcmCapture(
+        path,
+        maxDuration: const Duration(seconds: 10),
+      );
+      PcmCapture? cap;
+      late EngineEvent first;
+      late int startsBefore;
+      late int startsAfter;
+      final counts = <int>[];
+      final sub = audio.events.listen((e) {
+        if (e.queueId == q && (counts.isEmpty || counts.last != e.startCount)) {
+          counts.add(e.startCount);
+        }
+      });
+      try {
+        await audio.setQueue(q, [EngineItem(id: '$q:0', uri: flac.uri)]);
+        first = await reaches(
+          q,
+          (e) => e.status == EngineStatus.ready,
+          reason: 'ready',
+        );
+        await audio.play();
+        // Two restarts: three plays of the entry back to back.
+        final again = await reaches(
+          q,
+          (e) => e.startCount >= first.startCount + 2,
+          reason: 'two repeat-one restarts',
+        );
+        expect(again.index, 0);
+        expect(again.round, 0);
+        // Stop the capture while playing (it drains what was rendered),
+        // with the count read on either side: every start counted before
+        // the stop is in the capture; one counted during it may be.
+        startsBefore = (await audio.getState()).startCount - first.startCount;
+        cap = await audio.stopPcmCapture();
+        startsAfter = (await audio.getState()).startCount - first.startCount;
+      } finally {
+        cap ??= await audio.stopPcmCapture();
+        await audio.pause();
+        await sub.cancel();
       }
-    });
-    try {
-      await audio.setQueue(q, [EngineItem(id: '$q:0', uri: flac.uri)]);
-      first = await reaches(
-        q,
-        (e) => e.status == EngineStatus.ready,
-        reason: 'ready',
+      expect(cap, isNotNull);
+      final captured = cap!;
+      return (
+        (
+          cap: captured,
+          startsBefore: startsBefore,
+          startsAfter: startsAfter,
+          counts: counts,
+        ),
+        captured,
       );
-      await audio.play();
-      // Two restarts: three plays of the entry back to back.
-      final again = await reaches(
-        q,
-        (e) => e.startCount >= first.startCount + 2,
-        reason: 'two repeat-one restarts',
-      );
-      expect(again.index, 0);
-      expect(again.round, 0);
-      // Stop the capture while playing (it drains what was rendered), with
-      // the count read on either side: every start counted before the stop
-      // is in the capture; one counted during it may be.
-      startsBefore = (await audio.getState()).startCount - first.startCount;
-      cap = await audio.stopPcmCapture();
-      startsAfter = (await audio.getState()).startCount - first.startCount;
-    } finally {
-      cap ??= await audio.stopPcmCapture();
-      await audio.pause();
-      await sub.cancel();
-    }
-    expect(cap, isNotNull);
-    final marks = cap!.marks.where((m) => m.itemId == '$q:0').toList();
+    }, reset: reset);
+    final marks = cap.marks.where((m) => m.itemId == '$q:0').toList();
     // ignore: avoid_print
     print(
       'IOS repeat-one capture: ${cap.sampleRate} Hz ${cap.channelCount} ch '
@@ -188,32 +216,37 @@ void main() {
     final a = await _noiseWav('wrap_a', 0, la);
     final b = await _noiseWav('wrap_b', la, lb);
     const q = 'ios-wrap';
-    await audio.setRepeatMode(EngineRepeatMode.all);
     final path = await capturePath(q);
-    await audio.startPcmCapture(path, maxDuration: const Duration(seconds: 10));
-    PcmCapture? cap;
-    try {
-      await audio.setQueue(q, [
-        EngineItem(id: '$q:a', uri: a),
-        EngineItem(id: '$q:b', uri: b),
-      ]);
-      await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
-      // The next round opens with b: b plays twice in a row across the wrap.
-      await audio.setNextRound(0, ['$q:b', '$q:a']);
-      await audio.play();
-      final wrapped = await reaches(
-        q,
-        (e) => e.round == 1 && e.index == 1,
-        reason: 'the wrap, then a in the new round',
-      );
-      expect(wrapped.itemId, '$q:a');
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    } finally {
-      cap = await audio.stopPcmCapture();
-    }
-    final queue = await audio.getQueue();
+    // Set up from scratch each attempt (repeat all, the queue, the next
+    // round, the capture); a play the output dropped out of is played again.
+    final (:cap, :queue) = await untilUndisturbed(q, () async {
+      await audio.setRepeatMode(EngineRepeatMode.all);
+      final (_, cap) = await underCapture(audio, path, () async {
+        await audio.setQueue(q, [
+          EngineItem(id: '$q:a', uri: a),
+          EngineItem(id: '$q:b', uri: b),
+        ]);
+        await reaches(
+          q,
+          (e) => e.status == EngineStatus.ready,
+          reason: 'ready',
+        );
+        // The next round opens with b: b plays twice in a row across the
+        // wrap.
+        await audio.setNextRound(0, ['$q:b', '$q:a']);
+        await audio.play();
+        final wrapped = await reaches(
+          q,
+          (e) => e.round == 1 && e.index == 1,
+          reason: 'the wrap, then a in the new round',
+        );
+        expect(wrapped.itemId, '$q:a');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }, max: const Duration(seconds: 10));
+      return ((cap: cap, queue: await audio.getQueue()), cap);
+    }, reset: reset);
     expect(queue.items.map((i) => i.id), ['$q:b', '$q:a']);
-    final marks = cap!.marks.map((m) => '${m.itemId}@${m.frame}').toList();
+    final marks = cap.marks.map((m) => '${m.itemId}@${m.frame}').toList();
     // ignore: avoid_print
     print('IOS wrap capture marks: $marks');
     expect(cap.marks.length, greaterThanOrEqualTo(4));

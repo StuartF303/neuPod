@@ -32,7 +32,7 @@ import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
-import 'support/engine_driver.dart' show maxAttempts;
+import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
 
 const _timeout = Duration(seconds: 30);
 const _assets = 'integration_test/assets/audio';
@@ -134,34 +134,15 @@ void main() {
   /// one is not measured). Android has no such signal: it plays once.
   Future<T> undisturbed<T>(String what, Future<T> Function() play) async {
     if (!Platform.isIOS) return play();
-    final path = '${Directory.systemTemp.path}/neupod_capture/alac_flac.wav';
-    await File(path).parent.create(recursive: true);
-    final seen = <String>[];
-    for (var i = 1; i <= maxAttempts; i++) {
-      await audio.startPcmCapture(
-        path,
-        maxDuration: const Duration(seconds: 5),
-      );
-      final T result;
-      PcmCapture? cap;
-      try {
-        result = await play();
-      } finally {
-        cap = await audio.stopPcmCapture();
-      }
-      if (cap == null) throw StateError('$what: no capture was running');
-      if (cap.dropouts.isEmpty) return result;
-      final line =
-          'attempt $i of $maxAttempts: the output dropped out at capture '
-          'frame(s) ${cap.dropouts}';
-      // ignore: avoid_print
-      print('DROPOUT $what: $line; setting the case up again');
-      seen.add(line);
-      await player.setQueue(const []);
-    }
-    throw StateError(
-      '$what: the output dropped out in every attempt, nothing measured: '
-      '${seen.join('; ')}',
+    return untilUndisturbed(
+      what,
+      () => underCapture(
+        audio,
+        '${Directory.systemTemp.path}/neupod_capture/alac_flac.wav',
+        play,
+        max: const Duration(seconds: 5),
+      ),
+      reset: () => player.setQueue(const []),
     );
   }
 

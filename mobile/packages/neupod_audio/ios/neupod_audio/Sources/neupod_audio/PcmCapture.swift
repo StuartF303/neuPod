@@ -183,7 +183,7 @@
       lock.lock()
       defer { lock.unlock() }
       finished = true
-      let dropouts = (seen?.breaks ?? []).map { frame(atHost: $0.before) }
+      let dropouts = (seen?.breaks ?? []).map { frame(atHost: $0.skippedFrom) }
       let rate = format?.sampleRate ?? 0
       let channels = Int(format?.channelCount ?? 0)
       handle.seek(toFileOffset: 0)
@@ -361,8 +361,8 @@
   /// output's sample time then moves on past the skipped cycle; so does the
   /// player node's timeline, so that stretch of the entry is never rendered
   /// and the tap's buffers hold silence in its place. Each render cycle's
-  /// timestamp is compared with the end of the one before; a break is a
-  /// dropout. An output stopped and started again (the engine reconnecting
+  /// timestamp is compared with the end of the one before; a jump forward
+  /// is a dropout (a jump back is the output's time starting again). An output stopped and started again (the engine reconnecting
   /// for another format, or stopping at an error) is not one: the unit's
   /// running state is watched, and the cycle after a start begins afresh.
   ///
@@ -377,8 +377,20 @@
       /// Host time of the cycle before the break, and of the one after it.
       var before: UInt64 = 0
       var after: UInt64 = 0
+      /// Output frames in the cycle before the break.
+      var cycle: UInt32 = 0
       /// Output frames skipped.
       var frames: Double = 0
+
+      /// Host time where the skipped stretch began: the end of the cycle
+      /// before the break. Host time ran from [before] to [after] over
+      /// [cycle] + [frames] output frames, so it is placed by that rate (no
+      /// output rate needed). Main thread, once the notify is removed.
+      var skippedFrom: UInt64 {
+        let span = Double(cycle) + frames
+        guard after > before, span > 0 else { return before }
+        return before &+ UInt64(Double(after &- before) * Double(cycle) / span)
+      }
     }
 
     struct State {
@@ -427,10 +439,15 @@
     guard t.mFlags.contains(.sampleTimeValid) else { return noErr }
     if s.pointee.seen {
       let expected = s.pointee.lastSample + Double(s.pointee.lastFrames)
-      if t.mSampleTime != expected {
+      // Only a jump forward is a dropout: an overload skips cycles, so the
+      // sample time moves on past them, never back. A jump back is the
+      // output's time starting again (a restart the running state did not
+      // show): the cycle is taken afresh, as after a start.
+      if t.mSampleTime > expected {
         if s.pointee.count < OutputBreaks.capacity {
           s.pointee.breaks[s.pointee.count] = OutputBreaks.Break(
-            before: s.pointee.lastHost, after: t.mHostTime, frames: t.mSampleTime - expected)
+            before: s.pointee.lastHost, after: t.mHostTime, cycle: s.pointee.lastFrames,
+            frames: t.mSampleTime - expected)
         }
         s.pointee.count += 1
       }

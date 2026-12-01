@@ -35,6 +35,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
+import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
+
 const _timeout = Duration(seconds: 30);
 const _fixtures = 'integration_test/assets/audio';
 
@@ -467,8 +469,8 @@ void main() {
       return double.parse(seconds!.group(1)!);
     }
 
-    /// Plays [names] to the end, timed from the first playing state.
-    Future<List<(Duration, EngineEvent)>> playToEnd(
+    /// Plays [names] to the end once, timed from the first playing state.
+    Future<List<(Duration, EngineEvent)>> playOnce(
       String q,
       List<String> names,
     ) async {
@@ -504,6 +506,27 @@ void main() {
         await sub.cancel();
       }
     }
+
+    /// Plays [names] to the end, timed from the first playing state, under
+    /// a PCM capture read for its dropouts: a play the output dropped out
+    /// of (an audio overload; one skipped 93 ms cycle ends it that much
+    /// early) is not measured, and is set up again, at most three times
+    /// (untilUndisturbed, support/engine_driver.dart). The interruption
+    /// cases above run without a capture: a capture cannot follow the
+    /// engine a media services reset replaces, and is not what they test.
+    Future<List<(Duration, EngineEvent)>> playToEnd(
+      String q,
+      List<String> names,
+    ) => untilUndisturbed(
+      q,
+      () => underCapture(
+        audio,
+        '${Directory.systemTemp.path}/neupod_interrupt_it/$q.wav',
+        () => playOnce(q, names),
+        max: const Duration(seconds: 5),
+      ),
+      reset: audio.clear,
+    );
 
     testWidgets('a natural end is still an end, on time', (tester) async {
       const name = 'vorbis_44k_st.ogg';

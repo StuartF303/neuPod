@@ -168,38 +168,78 @@ extension PlayCaptured on EngineDriver {
 extension Undisturbed on EngineDriver {
   /// Runs [attempt] (which plays the case with capture on and returns the
   /// capture) until a capture has no dropout, and returns that one; at most
-  /// [maxAttempts] times.
-  ///
-  /// A dropout is an audio overload: the system's output thread skipped a
-  /// render cycle and that stretch of the entry was never rendered
-  /// ([PcmCapture.dropouts], iOS; a loaded CI simulator logs "IOWorkLoop:
-  /// skipping cycle due to overload"). Such a capture is not the engine's
-  /// whole output, so it is not measured: the case is set up again. A
-  /// capture with no dropout is returned for the caller's checks, which
-  /// fail the test as they would on the first attempt. Every attempt with
-  /// a dropout is printed (`DROPOUT`), and if all of them had one the test
-  /// fails.
+  /// [maxAttempts] times, with [reset] after each disturbed one. See
+  /// [untilUndisturbed].
   Future<CapturedPcm> undisturbed(
     String what,
     Future<CapturedPcm> Function() attempt,
-  ) async {
-    final seen = <String>[];
-    for (var i = 1; i <= maxAttempts; i++) {
-      final cap = await attempt();
-      if (cap.info.dropouts.isEmpty) return cap;
-      final line =
-          'attempt $i of $maxAttempts: the output dropped out at capture '
-          'frame(s) ${cap.info.dropouts}';
-      // ignore: avoid_print
-      print('DROPOUT $what: $line; setting the case up again');
-      seen.add(line);
-      await reset();
-    }
-    throw StateError(
-      '$what: the output dropped out in every attempt, nothing measured: '
-      '${seen.join('; ')}',
-    );
+  ) => untilUndisturbed(what, () async {
+    final cap = await attempt();
+    return (cap, cap.info);
+  }, reset: reset);
+}
+
+/// Runs [attempt] (which sets the case up from scratch, plays it under a
+/// PCM capture, and returns what it measured with that capture) until a
+/// capture has no dropout, and returns what that attempt measured; at most
+/// [maxAttempts] times, calling [reset] after each disturbed one.
+///
+/// A dropout is an audio overload: the system's output thread skipped a
+/// render cycle and that stretch of the entry was never rendered
+/// ([PcmCapture.dropouts], iOS; a loaded CI simulator logs "IOWorkLoop:
+/// skipping cycle due to overload"). Such a play is not the engine's whole
+/// output (and ends that much early by the clock), so it is not measured:
+/// the case is set up again. What an attempt with no dropout measured is
+/// returned for the caller's checks, which fail the test as they would on
+/// the first attempt. Every attempt with a dropout is printed (`DROPOUT`),
+/// and if all of them had one the test fails ("nothing measured").
+Future<T> untilUndisturbed<T>(
+  String what,
+  Future<(T, PcmCapture)> Function() attempt, {
+  required Future<void> Function() reset,
+}) async {
+  final seen = <String>[];
+  for (var i = 1; i <= maxAttempts; i++) {
+    final (result, cap) = await attempt();
+    if (cap.dropouts.isEmpty) return result;
+    final line =
+        'attempt $i of $maxAttempts: the output dropped out at capture '
+        'frame(s) ${cap.dropouts}';
+    // ignore: avoid_print
+    print('DROPOUT $what: $line; setting the case up again');
+    seen.add(line);
+    await reset();
   }
+  throw StateError(
+    '$what: the output dropped out in every attempt, nothing measured: '
+    '${seen.join('; ')}',
+  );
+}
+
+/// Runs [run] under a PCM capture to [path] (replaced) and returns its
+/// result with the capture; the capture is stopped even if [run] throws.
+/// For a play measured by the clock or the events, whose capture is read
+/// only for its dropouts ([untilUndisturbed]).
+Future<(T, PcmCapture)> underCapture<T>(
+  NeupodAudio audio,
+  String path,
+  Future<T> Function() run, {
+  Duration max = const Duration(seconds: 20),
+}) async {
+  await File(path).parent.create(recursive: true);
+  if (File(path).existsSync()) File(path).deleteSync();
+  await audio.startPcmCapture(path, maxDuration: max);
+  final T result;
+  PcmCapture? cap;
+  try {
+    result = await run();
+  } finally {
+    cap = await audio.stopPcmCapture();
+  }
+  if (cap == null) {
+    throw StateError('stopPcmCapture returned null: no capture was running');
+  }
+  return (result, cap);
 }
 
 class CapturedPcm {
