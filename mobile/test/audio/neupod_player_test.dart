@@ -113,6 +113,9 @@ class FakeNeupodAudio implements NeupodAudio {
   Future<PcmCapture?> stopPcmCapture() async => null;
 
   @override
+  Future<String> debugEngine(String action) async => '';
+
+  @override
   Future<void> play() async => calls.add('play');
 
   @override

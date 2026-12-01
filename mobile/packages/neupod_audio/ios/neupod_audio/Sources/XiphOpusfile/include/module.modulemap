@@ -1,0 +1,4 @@
+module XiphOpusfile {
+  header "opusfile.h"
+  export *
+}

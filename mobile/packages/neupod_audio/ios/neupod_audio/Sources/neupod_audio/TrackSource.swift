@@ -5,11 +5,18 @@ import AVFoundation
 /// One opened track, as [AudioEngine] plays it: PCM in a processing format,
 /// scheduled on the engine's player node a stretch at a time.
 ///
-/// The seam for decoders the system does not have (decision 0014): a source
-/// for Ogg Opus and Ogg Vorbis (the bundled Xiph decoders, owner decision 5)
-/// goes in its own file, decodes to PCM buffers and schedules them with
-/// `scheduleBuffer`; [TrackSources.open] is the one place that picks it.
-/// The engine itself only ever sees this protocol.
+/// The seam for decoders the system does not have (decision 0014):
+/// [OggTrackSource] (OggTrackSource.swift) plays Ogg Vorbis and Ogg Opus
+/// through the bundled Xiph decoders (owner decision 5, decision 0015);
+/// [TrackSources.open] is the one place that picks a source. The engine
+/// itself only ever sees this protocol.
+///
+/// The engine opens a new source for every load (a new track, a seek, a
+/// reschedule) and lets go of it once its frames have played or the node
+/// was stopped under them. Before the node is stopped under a schedule, or
+/// when the system has stopped it, the engine calls [cancel], so a source
+/// that decodes ahead (OggTrackSource) stops at once rather than when it is
+/// released.
 @MainActor
 protocol TrackSource: AnyObject {
   /// The PCM format the source schedules (the node is connected in it).
@@ -29,16 +36,26 @@ protocol TrackSource: AnyObject {
   func schedule(
     on node: AVAudioPlayerNode, from start: AVAudioFramePosition,
     frameCount: AVAudioFrameCount, completion: @escaping @Sendable () -> Void)
+
+  /// The frames scheduled so far will not be played: stop any work for
+  /// them. The source is not scheduled again afterwards.
+  func cancel()
 }
 
 /// Opens the right [TrackSource] for a file.
 @MainActor
 enum TrackSources {
-  /// Opens [url]. A format the system cannot read throws, and the engine
-  /// reports the entry as unplayable. To add a decoder (Ogg, phase 4), put
-  /// its source in its own file and pick it here, ahead of AVAudioFile.
+  /// Opens [url], choosing the decoder by the file's content, not its
+  /// name: an Ogg stream of Vorbis or Opus goes to the bundled decoders
+  /// (even where AVAudioFile could open it: iOS 18 cannot, and later
+  /// versions are not exact at the ends, decision 0015), anything else to
+  /// AVAudioFile. A file neither can read throws, and the engine reports the
+  /// entry as unplayable.
   static func open(_ url: URL) throws -> TrackSource {
-    try AVAudioFileSource(url: url)
+    if let codec = OggTrackSource.codec(of: url) {
+      return try OggTrackSource(url: url, codec: codec)
+    }
+    return try AVAudioFileSource(url: url)
   }
 }
 
@@ -89,6 +106,9 @@ final class AVAudioFileSource: TrackSource {
       completionCallbackType: .dataPlayedBack
     ) { _ in completion() }
   }
+
+  /// AVAudioFile is read by the node itself: nothing to stop.
+  func cancel() {}
 }
 
 private func fourCC(_ code: AudioFormatID) -> String {

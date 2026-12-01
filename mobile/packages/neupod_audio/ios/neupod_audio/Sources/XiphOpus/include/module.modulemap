@@ -1,0 +1,5 @@
+module XiphOpus {
+  header "opus.h"
+  header "opus_multistream.h"
+  export *
+}
