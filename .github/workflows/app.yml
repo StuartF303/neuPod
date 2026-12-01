@@ -286,12 +286,13 @@ jobs:
       - run: flutter build apk --debug
       # JVM unit tests of the app module's Kotlin (the scan service's session and engine keeper, decision 0009).
       # And the audio package's (the engine's rules: RouteMonitorTest, RoundShuffleOrderTest, ErrorRecoveryTest), plus
-      # its release and profile Kotlin, which the debug APK does not compile: their DebugTools (no PCM capture, no test
-      # hooks, src/release) must keep up with the debug one.
+      # its release Kotlin, which the debug APK does not compile: the release DebugTools (no PCM capture, no test hooks,
+      # src/release) must keep up with the debug one. The profile build compiles the same src/release, so it is not
+      # compiled again (that would also fetch the profile engine: run 46548008205 failed on a 429 from Maven Central).
       - name: Android unit tests
         run: >-
           (cd android && ./gradlew --no-daemon :app:testDebugUnitTest :neupod_audio:testDebugUnitTest
-          :neupod_audio:compileReleaseKotlin :neupod_audio:compileProfileKotlin)
+          :neupod_audio:compileReleaseKotlin)
       # The Flutter build above writes android/local.properties and the Gradle wrapper that this step needs.
       - name: Release manifest has no network permission
         run: |
