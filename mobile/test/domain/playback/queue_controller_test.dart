@@ -5,6 +5,7 @@
 // app/runtime/resume.c) on the Player port.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
@@ -44,6 +45,7 @@ class _Rig {
     this.resolve,
     PlayerState initial = PlayerState.empty,
     Duration resumeEvery = resumePeriod,
+    TrackPlaces? placesOf,
   }) : engine = EngineFakePlayer(initial),
        settings = MemorySettingsStore(settings) {
     controller = QueueController(
@@ -54,6 +56,7 @@ class _Rig {
       nowMs: () => now,
       resolve: resolve == null ? null : (entries) => resolve!(entries),
       sizeOf: (item) async => 100,
+      placesOf: placesOf,
       resumeEvery: resumeEvery,
     );
   }
@@ -1221,6 +1224,71 @@ void main() {
       expect(rig.resume.queue, isNotNull);
     });
 
+    ResumePlaces placesFor(List<QueueItem> items) => ResumePlaces(
+      const [ResumeFolder('f', 'local_folder', 'Music')],
+      [for (final i in items) ResumeFile(0, '${i.id}.flac')],
+    );
+
+    test('an ended queue that is not the saved one, with songs still '
+        'pending: the stale id dropped, the record kept whole; restored when '
+        'a scan ends, and both saves after it keep the engine\'s queue id '
+        'and where the files are', () async {
+      var ready = false;
+      final whole = library();
+      use(
+        _Rig(
+          resolve: (entries) async => ready ? whole(entries) : null,
+          placesOf: (items) async => placesFor(items),
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e2')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      await rig.settle();
+      expect(engine.calls, contains('clear'));
+      expect(c.hasQueue, isFalse);
+      expect(rig.resume.clears, 0);
+      expect(rig.resume.queue!.engineQueueId, 'e2', reason: 'kept whole');
+
+      ready = true; // a scan ended
+      await c.restoreSaved();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), [
+        'setQueue(2, 61000)',
+      ]);
+      final first = rig.resume.queue!;
+      expect(first.engineQueueId, engine.queueId);
+      expect(first.engineQueueId, isNotNull);
+      for (var i = 0; i < 20 && rig.resume.queue!.places == null; i++) {
+        await rig.settle();
+      }
+      final second = rig.resume.queue!;
+      expect(second.places, isNotNull, reason: 'the second save');
+      expect(second.engineQueueId, engine.queueId, reason: 'kept by it');
+      expect(second.generation, first.generation);
+    });
+
+    test('the saved queue ended while away, with songs still pending: the '
+        'record goes at launch, and a scan ending later brings nothing '
+        'back', () async {
+      use(
+        _Rig(
+          resolve: (entries) async => null, // pending
+          placesOf: (items) async => placesFor(items),
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e1')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      expect(rig.resume.queue, isNull);
+      await c.restoreSaved(); // a scan ended
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.queue, isNull);
+    });
+
     test(
       'a record cleared while the library was looked in is not restored',
       () async {
@@ -1349,6 +1417,194 @@ void main() {
       );
     });
 
+    test('a file found again under a new folder identity is the saved song '
+        '(by the URI it was found for), at its place and position', () {
+      // The whole queue now under new URIs, each found for its saved one.
+      ResumeTrack moved(String id, {int size = 10}) => ResumeTrack(
+        QueueItem(id: 'n$id', uri: 'file:///new/$id'),
+        size: size,
+        savedAs: 'file:///$id',
+      );
+      expect(
+        resumePlan(place, [moved('a'), moved('b'), moved('c')]),
+        const ResumePlan(
+          ResumePlanKind.exact,
+          entry: 2,
+          position: Duration(seconds: 5),
+        ),
+      );
+      expect(
+        resumePlan(place, [moved('a'), moved('b'), moved('c', size: 3)]),
+        const ResumePlan(ResumePlanKind.changed, entry: 2),
+      );
+      // Found for another saved file: not the saved song.
+      expect(
+        resumePlan(place, [
+          moved('a'),
+          moved('b'),
+          ResumeTrack(
+            const QueueItem(id: 'x', uri: 'file:///c'),
+            savedAs: 'file:///z',
+          ),
+        ]).kind,
+        ResumePlanKind.gone,
+      );
+    });
+
+    test('where the files were survives JSON, its folders once; a record '
+        'without it, or with a broken one, still loads and finds songs by '
+        'URI', () {
+      final places = ResumePlaces(
+        const [
+          ResumeFolder('bookmark-1', 'local_folder', 'Music'),
+          ResumeFolder('documents', 'local_folder', 'neuPod'),
+          ResumeFolder('dead', 'local_folder', 'Music', gone: true),
+        ],
+        const [ResumeFile(0, 'A/1.flac', 1234), null, ResumeFile(1, 'x.mp3')],
+      );
+      final rq = ResumeQueue(
+        generation: 2,
+        trackIds: const ['a', 'b', 'c'],
+        uris: const ['u1', 'u2', 'u3'],
+        state: (pq.PlayQueue()..buildList(3, 0)).export(),
+        places: places,
+      );
+      final json = rq.toJson();
+      expect(json['v'], 2, reason: 'additive: an older build reads it');
+      expect(json['folders'], [
+        ['bookmark-1', 'local_folder', 'Music'],
+        ['documents', 'local_folder', 'neuPod'],
+        ['dead', 'local_folder', 'Music', true],
+      ]);
+      expect(json['files'], [
+        [0, 'A/1.flac', 1234],
+        null,
+        [1, 'x.mp3', 0],
+      ]);
+      final back = ResumeQueue.fromJson(jsonDecode(jsonEncode(json)))!;
+      expect(back.places!.folders, places.folders);
+      expect(back.places!.files, places.files);
+      final first = back.entries.first.where!;
+      expect(first.folder, places.folders[0]);
+      expect(first.path, 'A/1.flac');
+      expect(first.size, 1234);
+      expect(first.then, places.folders);
+      expect(back.entries[1].where, isNull);
+
+      final none = ResumeQueue.fromJson(
+        Map.of(json)
+          ..remove('files')
+          ..remove('folders'),
+      )!;
+      expect(none.places, isNull);
+      expect(none.entries.first.where, isNull);
+      expect(none.uris, ['u1', 'u2', 'u3']);
+
+      for (final broken in <Map<String, Object?>>[
+        {
+          'files': [null],
+        }, // wrong length
+        {
+          'files': [
+            [5, 'a', 1],
+            null,
+            null,
+          ],
+        }, // no such folder
+        {
+          'folders': [
+            ['x', 'local_folder'],
+          ],
+        },
+        {'folders': 'x'},
+        {
+          'folders': [
+            ['x', 'local_folder', 'Music', 'yes'],
+          ],
+        },
+      ]) {
+        final r = ResumeQueue.fromJson(Map.of(json)..addAll(broken));
+        expect(r, isNotNull, reason: '$broken');
+        expect(r!.places, isNull, reason: '$broken');
+      }
+    });
+
+    test('a twin of the same kind and name when saved is told', () {
+      const music = ResumeFolder('t1', 'local_folder', 'Music');
+      const sd = ResumeFolder('t2', 'local_folder', 'Music');
+      const shared = ResumeFolder('mediastore:audio', 'media_store', 'Music');
+      expect(const ResumeWhere(music, 'a', 0, [music, sd]).hadTwin, isTrue);
+      expect(
+        const ResumeWhere(music, 'a', 0, [music, shared]).hadTwin,
+        isFalse,
+        reason: 'another kind is not a twin',
+      );
+      expect(const ResumeWhere(music, 'a', 0, [music]).hadTwin, isFalse);
+      const dead = ResumeFolder('t0', 'local_folder', 'Music', gone: true);
+      expect(
+        const ResumeWhere(music, 'a', 0, [dead, music]).hadTwin,
+        isFalse,
+        reason: 'a folder already gone when saved is no twin',
+      );
+    });
+
+    test('a saved queue is stored at once, then again with where its files '
+        'are, looked up once per queue and again for a new one', () async {
+      final asked = <List<String>>[];
+      final looking = <Completer<void>>[];
+      final rig = _Rig();
+      final c2 = QueueController(
+        player: rig.engine,
+        settings: SettingsPlaybackStore(rig.settings),
+        resume: rig.resume,
+        entropy: () => 1,
+        nowMs: () => 0,
+        placesOf: (items) async {
+          asked.add([for (final i in items) i.id]);
+          final wait = Completer<void>();
+          looking.add(wait);
+          await wait.future;
+          return ResumePlaces(
+            const [ResumeFolder('f', 'local_folder', 'Music')],
+            [
+              for (final i in items)
+                i.id == 't1' ? null : ResumeFile(0, '${i.id}.flac'),
+            ],
+          );
+        },
+      );
+      addTearDown(c2.dispose);
+      await c2.play(_items(3), 0);
+      await pumpEventQueue();
+      // Stored, and the place too, while the library is still looked in.
+      expect(rig.resume.queue, isNotNull);
+      expect(rig.resume.queue!.places, isNull);
+      expect(rig.resume.place, isNotNull);
+      await c2.playPause();
+      await pumpEventQueue();
+      expect(rig.resume.place!.playing, isFalse, reason: 'not held up');
+
+      looking.single.complete();
+      await pumpEventQueue();
+      expect(
+        [for (final f in rig.resume.queue!.places!.files) f?.path],
+        ['t0.flac', null, 't2.flac'],
+      );
+      await c2.setShuffle(true);
+      await pumpEventQueue();
+      expect(rig.resume.queue!.places, isNotNull);
+      expect(asked, hasLength(1), reason: 'the same queue: not asked again');
+
+      // A new queue asks again; nothing is kept from the old one.
+      await c2.play(_items(2), 0);
+      await pumpEventQueue();
+      expect(asked, hasLength(2));
+      expect(rig.resume.queue!.places, isNull);
+      looking.last.complete();
+      await pumpEventQueue();
+      expect(rig.resume.queue!.places!.files, hasLength(2));
+    });
+
     test('records survive JSON, and a broken one does not load', () {
       final q = pq.PlayQueue()
         ..seed(3)
@@ -1376,10 +1632,14 @@ void main() {
         engineQueueId: 'q9',
       );
       expect(ResumeQueue.fromJson(withId.toJson())!.engineQueueId, 'q9');
-      expect(
-        ResumeQueue.fromJson(withId.toJson()..['engineQueueId'] = 3),
-        isNull,
+      // A queue id that does not read is left out, as any optional part:
+      // the record still loads, taken for none the engine remembers.
+      final badId = ResumeQueue.fromJson(
+        withId.toJson()..['engineQueueId'] = 3,
       );
+      expect(badId, isNotNull);
+      expect(badId!.engineQueueId, isNull);
+      expect(badId.uris, withId.uris);
       expect(ResumePlace.fromJson(place.toJson())!.position, place.position);
       expect(ResumeQueue.fromJson({'v': 3}), isNull);
       // A version 1 record (ids, no files) is no record.
