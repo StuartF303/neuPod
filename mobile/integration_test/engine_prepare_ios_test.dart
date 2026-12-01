@@ -288,6 +288,7 @@ void main() {
         late EngineEvent held;
         late EngineEvent restarted;
         late ({int started, int scheduled, int dropped}) s;
+        late ({int started, int scheduled, int dropped}) afterRestart;
         final cap = await driver.undisturbed(
           q,
           () => driver.capture(q, () async {
@@ -302,13 +303,24 @@ void main() {
               (e) => e.startCount > atJoin,
               reason: 'b restarted',
             );
-            await Future<void>.delayed(const Duration(milliseconds: 300));
+            // The restart is a join too: it prepares the next round of b
+            // off main, held back 800 ms. Wait for it to come back, so it
+            // is counted here and not by the next test, then clear.
+            await Future<void>.delayed(const Duration(milliseconds: 1100));
+            afterRestart = await stats();
             await audio.clear();
           }),
         );
         expect(s.started, 1, reason: '$s');
         expect(s.scheduled, 0, reason: '$s');
         expect(s.dropped, 1, reason: '$s');
+        expect(afterRestart.started, 1, reason: 'the restart\'s prepare');
+        expect(
+          afterRestart.scheduled,
+          1,
+          reason: 'the next round of b, scheduled while b plays; $afterRestart',
+        );
+        expect(afterRestart.dropped, 0, reason: '$afterRestart');
         expect(held.index, 1);
         expect(held.repeatMode, EngineRepeatMode.one);
         expect(held.startCount, atJoin);
