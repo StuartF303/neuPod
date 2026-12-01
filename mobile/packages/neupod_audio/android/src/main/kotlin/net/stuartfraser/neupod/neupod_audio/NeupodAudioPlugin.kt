@@ -297,9 +297,9 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
 
     override suspend fun stopPcmCapture(): PcmCapture? = DebugTools.stopCapture()
 
-    /** An iOS engine test hook (AVAudioEngine configuration changes); Media3 has no equivalent. */
-    override suspend fun debugInterruptEngine() {
-        throw FlutterError("unavailable", "debugInterruptEngine is an iOS test hook", null)
+    /** iOS engine test hooks (AVAudioEngine stops, the session's IO buffer); Media3 has no equivalent. */
+    override suspend fun debugEngine(action: String): String {
+        throw FlutterError("unavailable", "debugEngine is an iOS test hook", null)
     }
 
     override suspend fun getSessionInfo(): SessionInfo {

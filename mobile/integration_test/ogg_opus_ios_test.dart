@@ -342,6 +342,51 @@ void main() {
     expect(failed.isPlaying, isFalse);
   }, skip: _notIos);
 
+  for (final rate in [4000, 400000]) {
+    testWidgets('a Vorbis header claiming $rate Hz is reported unplayable', (
+      tester,
+    ) async {
+      // The fixture with its identification header's rate rewritten and its
+      // first page's CRC recomputed, so libvorbis accepts the header (it
+      // only requires a rate above 0) and the engine's bounds (8 to 384 kHz,
+      // 1 to 8 channels) must refuse it.
+      final bytes = Uint8List.fromList(
+        (await rootBundle.load('$_fixtures/vorbis_44k_st.ogg')).buffer
+            .asUint8List(),
+      );
+      final packet = 27 + bytes[26];
+      expect(
+        String.fromCharCodes(bytes.sublist(packet + 1, packet + 7)),
+        'vorbis',
+      );
+      ByteData.sublistView(bytes)
+          .setUint32(packet + 12, rate, Endian.little); // the rate field
+      final pageLength = packet + bytes.sublist(27, packet).fold<int>(0, _sum);
+      bytes.setRange(22, 26, [0, 0, 0, 0]);
+      ByteData.sublistView(bytes)
+          .setUint32(22, _oggCrc(bytes.sublist(0, pageLength)), Endian.little);
+      final file = File(
+        '${Directory.systemTemp.path}/neupod_ogg_it/rate_$rate.ogg',
+      );
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes, flush: true);
+
+      final q = 'ogg-rate-$rate';
+      await audio.setQueue(q, [
+        EngineItem(id: '$q:0', uri: file.uri.toString()),
+      ]);
+      final failed = await reaches(
+        q,
+        (e) => e.errorMessage != null,
+        reason: 'error',
+      );
+      debugPrint('rate $rate: ${failed.errorMessage}');
+      expect(failed.errorMessage, contains('unsupported format'));
+      expect(failed.errorMessage, contains('$rate Hz'));
+      expect(failed.isPlaying, isFalse);
+    }, skip: _notIos);
+  }
+
   testWidgets('a file that is not audio at all, named .ogg, is reported '
       'unplayable', (tester) async {
     final junk = File('${Directory.systemTemp.path}/neupod_ogg_it/junk.ogg');
@@ -360,4 +405,21 @@ void main() {
     expect(failed.index, 0);
     expect(failed.isPlaying, isFalse);
   });
+}
+
+int _sum(int a, int b) => a + b;
+
+/// The Ogg page checksum: CRC-32 with polynomial 0x04c11db7, not reflected,
+/// starting from 0, over the page with its checksum field zeroed (RFC 3533).
+int _oggCrc(List<int> page) {
+  var crc = 0;
+  for (final byte in page) {
+    crc ^= byte << 24;
+    for (var i = 0; i < 8; i++) {
+      crc = (crc & 0x80000000) != 0
+          ? ((crc << 1) ^ 0x04c11db7) & 0xffffffff
+          : (crc << 1) & 0xffffffff;
+    }
+  }
+  return crc;
 }

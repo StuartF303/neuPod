@@ -12,9 +12,9 @@ import QuartzCore
 /// pre-scheduled: the engine is reconnected at the join, which can leave a
 /// short gap (decision 0001, mixed sample rates; measured in phase 4).
 ///
-/// Ogg Opus and Vorbis are not opened yet: they need the bundled Xiph
-/// decoders (owner decision 5, phase 4), a [TrackSource] of their own. Today
-/// such a file fails to open and is reported as unplayable.
+/// Ogg Opus and Vorbis play through the bundled Xiph decoders, a
+/// [TrackSource] of their own (OggTrackSource.swift; owner decision 5,
+/// decision 0015); everything else through AVAudioFile.
 ///
 /// The phase 4 contract (decision 0014, the package README): repeat one
 /// and repeat all (with the next round handed over by Dart) are applied
@@ -89,8 +89,11 @@ final class AudioEngine {
     var recorder: PcmRecorder?
   #endif
 
-  private let engine = AVAudioEngine()
-  private let node = AVAudioPlayerNode()
+  /// Rebuilt when the media services are reset (every AVAudioEngine object
+  /// is invalid then), otherwise for the life of the engine.
+  private var engine = AVAudioEngine()
+  private var node = AVAudioPlayerNode()
+  private var configurationObserver: NSObjectProtocol?
   private var connectedFormat: AVAudioFormat?
 
   /// How a scheduled segment came to be.
@@ -159,14 +162,16 @@ final class AudioEngine {
 
   init() {
     engine.attach(node)
+    observeConfiguration()
     let center = NotificationCenter.default
+    let session = AVAudioSession.sharedInstance()
     observers.append(
       center.addObserver(
-        forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        forName: AVAudioSession.mediaServicesWereResetNotification, object: session,
+        queue: .main
       ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.engineConfigurationChanged() }
+        MainActor.assumeIsolated { self?.mediaServicesReset() }
       })
-    let session = AVAudioSession.sharedInstance()
     observers.append(
       center.addObserver(
         forName: AVAudioSession.interruptionNotification, object: session, queue: .main
@@ -191,10 +196,27 @@ final class AudioEngine {
       })
   }
 
+  /// Watches the current engine's configuration changes (the observer
+  /// names the engine object, so a rebuilt engine needs a new one).
+  private func observeConfiguration() {
+    if let configurationObserver {
+      NotificationCenter.default.removeObserver(configurationObserver)
+    }
+    configurationObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.engineConfigurationChanged() }
+    }
+  }
+
   /// Stops playback and lets go of every system hook (plugin detach).
   func shutdown() {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
+    if let configurationObserver {
+      NotificationCenter.default.removeObserver(configurationObserver)
+    }
+    configurationObserver = nil
     onChange = nil
     #if DEBUG
       _ = stopPcmCapture()
@@ -268,16 +290,59 @@ final class AudioEngine {
       deactivateSession()
     }
 
-    /// Test hook: what the system does on a route or hardware-format change
-    /// (session reactivation, a rate change), in the order that races. The
-    /// engine is stopped under the node; the node's completion callbacks are
-    /// posted to the main queue; the configuration change notification
-    /// follows once they have run.
-    func debugInterruptEngine() {
-      engine.stop()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [engine] in
-        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    /// Test hooks (debug builds; AudioHostApi.debugEngine). Returns a line
+    /// describing what was done.
+    ///
+    /// - `configurationChange`: what the system does on a route or
+    ///   hardware-format change, in the order that races: the engine is
+    ///   stopped under the node, the node's completions are posted to the
+    ///   main queue, and the configuration change follows 100 ms later.
+    /// - `stopOnly`: the engine stopped with no notification at all; the
+    ///   fallback reload must resume playback.
+    /// - `earlyCompletion`: delivers the current segment's completion while
+    ///   the node is still playing it (as `.dataPlayedBack` can come before
+    ///   the node's sample time catches up, with a large IO buffer); the
+    ///   engine must look again later, not end or advance.
+    /// - `mediaServicesReset`: posts the media services reset notification
+    ///   (it cannot invalidate the objects as a real reset does).
+    /// - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
+    ///   (iOS uses about 93 ms when locked in the background) and reports
+    ///   what it gave.
+    func debugEngine(_ action: String) throws -> String {
+      switch action {
+      case "configurationChange":
+        engine.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [engine] in
+          NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        }
+        return "engine stopped; configuration change in 100 ms"
+      case "stopOnly":
+        engine.stop()
+        return "engine stopped; no notification"
+      case "earlyCompletion":
+        // The current segment's completion, delivered while the node is
+        // still playing it: what `.dataPlayedBack` arriving before the
+        // node's sample time catches up looks like to the engine.
+        guard let current = scheduled.first else { break }
+        segmentFinished(generation: generation, serial: current.serial, rendered: true)
+        return "completion of segment \(current.serial) delivered early"
+      case "mediaServicesReset":
+        NotificationCenter.default.post(
+          name: AVAudioSession.mediaServicesWereResetNotification,
+          object: AVAudioSession.sharedInstance())
+        return "media services reset posted"
+      case let a where a.hasPrefix("ioBuffer:"):
+        guard let seconds = Double(a.dropFirst("ioBuffer:".count)) else { break }
+        let session = AVAudioSession.sharedInstance()
+        try session.setPreferredIOBufferDuration(seconds)
+        return "ioBufferDuration \(session.ioBufferDuration) s (asked \(seconds)), "
+          + "rate \(session.sampleRate)"
+      default:
+        break
       }
+      throw NSError(
+        domain: "neupod_audio", code: 3,
+        userInfo: [NSLocalizedDescriptionKey: "Unknown debug action: \(action)"])
     }
   #endif
 
@@ -699,12 +764,27 @@ final class AudioEngine {
     // it: the system stops the engine for a route or hardware-format change
     // (session reactivation, a rate change, an overload) and posts the
     // configuration change after, so the callback can arrive first, with
-    // the generation still current. Only a segment the node has played to
-    // its end is finished; anything else is that stop: hold the position
-    // and reload from it (the configuration change does, as play would).
-    if rendered, !playedOut(current) {
-      stoppedUnderNode()
-      return
+    // the generation still current. That stop is the only thing taken for
+    // one: the engine no longer running (or the node with no render time).
+    // A running node whose sample time is still short of the end has played
+    // the data but not yet counted it: its time moves once per render
+    // cycle, and a cycle is about 93 ms (4096 frames) when iOS is locked in
+    // the background. Look again once the rest should have rendered.
+    if rendered {
+      switch playback(of: current) {
+      case .playedOut:
+        break
+      case .stopped:
+        stoppedUnderNode()
+        return
+      case .short(let seconds):
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.01) { [weak self] in
+          MainActor.assumeIsolated {
+            self?.segmentFinished(generation: generation, serial: serial, rendered: true)
+          }
+        }
+        return
+      }
     }
     #if DEBUG
       recorder?.noteOffset(node: node)
@@ -740,17 +820,26 @@ final class AudioEngine {
     }
   }
 
-  /// The node has rendered all of [segment]: the engine runs, the node
-  /// plays, and the node's sample time has reached the segment's end (less
-  /// one render cycle, 20 ms, as `.dataPlayedBack` may come as the last
-  /// cycle is handed on).
-  private func playedOut(_ segment: Segment) -> Bool {
+  private enum SegmentPlayback {
+    /// The node's sample time has reached the segment's end.
+    case playedOut
+    /// The engine is not running, or the node is not playing or has no
+    /// render time: the node was stopped under the segment.
+    case stopped
+    /// Running, but the node's time is short of the end by this long.
+    case short(TimeInterval)
+  }
+
+  /// Where the node is in [segment], to tell a completion that comes with
+  /// the end of its audio from one a stop caused.
+  private func playback(of segment: Segment) -> SegmentPlayback {
     guard engine.isRunning, node.isPlaying, let renderTime = node.lastRenderTime,
       let playerTime = node.playerTime(forNodeTime: renderTime)
-    else { return false }
+    else { return .stopped }
     let end = segment.timelineStart + AVAudioFramePosition(segment.frameCount)
-    let cycle = AVAudioFramePosition(segment.source.processingFormat.sampleRate * 0.02)
-    return playerTime.sampleTime >= end - cycle
+    let missing = end - playerTime.sampleTime
+    guard missing > 0 else { return .playedOut }
+    return .short(Double(missing) / segment.source.processingFormat.sampleRate)
   }
 
   /// A segment's completion came from the node being stopped under it, not
@@ -760,12 +849,31 @@ final class AudioEngine {
   /// generation moves on). A pause that lands between the true end and
   /// its callback comes here too: the position held is the end, so the next
   /// play finishes the entry at once, as the end would have.
+  ///
+  /// If nothing reloads within [fallbackReload] (a stop with no
+  /// configuration change after it), the engine reloads by itself, as the
+  /// configuration change would; a configuration change, a command or a
+  /// pause meanwhile moves the generation on or drops the intent, and the
+  /// fallback does nothing.
   private func stoppedUnderNode() {
     heldPositionMs = positionMs
     anchorTime = nil
     invalidateSchedule()
     notify()
+    let generation = self.generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallbackReload) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == generation, self.needsReload, self.playWhenReady,
+          self.status == .ready, let index = self.index
+        else { return }
+        self.load(index, positionMs: self.heldPositionMs)
+      }
+    }
   }
+
+  /// How long a stop under the node waits for a configuration change before
+  /// reloading by itself.
+  private static let fallbackReload: TimeInterval = 0.5
 
   /// The pre-scheduled entry [next] is already playing: a gapless join (an
   /// advance, a repeat-one restart, or a wrap). The finished segment has
@@ -839,9 +947,17 @@ final class AudioEngine {
       recorder?.timelineReset(node: node)
     #endif
     generation += 1
+    cancelScheduled()
     node.stop()
     scheduled = []
     timelineEnd = 0
+  }
+
+  /// Tells every scheduled segment's source that its schedule is over, so
+  /// it stops decoding for it (OggTrackSource's background fills). Before
+  /// the node is stopped, which runs the segments' callbacks.
+  private func cancelScheduled() {
+    for segment in scheduled { segment.source.cancel() }
   }
 
   private func clearPlayback(status: EngineStatus) {
@@ -1015,6 +1131,43 @@ final class AudioEngine {
   private func invalidateSchedule() {
     needsReload = true
     generation += 1
+    cancelScheduled()
+  }
+
+  /// The media services were reset (mediaserverd restarted): every
+  /// AVAudioEngine object and the session's settings are gone. Build a new
+  /// engine and node, set the session up again on the next activation, and
+  /// reload the current entry where it was: playing on if it was playing,
+  /// paused (and loaded on the next play) if it was paused.
+  private func mediaServicesReset() {
+    let wasPlaying = playWhenReady
+    heldPositionMs = positionMs
+    anchorTime = nil
+    #if DEBUG
+      _ = stopPcmCapture()
+    #endif
+    generation += 1
+    cancelScheduled()
+    scheduled = []
+    timelineEnd = 0
+    engine.stop()  // a no-op on an engine the reset already invalidated
+    engine = AVAudioEngine()
+    node = AVAudioPlayerNode()
+    engine.attach(node)
+    observeConfiguration()
+    connectedFormat = nil
+    sessionConfigured = false
+    sessionActive = false
+    guard status == .ready, let index else {
+      notify()
+      return
+    }
+    needsReload = true
+    if wasPlaying {
+      load(index, positionMs: heldPositionMs)
+    } else {
+      notify()
+    }
   }
 
   private func notify() { onChange?() }

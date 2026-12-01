@@ -63,6 +63,10 @@ final class OggTrackSource: TrackSource {
   /// buffers were stopped with the node, so stop decoding for them.
   deinit { feeds.cancelAll() }
 
+  /// The engine is stopping the node under this source's buffers (or the
+  /// system has): stop decoding for them now.
+  func cancel() { feeds.cancelAll() }
+
   func schedule(
     on node: AVAudioPlayerNode, from start: AVAudioFramePosition,
     frameCount: AVAudioFrameCount, completion: @escaping @Sendable () -> Void
@@ -202,7 +206,7 @@ private final class OggFeed: @unchecked Sendable {
         // Consumed: the node has read the slot, so the chunk a ring later
         // may be decoded into it.
         node.scheduleBuffer(buffer, completionCallbackType: .dataConsumed) { [self] _ in
-          queue.async { self.fill(k + ringSlots) }
+          queue.async { self.release(k) }
         }
       }
     }
@@ -228,6 +232,17 @@ private final class OggFeed: @unchecked Sendable {
       })!
     buffer.frameLength = AVAudioFrameCount(n)
     return buffer
+  }
+
+  /// The node has consumed chunk [k]: clear its slot, so that if decoding
+  /// ever falls behind the node plays silence there rather than audio a
+  /// ring old, then decode the chunk a ring later into it.
+  private func release(_ k: Int) {
+    let slot = k % ringSlots
+    for c in 0..<ring.channels {
+      ring.channel(c, slot: slot).update(repeating: 0, count: chunkFrames)
+    }
+    fill(k + ringSlots)
   }
 
   /// Decodes chunk [k] on the queue, unless the feed was cancelled.
@@ -276,6 +291,16 @@ final class OggDecoder: @unchecked Sendable {
   private let map: [Int]
   /// opusfile returns interleaved samples.
   private var interleaved: [Float] = []
+  /// A seek failed: the stream's position is unknown, so the rest reads as
+  /// the end (silence), never as audio from the wrong place.
+  private var exhausted = false
+
+  /// What a header may claim and still be played: mono to 7.1, 8 kHz to
+  /// 384 kHz. Anything else (a hostile or broken header can claim 255
+  /// channels or a rate of 1 Hz) is reported unplayable, never allocated
+  /// for.
+  static let channelRange = 1...8
+  static let rateRange = 8000...384_000
 
   static func failure(_ reason: String, url: URL) -> NSError {
     NSError(
@@ -305,8 +330,16 @@ final class OggDecoder: @unchecked Sendable {
           throw Self.failure("its chained streams change format", url: url)
         }
       }
+      guard Self.channelRange.contains(Int(first.channels)),
+        Self.rateRange.contains(Int(first.rate))
+      else {
+        ov_clear(vf)
+        vf.deallocate()
+        throw Self.failure(
+          "unsupported format (\(first.channels) channels at \(first.rate) Hz)", url: url)
+      }
       let total = ov_pcm_total(vf, -1)
-      guard ov_seekable(vf) != 0, total >= 0, first.rate > 0, first.channels > 0 else {
+      guard ov_seekable(vf) != 0, total >= 0 else {
         ov_clear(vf)
         vf.deallocate()
         throw Self.failure("its length cannot be read", url: url)
@@ -325,8 +358,12 @@ final class OggDecoder: @unchecked Sendable {
         op_free(of)
         throw Self.failure("its chained streams change format", url: url)
       }
+      guard Self.channelRange.contains(Int(count)) else {
+        op_free(of)
+        throw Self.failure("unsupported format (\(count) channels)", url: url)
+      }
       let total = op_pcm_total(of, -1)
-      guard op_seekable(of) != 0, total >= 0, count > 0 else {
+      guard op_seekable(of) != 0, total >= 0 else {
         op_free(of)
         throw Self.failure("its length cannot be read", url: url)
       }
@@ -371,22 +408,29 @@ final class OggDecoder: @unchecked Sendable {
     let probe = (0..<channels).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: 4096) }
     defer { probe.forEach { $0.deallocate() } }
     let got = read(into: probe, at: 0, frames: 4096)
-    seek(to: 0)
     if got <= 0 { throw Self.failure("its audio does not decode", url: url) }
+    if !seek(to: 0) { throw Self.failure("it cannot be read from the start again", url: url) }
   }
 
-  func seek(to frame: Int64) {
+  /// Seeks to [frame]; false (and the decoder exhausted, so the rest is
+  /// silence) if it failed.
+  @discardableResult
+  func seek(to frame: Int64) -> Bool {
+    let ok: Bool
     switch handle {
-    case .vorbis(let vf): _ = ov_pcm_seek(vf, frame)
-    case .opus(let of): _ = op_pcm_seek(of, frame)
-    case .silent: break
+    case .vorbis(let vf): ok = ov_pcm_seek(vf, frame) == 0
+    case .opus(let of): ok = op_pcm_seek(of, frame) == 0
+    case .silent: ok = true
     }
+    exhausted = !ok
+    return ok
   }
 
   /// Reads up to [frames] frames into channel runs [out] from offset [at].
   /// Returns the frames read: 0 at the end of the stream or on an error
   /// it cannot read past. A hole (a lost page) is skipped.
   func read(into out: [UnsafeMutablePointer<Float>], at offset: Int, frames: Int) -> Int {
+    if exhausted { return 0 }
     switch handle {
     case .vorbis(let vf):
       var pcm: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>? = nil

@@ -125,10 +125,11 @@ do.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
    - Only into the app's temporary folder; any other path is refused.
-   - A second debug hook, `debugInterruptEngine` (iOS only): stops the engine under the node as a route or
-     hardware-format change does, then posts the configuration change once the node's completions have reached the
-     main thread. A segment counts as finished only if the node played it to its end; a stop holds the position and
-     the configuration change reloads from it (`engine_interrupt_ios_test.dart`, decision 0015).
+   - A second debug hook, `debugEngine(action)` (iOS only): `configurationChange` stops the engine under the node
+     as a route or hardware-format change does, then posts the configuration change once the node's completions
+     have reached the main thread; `stopOnly` stops it with no notification; `mediaServicesReset` posts that
+     notification; `ioBuffer:<seconds>` sets the session's IO buffer (0.093 is what iOS uses locked in the
+     background). Tested in `engine_interrupt_ios_test.dart` (decision 0015).
 8. **Ogg** (built, owner decision 5, decision 0015): `OggTrackSource.swift` decodes with vorbisfile and opusfile
    (vendored under `Sources/Xiph*` by `scripts/app/vendor_xiph.sh`) into a ring of buffers scheduled with
    `scheduleBuffer`, refilled as each is played. `TrackSources.open` chooses it by content (`OggS` and the codec
@@ -146,6 +147,13 @@ do.
      failed last entry wraps past it.
    - `skipsUnplayable: true`.
 10. **Previous on the first entry** (built) restarts and never wraps, also under repeat all.
+11. **The system stopping the engine** (built). A segment's completion is a stop, not its end, only when the engine
+    is not running or the node has no render time: the position is held, `needsReload` set, and the configuration
+    change reloads from there, or the engine itself after 0.5 s if none comes. A running node whose sample time is
+    short of the end has played the data but not yet counted it (its time moves once per render cycle, up to 93 ms):
+    the engine looks again once the rest should have rendered. A media services reset builds a new engine and node
+    and reloads where it was, playing on or staying paused. Scheduled sources are cancelled before the node is
+    stopped (`TrackSource.cancel`), so an Ogg feed stops decoding at once.
 
 Also built: every command and queue edit first settles a gapless join the node has already made (the firmware's
 `service()` at the top of `player_next`, `player_prev` and `player_seek`). The completion callback reaches the main

@@ -108,12 +108,33 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
   reactivation), the player node calls the current segment's `.dataPlayedBack` completion at once, and that can reach
   the main actor before `AVAudioEngineConfigurationChange` invalidates the schedule, so the engine took the stop for
   the end of the track (or a gapless advance). Traced on the simulator with a debug hook that stops the engine and
-  posts the configuration change 100 ms later (`debugInterruptEngine`): the completion arrived 9 ms after the stop
-  with the engine stopped and the node's sample time unknown, and the track ended with 691 ms left (FLAC through
-  AVAudioFile likewise, 7 ms; the gapless Vorbis pair skipped to B after 24 ms). The engine now finishes a segment
-  only if the node has played it to its end (engine running, node playing, sample time at the end less 20 ms);
-  otherwise it holds the position and the configuration change reloads from it. `engine_interrupt_ios_test.dart`
-  forces the race for an Ogg file, an AVAudioFile and a gapless pair.
+  posts the configuration change 100 ms later (`debugEngine("configurationChange")`): the completion arrived 9 ms
+  after the stop with the engine stopped and the node's sample time unknown, and the track ended with 691 ms left
+  (FLAC through AVAudioFile likewise, 7 ms; the gapless Vorbis pair skipped to B after 24 ms).
+- **How the engine tells a stop from an end** (after review). A completion is a stop only when the engine is not
+  running or the node has no render time: the position is held and the configuration change reloads from it, or the
+  engine reloads by itself 0.5 s later if no configuration change comes. A running node whose sample time is short of
+  the end is not a stop: its time moves once per render cycle, and `.dataPlayedBack` can come first, by up to a cycle
+  (4096 frames, 93 ms, when iOS is locked in the background). The engine looks again once the rest should have
+  rendered, as often as needed, and never invalidates for it. A first version allowed 20 ms and invalidated
+  otherwise, which on a device could have stalled a natural end.
+  - On the simulator, the session gives the 93 ms buffer it is asked for (`ioBufferDuration` 0.0929 s), but every
+    natural completion there arrived with the node's time already at the end (11 of 11 traced), so the large-buffer
+    tests guard the end and the join with that buffer but cannot show the early completion. `earlyCompletion`
+    delivers the completion a third of the way in, with the node playing. With the 20 ms rule put back, the single
+    track and the gapless pair both stalled (30 s, no end, no join); with the fix both end and join on time. The real
+    timing is on the device checklist.
+  - A media services reset builds a new engine and node and reloads where it was, playing on or staying paused.
+    Every scheduled source is cancelled before the node is stopped (`TrackSource.cancel`), so a stopped Ogg feed stops
+    decoding at once.
+- `engine_interrupt_ios_test.dart` covers all of these: the configuration change race (an Ogg file, an AVAudioFile, a
+  gapless pair), a stop with no notification, a media services reset playing and paused, an early completion (a
+  track, a gapless pair), and a natural end and a gapless join with a 93 ms IO buffer.
+- **Hostile headers and failed seeks** (after review). A Vorbis or Opus header claiming more than 8 channels, or a
+  Vorbis rate outside 8 to 384 kHz, is reported unplayable before anything is allocated for it (tested with the
+  fixture's rate rewritten to 4 kHz and 400 kHz, CRC recomputed). A failed `ov_pcm_seek` or `op_pcm_seek` leaves the
+  decoder exhausted, so the rest is silence rather than audio from the wrong place; a ring slot is cleared once the
+  node has consumed it, so a decoder that falls behind gives silence, not audio a ring old.
 - Run on the iOS 27.2 simulator (iPhone 17, debug, 2026-12-01) with the engine fix, all passing:
   `ogg_opus_ios_test.dart` (Vorbis played 1000 ms in 1043 ms by the wall clock, Opus in 1056 ms, the last 400 ms
   after a seek in 458 ms, the gapless pair's join at 792 ms and end at 1552 ms);
@@ -133,8 +154,13 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
 - **Updates are ours.** Security fixes in the Xiph libraries must be watched for and vendored with the script. libogg
   and libopus release every year or two; libvorbis and opusfile have had no release since 2020 but are maintained.
 - **Only a real iPhone shows:** decoding speed and battery on an older phone (the ring gives 11 s of headroom at
-  48 kHz, 2.7 s at 192 kHz Vorbis), whether a real iPhone opens Ogg in AVAudioFile where the simulator does not (it does not change what plays), and the
-  gapless join measured by ear and by capture on the device.
+  48 kHz, 2.7 s at 192 kHz Vorbis), whether a real iPhone opens Ogg in AVAudioFile where the simulator does not (it
+  does not change what plays), the gapless join measured by ear and by capture on the device, and, locked in the
+  background (a 93 ms IO buffer), whether `.dataPlayedBack` comes before the node's time reaches the end and the end
+  and the join still land on time (the simulator never shows it; `earlyCompletion` stands in for it). A real media
+  services reset (Settings, Developer, Reset Media Services) should leave playback where it was.
+- **Decoding at a gapless join runs on the main thread** (the next track's first chunks are decoded when it is
+  scheduled); on the lead's backlog.
 - **Very long files** (hours) schedule one buffer per 0.7 s up front, about 5,000 per hour. Cheap, but measured only
   on the simulator.
 - Opus's patent licences: libopus's `COPYING` points to the royalty-free licences of Xiph.Org, Microsoft and

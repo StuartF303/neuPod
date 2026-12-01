@@ -59,6 +59,8 @@ let package = Package(
                 .define("USE_ALLOCA"),
                 .define("HAVE_LRINT"),
                 .define("HAVE_LRINTF"),
+                // opus_get_version_string() reports it (celt.c).
+                .define("PACKAGE_VERSION", to: "\"1.6.1\""),
                 .headerSearchPath("celt"),
                 .headerSearchPath("silk"),
                 .headerSearchPath("silk/float"),

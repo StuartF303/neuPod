@@ -1132,15 +1132,24 @@ interface AudioHostApi {
   /** Ends the capture and describes the file; null if none was running. */
   suspend fun stopPcmCapture(): PcmCapture?
   /**
-   * Test hook, debug builds only (iOS): does to the engine what the system
-   * does on a route or hardware-format change, in the order that races:
-   * stops the engine under the player node, lets the node's completion
-   * callbacks reach the main thread, then posts
-   * `AVAudioEngineConfigurationChange`. The engine must resume from where
-   * it was, not count the stopped track as played out. Throws (code
-   * `unavailable`) in a release build and on Android.
+   * Test hooks, debug builds only (iOS); returns what was done. [action]:
+   *
+   * - `configurationChange`: what the system does on a route or
+   *   hardware-format change, in the order that races: stops the engine
+   *   under the player node, lets the node's completion callbacks reach the
+   *   main thread, then posts `AVAudioEngineConfigurationChange`. The
+   *   engine must resume from where it was.
+   * - `stopOnly`: stops the engine with no notification; the engine must
+   *   reload by itself.
+   * - `earlyCompletion`: delivers the current segment's completion while
+   *   the node is still playing it; the engine must not end or advance.
+   * - `mediaServicesReset`: posts the media services reset notification.
+   * - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
+   *   (about 0.093 when iOS is locked in the background).
+   *
+   * Throws (code `unavailable`) in a release build and on Android.
    */
-  suspend fun debugInterruptEngine()
+  suspend fun debugEngine(action: String): String
 
   companion object {
     /** The codec used by AudioHostApi. */
@@ -1517,13 +1526,14 @@ interface AudioHostApi {
         }
       }
       run {
-        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugInterruptEngine$separatedMessageChannelSuffix", codec)
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugEngine$separatedMessageChannelSuffix", codec)
         if (api != null) {
-          channel.setMessageHandler { _, reply ->
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val actionArg = args[0] as String
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.debugInterruptEngine()
-                listOf(null)
+                listOf(api.debugEngine(actionArg))
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
               }

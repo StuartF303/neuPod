@@ -1409,28 +1409,40 @@ class AudioHostApi {
     return pigeonVar_replyValue as PcmCapture?;
   }
 
-  /// Test hook, debug builds only (iOS): does to the engine what the system
-  /// does on a route or hardware-format change, in the order that races:
-  /// stops the engine under the player node, lets the node's completion
-  /// callbacks reach the main thread, then posts
-  /// `AVAudioEngineConfigurationChange`. The engine must resume from where
-  /// it was, not count the stopped track as played out. Throws (code
-  /// `unavailable`) in a release build and on Android.
-  Future<void> debugInterruptEngine() async {
+  /// Test hooks, debug builds only (iOS); returns what was done. [action]:
+  ///
+  /// - `configurationChange`: what the system does on a route or
+  ///   hardware-format change, in the order that races: stops the engine
+  ///   under the player node, lets the node's completion callbacks reach the
+  ///   main thread, then posts `AVAudioEngineConfigurationChange`. The
+  ///   engine must resume from where it was.
+  /// - `stopOnly`: stops the engine with no notification; the engine must
+  ///   reload by itself.
+  /// - `earlyCompletion`: delivers the current segment's completion while
+  ///   the node is still playing it; the engine must not end or advance.
+  /// - `mediaServicesReset`: posts the media services reset notification.
+  /// - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
+  ///   (about 0.093 when iOS is locked in the background).
+  ///
+  /// Throws (code `unavailable`) in a release build and on Android.
+  Future<String> debugEngine(String action) async {
     final pigeonVar_channelName =
-        'dev.flutter.pigeon.neupod_audio.AudioHostApi.debugInterruptEngine$pigeonVar_messageChannelSuffix';
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.debugEngine$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[action],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-    _extractReplyValueOrThrow(
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
       pigeonVar_replyList,
       pigeonVar_channelName,
-      isNullValid: true,
+      isNullValid: false,
     );
+    return pigeonVar_replyValue! as String;
   }
 }
 

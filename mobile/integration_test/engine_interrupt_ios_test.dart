@@ -8,11 +8,19 @@
 // was once the configuration change arrives: never end the track, or skip to
 // the next one, early.
 //
-// `NeupodAudio.debugInterruptEngine` (debug builds) does what the system
-// does, in that racing order. Each case interrupts a track a third of the
-// way in and checks, by the wall clock, that the rest still takes about as
-// long as it should (the bug ended it within milliseconds), that the play
-// start count is unchanged, and that it ends at its full length.
+// `NeupodAudio.debugEngine` (debug builds) does what the system does:
+// `configurationChange` in that racing order, `stopOnly` with no
+// notification at all (the engine must reload by itself), and
+// `mediaServicesReset`. Each case interrupts a track a third of the way in
+// and checks, by the wall clock, that the rest still takes about as long as
+// it should (the bug ended it within milliseconds), that the play start
+// count is unchanged, and that it ends at its full length.
+//
+// And the other side: a natural end must never be taken for a stop. With
+// the session's IO buffer at 93 ms (4096 frames, what iOS uses when locked
+// in the background), `.dataPlayedBack` can come before the node's sample
+// time has caught up with the end; the track must still end, and a gapless
+// join still happen, on time.
 //
 // iOS only (the name holds `_ios_`): Android's Media3 engine has no
 // equivalent of AVAudioEngine's configuration change.
@@ -32,6 +40,14 @@ const _fixtures = 'integration_test/assets/audio';
 
 /// Where each track is interrupted (ms of playback).
 const _interruptAtMs = 300;
+
+/// How far past [_interruptAtMs] the position may be when the interruption
+/// is sent: the shortest entry interrupted (gapless A) is 748 ms long.
+const _interruptWindowMs = 250;
+
+/// How many times a run is set up again when the host delayed the position
+/// reads past [_interruptWindowMs].
+const _setUpAttempts = 3;
 
 /// How much sooner than the remaining audio the end (or the join) may be
 /// seen: the engine's position is read a little after the interruption, and
@@ -126,9 +142,61 @@ void main() {
   setUp(audio.clear);
   tearDownAll(audio.clear);
 
-  /// Plays [names] from the top, interrupts the engine [_interruptAtMs] in,
-  /// and returns the state just before the interruption, the events from
-  /// then on with the time each arrived, and the end.
+  /// Queues [names] and starts playing; returns once the position has
+  /// passed [_interruptAtMs], with the state then.
+  ///
+  /// The position is polled (events come with changes of state, not as the
+  /// position moves), and each read goes through the main thread: on a
+  /// loaded host a read can take hundreds of milliseconds, and the first
+  /// one past [_interruptAtMs] can land late in the track, in the next
+  /// entry, or after the end. Such a run is no test of the interruption, so
+  /// it is set up again, at most [_setUpAttempts] times; the checks that
+  /// follow only ever see a run interrupted where intended.
+  Future<EngineEvent> playPastInterruptPoint(
+    String q,
+    List<String> names,
+  ) async {
+    final missed = <String>[];
+    for (var attempt = 1; attempt <= _setUpAttempts; attempt++) {
+      await audio.setQueue(q, [
+        for (final (i, n) in names.indexed)
+          EngineItem(id: '$q:$i', uri: await fixture(n), title: n),
+      ]);
+      await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
+      await audio.play();
+      await reaches(q, (e) => e.isPlaying, reason: 'playing');
+      var before = await audio.getState();
+      final deadline = DateTime.now().add(_timeout);
+      while (before.status == EngineStatus.ready &&
+          before.index == 0 &&
+          before.positionMs < _interruptAtMs &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        before = await audio.getState();
+      }
+      if (before.status == EngineStatus.ready &&
+          before.isPlaying &&
+          before.index == 0 &&
+          before.positionMs >= _interruptAtMs &&
+          before.positionMs <= _interruptAtMs + _interruptWindowMs) {
+        return before;
+      }
+      missed.add(
+        'attempt $attempt: first read past $_interruptAtMs ms was index '
+        '${before.index}, ${before.status}, ${before.positionMs} ms',
+      );
+      debugPrint('$q: set up again (${missed.last})');
+      await audio.clear();
+    }
+    fail(
+      'could not interrupt mid-track in $_setUpAttempts attempts (the host '
+      'delayed every state read): ${missed.join('; ')}',
+    );
+  }
+
+  /// Plays [names] from the top, does [action] to the engine
+  /// [_interruptAtMs] in, and returns the state just before, the events
+  /// from then on with the time each arrived, and the end.
   Future<
     ({
       EngineEvent before,
@@ -136,40 +204,19 @@ void main() {
       EngineEvent ended,
     })
   >
-  interruptAndPlayOut(String q, List<String> names) async {
-    await audio.setQueue(q, [
-      for (final (i, n) in names.indexed)
-        EngineItem(id: '$q:$i', uri: await fixture(n), title: n),
-    ]);
-    await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
-    await audio.play();
-    await reaches(q, (e) => e.isPlaying, reason: 'playing');
-    // Events come with changes of state, not as the position moves: poll.
-    var before = await audio.getState();
-    final deadline = DateTime.now().add(_timeout);
-    while (before.positionMs < _interruptAtMs &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      before = await audio.getState();
-    }
-    expect(before.positionMs, greaterThanOrEqualTo(_interruptAtMs));
-    expect(before.index, 0);
-    expect(
-      before.status,
-      EngineStatus.ready,
-      reason:
-          'the test could not interrupt mid-track: the first state read after '
-          'playing began was already $before (state reads go through the '
-          'main thread; a stalled host delays them)',
-    );
-
+  interruptAndPlayOut(
+    String q,
+    List<String> names, {
+    String action = 'configurationChange',
+  }) async {
+    final before = await playPastInterruptPoint(q, names);
     final clock = Stopwatch()..start();
     final after = <(Duration, EngineEvent)>[];
     final sub = audio.events.listen((e) {
       if (e.queueId == q) after.add((clock.elapsed, e));
     });
     try {
-      await audio.debugInterruptEngine();
+      debugPrint('debugEngine($action): ${await audio.debugEngine(action)}');
       final ended = await reaches(
         q,
         (e) => e.status == EngineStatus.ended,
@@ -186,45 +233,113 @@ void main() {
     bool Function(EngineEvent e) test,
   ) => events.firstWhere((t) => test(t.$2)).$1;
 
+  /// Interrupts [name] with [action] and checks it resumed where it was and
+  /// played the rest: not ended early, not restarted or advanced. [waitMs]
+  /// is how long the engine may legitimately wait before reloading.
+  Future<void> resumesAndEndsOnTime(
+    String name, {
+    String action = 'configurationChange',
+    int waitMs = 0,
+  }) async {
+    final q = 'interrupt-$action-${name.split('.').first}';
+    final total = durationMs(name);
+    final r = await interruptAndPlayOut(q, [name], action: action);
+    final rest = total - r.before.positionMs;
+    final took = firstAt(
+      r.after,
+      (e) => e.status == EngineStatus.ended,
+    ).inMilliseconds;
+    debugPrint(
+      '$name ($action): interrupted at ${r.before.positionMs} ms; the '
+      'remaining $rest ms took $took ms',
+    );
+
+    // Not ended by the stop: the rest of the track was played.
+    expect(took, greaterThanOrEqualTo(rest - _earlyByMs));
+    expect(took, lessThanOrEqualTo(rest + waitMs + 1500));
+    // Resumed, not restarted or advanced: the same start, the same entry.
+    for (final (_, e) in r.after) {
+      expect(e.startCount, r.before.startCount, reason: '$e');
+      expect(e.index, 0, reason: '$e');
+      expect(e.errorMessage, isNull, reason: '$e');
+    }
+    final resumed = r.after
+        .map((t) => t.$2)
+        .firstWhere((e) => e.isPlaying, orElse: () => r.ended);
+    expect(resumed.positionMs, greaterThanOrEqualTo(_interruptAtMs - 50));
+    expect(r.ended.positionMs, total);
+  }
+
   for (final name in ['vorbis_44k_st.ogg', 'flac16_44k_st.flac']) {
     testWidgets('$name: interrupted, it resumes where it was and ends on '
         'time', (tester) async {
-      final q = 'interrupt-${name.split('.').first}';
-      final total = durationMs(name);
-      final r = await interruptAndPlayOut(q, [name]);
-      final rest = total - r.before.positionMs;
-      final took = firstAt(
-        r.after,
-        (e) => e.status == EngineStatus.ended,
-      ).inMilliseconds;
-      debugPrint(
-        '$name: interrupted at ${r.before.positionMs} ms; the remaining '
-        '$rest ms took $took ms',
-      );
-
-      // Not ended by the stop: the rest of the track was played.
-      expect(took, greaterThanOrEqualTo(rest - _earlyByMs));
-      expect(took, lessThanOrEqualTo(rest + 1500));
-      // Resumed, not restarted or advanced: the same start, the same entry.
-      for (final (_, e) in r.after) {
-        expect(e.startCount, r.before.startCount, reason: '$e');
-        expect(e.index, 0, reason: '$e');
-        expect(e.errorMessage, isNull, reason: '$e');
-      }
-      final resumed = r.after
-          .map((t) => t.$2)
-          .firstWhere((e) => e.isPlaying, orElse: () => r.ended);
-      expect(resumed.positionMs, greaterThanOrEqualTo(_interruptAtMs - 50));
-      expect(r.ended.positionMs, total);
+      await resumesAndEndsOnTime(name);
     });
   }
 
-  testWidgets('the gapless Vorbis pair: interrupted in A, it does not skip to '
-      'B early', (tester) async {
+  testWidgets('stopped with no configuration change after, it reloads by '
+      'itself and ends on time', (tester) async {
+    // The engine waits 0.5 s for a configuration change, then reloads.
+    await resumesAndEndsOnTime(
+      'vorbis_44k_st.ogg',
+      action: 'stopOnly',
+      waitMs: 500,
+    );
+  });
+
+  testWidgets('a media services reset while playing: a new engine plays on '
+      'from where it was', (tester) async {
+    await resumesAndEndsOnTime(
+      'vorbis_44k_st.ogg',
+      action: 'mediaServicesReset',
+    );
+  });
+
+  testWidgets('a media services reset while paused: it stays paused there, '
+      'and plays on when asked', (tester) async {
+    const name = 'vorbis_44k_st.ogg';
+    const q = 'interrupt-reset-paused';
+    await playPastInterruptPoint(q, [name]);
+    await audio.pause();
+    final paused = await reaches(q, (e) => !e.playWhenReady, reason: 'paused');
+    debugPrint(
+      'debugEngine(mediaServicesReset): '
+      '${await audio.debugEngine('mediaServicesReset')}',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    final after = await audio.getState();
+    expect(after.status, EngineStatus.ready, reason: '$after');
+    expect(after.playWhenReady, isFalse, reason: '$after');
+    expect(after.isPlaying, isFalse, reason: '$after');
+    expect(after.index, 0);
+    expect(
+      (after.positionMs - paused.positionMs).abs(),
+      lessThanOrEqualTo(50),
+      reason: 'paused at ${paused.positionMs}, after the reset $after',
+    );
+
+    final clock = Stopwatch()..start();
+    await audio.play();
+    final ended = await reaches(
+      q,
+      (e) => e.status == EngineStatus.ended,
+      reason: 'ended',
+    );
+    final rest = durationMs(name) - after.positionMs;
+    final took = clock.elapsedMilliseconds;
+    debugPrint('reset while paused: the remaining $rest ms took $took ms');
+    expect(took, greaterThanOrEqualTo(rest - _earlyByMs));
+    expect(ended.positionMs, durationMs(name));
+    expect(ended.startCount, paused.startCount);
+  });
+
+  /// The gapless Vorbis pair, A interrupted with [action]: B begins when A's
+  /// audio runs out, not before, and counts as one start.
+  Future<void> gaplessPairJoinsOnTime(String action) async {
     const a = 'gapless_vorbis_a.ogg';
     const b = 'gapless_vorbis_b.ogg';
-    const q = 'interrupt-gapless';
-    final r = await interruptAndPlayOut(q, [a, b]);
+    final q = 'interrupt-$action-gapless';
+    final r = await interruptAndPlayOut(q, [a, b], action: action);
     final restOfA = durationMs(a) - r.before.positionMs;
     final join = firstAt(r.after, (e) => e.index == 1).inMilliseconds;
     final end = firstAt(
@@ -232,8 +347,8 @@ void main() {
       (e) => e.status == EngineStatus.ended,
     ).inMilliseconds;
     debugPrint(
-      'gapless vorbis: interrupted at ${r.before.positionMs} ms; B began '
-      '$join ms later (A had $restOfA ms left), the end $end ms later',
+      'gapless vorbis ($action): interrupted at ${r.before.positionMs} ms; B '
+      'began $join ms later (A had $restOfA ms left), the end $end ms later',
     );
 
     expect(join, greaterThanOrEqualTo(restOfA - _earlyByMs));
@@ -242,9 +357,125 @@ void main() {
     expect(second.startCount, r.before.startCount + 1);
     expect(r.ended.index, 1);
     expect(r.ended.positionMs, durationMs(b));
+  }
+
+  testWidgets('the gapless Vorbis pair: interrupted in A, it does not skip to '
+      'B early', (tester) async {
+    await gaplessPairJoinsOnTime('configurationChange');
   });
 
-  test('the hook is debug-only', () {
-    expect(kDebugMode, isTrue, reason: 'integration tests run debug builds');
+  // A natural end must never be taken for a stop. `.dataPlayedBack` can come
+  // before the node's sample time has caught up with the end (its time moves
+  // once per render cycle, up to 93 ms locked in the background); the
+  // simulator does not show that timing even with a 93 ms IO buffer (see the
+  // group below), so the completion is delivered early on purpose, a third
+  // of the way in, with the node still playing. The engine must look again
+  // later, never end, advance or reload.
+  testWidgets('a completion that comes before the node has caught up does '
+      'not end the track', (tester) async {
+    await resumesAndEndsOnTime('vorbis_44k_st.ogg', action: 'earlyCompletion');
+  });
+
+  testWidgets('a completion that comes before the node has caught up does '
+      'not move the gapless pair on to B', (tester) async {
+    await gaplessPairJoinsOnTime('earlyCompletion');
+  });
+
+  group('with a 93 ms IO buffer (iOS locked in the background)', () {
+    setUp(() async {
+      final set = await audio.debugEngine('ioBuffer:0.093');
+      debugPrint('large IO buffer: $set');
+    });
+    tearDown(() async {
+      await audio.clear();
+      debugPrint(
+        'IO buffer back: ${await audio.debugEngine('ioBuffer:0.005')}',
+      );
+    });
+
+    /// The session's IO buffer now (asked again while it is active).
+    Future<double> ioBuffer() async {
+      final line = await audio.debugEngine('ioBuffer:0.093');
+      final seconds = RegExp(r'ioBufferDuration ([0-9.e-]+) s')
+          .firstMatch(line);
+      expect(seconds, isNotNull, reason: line);
+      return double.parse(seconds!.group(1)!);
+    }
+
+    /// Plays [names] to the end, timed from the first playing state.
+    Future<List<(Duration, EngineEvent)>> playToEnd(
+      String q,
+      List<String> names,
+    ) async {
+      await audio.setQueue(q, [
+        for (final (i, n) in names.indexed)
+          EngineItem(id: '$q:$i', uri: await fixture(n), title: n),
+      ]);
+      await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
+      final clock = Stopwatch()..start();
+      final events = <(Duration, EngineEvent)>[];
+      final sub = audio.events.listen((e) {
+        if (e.queueId == q) events.add((clock.elapsed, e));
+      });
+      try {
+        await audio.play();
+        await reaches(q, (e) => e.isPlaying, reason: 'playing');
+        // The buffer this run really had: the check below means nothing
+        // with a short one.
+        final buffer = await ioBuffer();
+        debugPrint('$q: IO buffer $buffer s while playing');
+        expect(
+          buffer,
+          greaterThanOrEqualTo(0.08),
+          reason: 'the session did not give a large IO buffer',
+        );
+        await reaches(
+          q,
+          (e) => e.status == EngineStatus.ended,
+          reason: 'ended',
+        );
+        return events;
+      } finally {
+        await sub.cancel();
+      }
+    }
+
+    testWidgets('a natural end is still an end, on time', (tester) async {
+      const name = 'vorbis_44k_st.ogg';
+      final events = await playToEnd('big-buffer-end', [name]);
+      final playing = events.firstWhere((t) => t.$2.isPlaying);
+      final ended = events.firstWhere((t) => t.$2.status == EngineStatus.ended);
+      final took = (ended.$1 - playing.$1).inMilliseconds;
+      debugPrint('93 ms buffer: played 1000 ms in $took ms');
+      expect(took, inInclusiveRange(900, 1600));
+      expect(ended.$2.positionMs, durationMs(name));
+      expect(ended.$2.errorMessage, isNull);
+      expect(ended.$2.startCount, playing.$2.startCount);
+    });
+
+    testWidgets('a gapless join is still a join, on time', (tester) async {
+      const a = 'gapless_vorbis_a.ogg';
+      const b = 'gapless_vorbis_b.ogg';
+      final events = await playToEnd('big-buffer-join', [a, b]);
+      final playing = events.firstWhere((t) => t.$2.isPlaying);
+      final joined = events.firstWhere((t) => t.$2.index == 1);
+      final ended = events.firstWhere((t) => t.$2.status == EngineStatus.ended);
+      final join = (joined.$1 - playing.$1).inMilliseconds;
+      final total = (ended.$1 - playing.$1).inMilliseconds;
+      debugPrint('93 ms buffer: join at $join ms (748), end at $total ms');
+      expect(join, inInclusiveRange(650, 1250));
+      expect(total, inInclusiveRange(1400, 2100));
+      // A join, not a reload: B counted once, the queue never left ready.
+      expect(joined.$2.startCount, playing.$2.startCount + 1);
+      for (final (_, e) in events.skipWhile((t) => !t.$2.isPlaying)) {
+        expect(
+          e.status == EngineStatus.ready || e.status == EngineStatus.ended,
+          isTrue,
+          reason: '$e',
+        );
+      }
+      expect(ended.$2.index, 1);
+      expect(ended.$2.positionMs, durationMs(b));
+    });
   });
 }

@@ -1040,14 +1040,23 @@ protocol AudioHostApi {
   func startPcmCapture(path: String, maxDurationMs: Int64) async throws
   /// Ends the capture and describes the file; null if none was running.
   func stopPcmCapture() async throws -> PcmCapture?
-  /// Test hook, debug builds only (iOS): does to the engine what the system
-  /// does on a route or hardware-format change, in the order that races:
-  /// stops the engine under the player node, lets the node's completion
-  /// callbacks reach the main thread, then posts
-  /// `AVAudioEngineConfigurationChange`. The engine must resume from where
-  /// it was, not count the stopped track as played out. Throws (code
-  /// `unavailable`) in a release build and on Android.
-  func debugInterruptEngine() async throws
+  /// Test hooks, debug builds only (iOS); returns what was done. [action]:
+  ///
+  /// - `configurationChange`: what the system does on a route or
+  ///   hardware-format change, in the order that races: stops the engine
+  ///   under the player node, lets the node's completion callbacks reach the
+  ///   main thread, then posts `AVAudioEngineConfigurationChange`. The
+  ///   engine must resume from where it was.
+  /// - `stopOnly`: stops the engine with no notification; the engine must
+  ///   reload by itself.
+  /// - `earlyCompletion`: delivers the current segment's completion while
+  ///   the node is still playing it; the engine must not end or advance.
+  /// - `mediaServicesReset`: posts the media services reset notification.
+  /// - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
+  ///   (about 0.093 when iOS is locked in the background).
+  ///
+  /// Throws (code `unavailable`) in a release build and on Android.
+  func debugEngine(action: String) async throws -> String
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -1430,27 +1439,38 @@ class AudioHostApiSetup {
     } else {
       stopPcmCaptureChannel.setMessageHandler(nil)
     }
-    /// Test hook, debug builds only (iOS): does to the engine what the system
-    /// does on a route or hardware-format change, in the order that races:
-    /// stops the engine under the player node, lets the node's completion
-    /// callbacks reach the main thread, then posts
-    /// `AVAudioEngineConfigurationChange`. The engine must resume from where
-    /// it was, not count the stopped track as played out. Throws (code
-    /// `unavailable`) in a release build and on Android.
-    let debugInterruptEngineChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugInterruptEngine\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    /// Test hooks, debug builds only (iOS); returns what was done. [action]:
+    ///
+    /// - `configurationChange`: what the system does on a route or
+    ///   hardware-format change, in the order that races: stops the engine
+    ///   under the player node, lets the node's completion callbacks reach the
+    ///   main thread, then posts `AVAudioEngineConfigurationChange`. The
+    ///   engine must resume from where it was.
+    /// - `stopOnly`: stops the engine with no notification; the engine must
+    ///   reload by itself.
+    /// - `earlyCompletion`: delivers the current segment's completion while
+    ///   the node is still playing it; the engine must not end or advance.
+    /// - `mediaServicesReset`: posts the media services reset notification.
+    /// - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
+    ///   (about 0.093 when iOS is locked in the background).
+    ///
+    /// Throws (code `unavailable`) in a release build and on Android.
+    let debugEngineChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugEngine\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
-      debugInterruptEngineChannel.setMessageHandler { _, reply in
+      debugEngineChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let actionArg = args[0] as! String
         Task { @MainActor in
           do {
-            try await api.debugInterruptEngine()
-            reply(wrapResult(nil))
+            let result = try await api.debugEngine(action: actionArg)
+            reply(wrapResult(result))
           } catch {
             reply(wrapError(error))
           }
         }
       }
     } else {
-      debugInterruptEngineChannel.setMessageHandler(nil)
+      debugEngineChannel.setMessageHandler(nil)
     }
   }
 }

@@ -13,8 +13,10 @@ import AVFoundation
 ///
 /// The engine opens a new source for every load (a new track, a seek, a
 /// reschedule) and lets go of it once its frames have played or the node
-/// was stopped under them. A source may stop work for its scheduled frames
-/// when it is released (OggTrackSource stops decoding).
+/// was stopped under them. Before the node is stopped under a schedule, or
+/// when the system has stopped it, the engine calls [cancel], so a source
+/// that decodes ahead (OggTrackSource) stops at once rather than when it is
+/// released.
 @MainActor
 protocol TrackSource: AnyObject {
   /// The PCM format the source schedules (the node is connected in it).
@@ -34,6 +36,10 @@ protocol TrackSource: AnyObject {
   func schedule(
     on node: AVAudioPlayerNode, from start: AVAudioFramePosition,
     frameCount: AVAudioFrameCount, completion: @escaping @Sendable () -> Void)
+
+  /// The frames scheduled so far will not be played: stop any work for
+  /// them. The source is not scheduled again afterwards.
+  func cancel()
 }
 
 /// Opens the right [TrackSource] for a file.
@@ -100,6 +106,9 @@ final class AVAudioFileSource: TrackSource {
       completionCallbackType: .dataPlayedBack
     ) { _ in completion() }
   }
+
+  /// AVAudioFile is read by the node itself: nothing to stop.
+  func cancel() {}
 }
 
 private func fourCC(_ code: AudioFormatID) -> String {
