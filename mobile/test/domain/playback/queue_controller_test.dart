@@ -704,6 +704,84 @@ void main() {
       expect(rig.resume.queue!.generation, greaterThan(41));
       expect(rig.resume.place!.generation, rig.resume.queue!.generation);
     });
+
+    // Each new engine queue is saved, with its id, before anything else is
+    // sent: a death in between never leaves the record naming the old queue
+    // (the id `queueEndedWhileAway` is matched against at launch).
+    void expectSavedRightAfterNewQueue(String? before) {
+      final calls = engine.calls;
+      final at = calls.lastIndexWhere((s) => s.startsWith('setQueue'));
+      expect(at, isNot(-1));
+      expect(engine.queueId, isNotNull);
+      expect(engine.queueId, isNot(before));
+      expect(calls[at + 1], 'resume.saveQueue(${engine.queueId})');
+      expect(rig.resume.queue!.engineQueueId, engine.queueId);
+    }
+
+    test(
+      'a new queue is saved with the engine\'s id before it plays',
+      () async {
+        use(
+          _Rig(settings: {'playback.shuffle': true, 'playback.repeat': 'all'}),
+        );
+        rig.resume.log = engine.calls;
+        await c.play(_items(3), 0);
+        await rig.settle();
+        expectSavedRightAfterNewQueue(null);
+        final saved = engine.calls.indexOf(
+          'resume.saveQueue(${engine.queueId})',
+        );
+        expect(engine.calls.indexOf('play'), greaterThan(saved));
+        expect(engine.calls.indexOf('setNextRound'), greaterThan(saved));
+      },
+    );
+
+    test('a shuffle toggle saves the engine\'s new queue id', () async {
+      use(_Rig(settings: {'playback.repeat': 'all'}));
+      await c.play(_items(6), 3);
+      await rig.settle();
+      rig.resume.log = engine.calls;
+      var before = engine.queueId;
+      await c.setShuffle(true);
+      await rig.settle();
+      expectSavedRightAfterNewQueue(before);
+      expect(engine.calls, contains('setNextRound'));
+      before = engine.queueId;
+      await c.setShuffle(false);
+      await rig.settle();
+      expectSavedRightAfterNewQueue(before);
+    });
+
+    test('a wrap into a new order saves the engine\'s new queue id', () async {
+      use(_Rig(settings: {'playback.shuffle': true, 'playback.repeat': 'all'}));
+      await c.play(_items(5), 0);
+      await rig.settle();
+      for (var i = 0; i < 4; i++) {
+        await c.next();
+      }
+      rig.resume.log = engine.calls;
+      final before = engine.queueId;
+      await c.next();
+      await rig.settle();
+      expectSavedRightAfterNewQueue(before);
+      rig.expectInStep();
+    });
+
+    test('the end of the queue clears the record before the engine', () async {
+      use(_Rig());
+      await c.play(_items(2), 1);
+      await rig.settle();
+      rig.resume.log = engine.calls;
+      engine.calls.clear();
+      await c.next();
+      await rig.settle();
+      expect(engine.calls, containsAllInOrder(['resume.clear', 'clear']));
+      expect(
+        engine.calls.indexOf('resume.clear'),
+        lessThan(engine.calls.indexOf('clear')),
+      );
+      expect(rig.resume.queue, isNull);
+    });
   });
 
   group('repeat from the engine (a Bluetooth or system control)', () {
@@ -1206,6 +1284,22 @@ void main() {
       // The scan's later call finds nothing to restore.
       await c.restoreSaved();
       expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+    });
+
+    test('a queue that ended while away: the record goes before the engine '
+        'forgets the id', () async {
+      use(_Rig(resolve: library()));
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e1')
+        ..place = savedPlace()
+        ..log = engine.calls;
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      await rig.settle();
+      final cleared = engine.calls.indexOf('resume.clear');
+      expect(cleared, isNot(-1));
+      expect(engine.calls.indexOf('clear'), greaterThan(cleared));
+      expect(rig.resume.queue, isNull);
     });
 
     test('an ended queue that is not the saved one: the record is restored, '
