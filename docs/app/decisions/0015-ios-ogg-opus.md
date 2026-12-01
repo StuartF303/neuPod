@@ -169,8 +169,37 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
   background (a 93 ms IO buffer), whether `.dataPlayedBack` comes before the node's time reaches the end and the end
   and the join still land on time (the simulator never shows it; `earlyCompletion` stands in for it). A real media
   services reset (Settings, Developer, Reset Media Services) should leave playback where it was.
-- **Decoding at a gapless join runs on the main thread** (the next track's first chunks are decoded when it is
-  scheduled); on the lead's backlog.
+- **Decoding at a gapless join: measured, then moved off the main thread** (2026-12-01). At a join the engine opens
+  and pre-schedules the entry after the new current one (`AudioEngine.scheduleNext`): the file opened (Ogg: the
+  headers, `op_pcm_total`/`ov_pcm_total`, the check's 4096-frame decode), then, for Ogg, a seek, two 32768-frame chunks
+  decoded and one buffer made and scheduled per chunk of the whole track. The same code (`TrackSource.swift`,
+  `OggTrackSource.swift`, `AlacCheck.swift`, built `-O` against Homebrew's libogg, libvorbis, opus and opusfile) timed
+  natively on the M-series Mac the simulator runs on, against an `AVAudioEngine` in offline rendering; warm runs 2 to
+  6 of each, the first (codec load) left out. The simulator itself could not be used (the Mac's disk was full); its
+  Debug build compiles the Xiph sources without optimisation, so it would be slower still. Main-thread time per join:
+
+  | File (240 s unless said) | Before: all on main | After: off main (open, prepare) | After: on main (schedule) |
+  | --- | --- | --- | --- |
+  | FLAC 16/44.1 | 0.8 to 1.3 ms | 0.3 to 0.4 ms | 0.3 to 0.4 ms |
+  | ALAC 16/44.1 (with the ALAC check, decision 0016) | 2.6 to 2.8 ms | 2.3 to 2.6 ms | 0.3 ms |
+  | MP3 256k | 0.3 to 0.4 ms | 0.2 to 0.8 ms | 0.1 ms |
+  | AAC 256k | 1.9 to 2.0 ms | 1.7 to 1.9 ms | 0.3 ms |
+  | Vorbis q6 | 3.6 to 7.5 ms | 3.2 to 3.6 ms | 0.2 to 0.4 ms |
+  | Opus 160k | 3.9 to 4.3 ms | 3.7 to 4.2 ms | 0.3 to 0.5 ms |
+  | Opus 64k, one hour | 7.8 to 13.5 ms | 4.0 to 4.3 ms | 3.4 to 5.6 ms |
+
+  An M-series core is two to four times an older iPhone's, so Vorbis and Opus joins (and any hour-long Ogg file) would
+  take more than a 60 Hz frame (16.7 ms) there, and the hour of Opus does on the Mac in some runs. So at a join (and
+  only there: a command already waits for the current track's own open) `scheduleNext(offMain:)` opens the source and
+  runs `TrackSource.prepare` (Ogg: the seek, the first chunks and every buffer) on a serial `neupod_audio.prepare`
+  queue, and schedules it on the node back on the main actor only if nothing changed meanwhile (the generation, the
+  current segment with nothing after it, the entry wanted, the format); otherwise it is dropped. The node and all
+  engine state stay on the main actor; the source is handed over once, one thread using it at a time. What stays on
+  the main thread is handing the buffers to the node: about 1 us per buffer, one per 0.7 s of audio (3 to 6 ms for
+  an hour). The join itself is unchanged (the node already plays the pre-scheduled segment); if the new current entry
+  ended before its follower was ready, the end would load the follower with an ordinary stop and start, as it does
+  for a format change. Checked by `gapless_join_test`, `playback_contract_test`, `playback_ios_engine_test` and
+  `ogg_opus_ios_test` on CI.
 - **Very long files** (hours) schedule one buffer per 0.7 s up front, about 5,000 per hour. Cheap, but measured only
   on the simulator.
 - Opus's patent licences: libopus's `COPYING` points to the royalty-free licences of Xiph.Org, Microsoft and

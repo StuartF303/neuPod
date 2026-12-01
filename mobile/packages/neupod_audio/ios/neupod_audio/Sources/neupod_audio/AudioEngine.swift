@@ -19,8 +19,9 @@ import QuartzCore
 /// The phase 4 contract (decision 0014, the package README): repeat one
 /// and repeat all (with the next round handed over by Dart) are applied
 /// here, gaplessly where the formats allow; gapless off moves on with an
-/// ordinary stop and start; Next on the last entry with repeat off stops
-/// (idle, the queue kept); an entry the queue reached by itself that cannot
+/// ordinary stop and start; Next on the last entry with repeat off or one
+/// stops (idle, the queue kept, [stopReason] `nextAtEnd`; iOS has no plain
+/// Stop command); an entry the queue reached by itself that cannot
 /// be opened is skipped with the firmware's rule (`service()` in
 /// app/runtime/player.c); the output route and the achieved rate are
 /// reported (RouteMonitor.swift); debug builds can capture the node's PCM
@@ -583,8 +584,9 @@ final class AudioEngine {
   }
 
   /// The firmware's `player_next` (pq_next): the next entry; on the last,
-  /// under repeat all the wrap, otherwise stop (idle, the queue and the
-  /// index kept, no error, the play intent dropped).
+  /// under repeat all the wrap, otherwise stop ([stopAtEnd]: idle, the
+  /// queue and the index kept, no error, the play intent dropped). The same
+  /// from every state, idle or ended included.
   func skipToNext() {
     settle()
     guard let index else { return }
@@ -769,10 +771,15 @@ final class AudioEngine {
   }
 
   private func open(_ item: EngineItem) throws -> TrackSource {
-    guard let url = URL(string: item.uri), url.isFileURL else {
+    try Self.openSource(uri: item.uri)
+  }
+
+  /// Opens the file at [uri] as a [TrackSource]; on any thread.
+  nonisolated private static func openSource(uri: String) throws -> TrackSource {
+    guard let url = URL(string: uri), url.isFileURL else {
       throw NSError(
         domain: "neupod_audio", code: 1,
-        userInfo: [NSLocalizedDescriptionKey: "Not a local file URL: \(item.uri)"])
+        userInfo: [NSLocalizedDescriptionKey: "Not a local file URL: \(uri)"])
     }
     // An iCloud file evicted since it was queued is never opened: opening it
     // would make iOS fetch it without a tap (owner decision 7). It fails as
@@ -825,14 +832,59 @@ final class AudioEngine {
   /// same one again under repeat one, or the next round's first under
   /// repeat all) when it can join gaplessly. Always a source of its own,
   /// even for a repeat: one source serves one schedule at a time.
-  private func scheduleNext() {
+  ///
+  /// [offMain] (a gapless join, which no command waits for): the source is
+  /// opened and prepared (Ogg's first chunks decoded, its buffers made) on
+  /// [prepareQueue], then scheduled back on the main actor, only if nothing
+  /// has changed meanwhile: the same generation (no flush), the same
+  /// current segment with nothing after it, and the same entry still
+  /// wanted. Otherwise it is dropped; whatever changed has scheduled (or
+  /// will schedule) what follows itself. The new current entry has its whole
+  /// length to play while this runs; if it ends first, the end finds nothing
+  /// pre-scheduled and loads what follows (an ordinary stop and start),
+  /// whose flush drops this one. Measured in the PR: up to 13 ms of the main
+  /// thread at a join (an hour of Opus on an M-series Mac), several times
+  /// that on an older iPhone.
+  private func scheduleNext(offMain: Bool = false) {
     guard scheduled.count == 1, let wanted = wantedNext(), let connectedFormat,
       let item = items.first(where: { $0.id == wanted.id })
     else { return }
-    guard let source = try? open(item) else { return }  // reported when it becomes current
-    guard sameStream(source.processingFormat, connectedFormat) else { return }
-    schedule(id: item.id, kind: wanted.kind, source: source, from: 0)
+    guard offMain else {
+      guard let source = try? open(item) else { return }  // reported when it becomes current
+      guard Self.sameStream(source.processingFormat, connectedFormat) else { return }
+      schedule(id: item.id, kind: wanted.kind, source: source, from: 0)
+      return
+    }
+    let generation = self.generation
+    let current = scheduled[0].serial
+    let uri = item.uri
+    prepareQueue.async { [weak self] in
+      // Failures are reported when the entry becomes current.
+      let source = try? Self.openSource(uri: uri)
+      if let source, Self.sameStream(source.processingFormat, connectedFormat) {
+        source.prepare(from: 0, frameCount: AVAudioFrameCount(clamping: max(source.length, 0)))
+      }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let source else { return }
+          guard let self, self.generation == generation, self.scheduled.count == 1,
+            self.scheduled[0].serial == current, let now = self.wantedNext(),
+            now.id == wanted.id, now.kind == wanted.kind,
+            let format = self.connectedFormat,
+            Self.sameStream(source.processingFormat, format)
+          else {
+            source.cancel()
+            return
+          }
+          self.schedule(id: wanted.id, kind: wanted.kind, source: source, from: 0)
+        }
+      }
+    }
   }
+
+  /// Where the source for the entry after a gapless join is opened and
+  /// prepared ([scheduleNext] `offMain`). Serial: one at a time, in order.
+  private let prepareQueue = DispatchQueue(label: "neupod_audio.prepare", qos: .userInitiated)
 
   /// The completion of the current segment ([serial]) reached the main
   /// actor. [rendered] is false only for an empty segment (a seek to the
@@ -1031,7 +1083,7 @@ final class AudioEngine {
     startCount += 1
     heldPositionMs = 0
     setAnchor(0)
-    scheduleNext()
+    scheduleNext(offMain: true)
   }
 
   /// Settles a gapless join the node has already made before a command acts,
@@ -1123,7 +1175,7 @@ final class AudioEngine {
   }
 
   private func connect(_ format: AVAudioFormat) {
-    if let connectedFormat, sameStream(connectedFormat, format) { return }
+    if let connectedFormat, Self.sameStream(connectedFormat, format) { return }
     engine.stop()
     engine.disconnectNodeOutput(node)
     engine.connect(node, to: engine.mainMixerNode, format: format)
@@ -1137,7 +1189,7 @@ final class AudioEngine {
     try? AVAudioSession.sharedInstance().setPreferredSampleRate(format.sampleRate)
   }
 
-  private func sameStream(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
+  nonisolated private static func sameStream(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
     a.sampleRate == b.sampleRate && a.channelCount == b.channelCount
       && a.commonFormat == b.commonFormat && a.isInterleaved == b.isInterleaved
   }

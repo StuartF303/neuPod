@@ -6,9 +6,10 @@
 // through Media3's own path; on iOS both go through AVAudioFile. On both, each
 // file plays at its own rate and depth as the engine reports it, lasts as long
 // as its frames say, and ends on time; two ALAC tracks play back to back. A
-// damaged ALAC file reports an error on Android; on iOS AVAudioFile plays it
-// to its end with no error (decision 0016, open), so that test is skipped
-// there with the reason. The codec names differ by platform
+// damaged ALAC file reports an error on both: on Android a packet that does
+// not decode fails the renderer; on iOS, where AVAudioFile would play it
+// with no error, the engine decodes the first packets at open
+// (AlacCheck.swift). The codec names differ by platform
 // (Android's MIME types, iOS's short names). The exact samples are checked on
 // Android by the package's instrumented test (AlacFlacDecodeTest.kt), which
 // sees the decoded PCM.
@@ -259,27 +260,20 @@ void main() {
     expect(elapsed, lessThanOrEqualTo(const Duration(seconds: 2) + _lateBy));
   });
 
-  testWidgets(
-    'a damaged ALAC file is reported, not played',
-    // Found on CI's iOS 26.5 simulator (2026-11-30): AVAudioFile decodes the
-    // scrambled packets without an error and the entry plays to its end. The
-    // iOS engine owns that; recorded in decision 0016.
-    skip: Platform.isIOS,
-    (tester) async {
-      final good = await copy('alac24_48k_st.m4a');
-      final bytes = await good.readAsBytes();
-      // The packets start after the 4 KB header (the moov is first): scramble them.
-      for (var i = 4200; i < bytes.length; i += 7) {
-        bytes[i] ^= 0x5a;
-      }
-      final damaged = File('${good.parent.path}/alac_damaged.m4a');
-      await damaged.writeAsBytes(bytes, flush: true);
-      await player.setQueue([
-        QueueItem(id: 'damaged', uri: damaged.uri.toString(), title: 'Damaged'),
-      ]);
-      await player.play();
-      final failed = await until((s) => s.error != null, reason: 'error');
-      expect(failed.isPlaying, isFalse);
-    },
-  );
+  testWidgets('a damaged ALAC file is reported, not played', (tester) async {
+    final good = await copy('alac24_48k_st.m4a');
+    final bytes = await good.readAsBytes();
+    // The packets start after the 4 KB header (the moov is first): scramble them.
+    for (var i = 4200; i < bytes.length; i += 7) {
+      bytes[i] ^= 0x5a;
+    }
+    final damaged = File('${good.parent.path}/alac_damaged.m4a');
+    await damaged.writeAsBytes(bytes, flush: true);
+    await player.setQueue([
+      QueueItem(id: 'damaged', uri: damaged.uri.toString(), title: 'Damaged'),
+    ]);
+    await player.play();
+    final failed = await until((s) => s.error != null, reason: 'error');
+    expect(failed.isPlaying, isFalse);
+  });
 }

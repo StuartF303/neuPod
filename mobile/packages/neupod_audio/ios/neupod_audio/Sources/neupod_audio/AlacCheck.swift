@@ -11,10 +11,10 @@ import Foundation
 /// as in the decoder Android uses, decision 0016), but reports no error, and
 /// AVAudioFile's reader then carries on with the next packet that does
 /// decode, often noise, and pads the rest of the file's length with
-/// silence. Measured on the CI simulator and macOS (2026-12-01): the phase 4
-/// damaged fixture (the 24-bit one with every 7th byte of its packets
-/// flipped) gives 0 frames for its first three packets, then 4096 frames of
-/// full-scale noise.
+/// silence. Measured on macOS (2026-12-01): the phase 4 damaged fixture
+/// (the 24-bit one with every 7th byte of its packets flipped) gives 0
+/// frames for its first three packets, then 4096 frames of full-scale noise
+/// (decision 0016).
 ///
 /// So the first packets are decoded here, one at a time, with the same
 /// system decoder (AudioConverter), and each must give exactly the frames
@@ -24,8 +24,9 @@ import Foundation
 /// (decision 0014). Damage only later in the file is not seen here; it plays
 /// as AVAudioFile plays it.
 enum AlacCheck {
-  /// Packets decoded at open: about 0.75 s at 44.1 kHz, well under a
-  /// millisecond of decoding (measured in the PR).
+  /// Packets decoded at open: about 0.75 s at 44.1 kHz. The whole check
+  /// costs about 2 ms on an M-series Mac, most of it opening the file and
+  /// the converter (decision 0016).
   static let packetsChecked = 8
 
   /// Throws if the ALAC file at [url] has no packet table that covers its
