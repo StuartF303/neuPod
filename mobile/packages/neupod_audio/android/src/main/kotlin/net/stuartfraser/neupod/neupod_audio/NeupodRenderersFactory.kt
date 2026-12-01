@@ -4,6 +4,7 @@ package net.stuartfraser.neupod.neupod_audio
 
 import android.content.Context
 import android.os.Handler
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -54,25 +55,28 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
             built,
         )
         // Media3's MediaCodec renderer becomes Mp3AwareAudioRenderer, in its place and with the same
-        // arguments: MP3's sink delay and padding match the decoder chosen (decision 0018). Built after
-        // super's, so it is the renderer the sink reports to, as super's was.
-        for (renderer in built) {
-            out.add(
-                if (renderer.javaClass == MediaCodecAudioRenderer::class.java) {
-                    Mp3AwareAudioRenderer(
-                        context,
-                        codecAdapterFactory,
-                        mediaCodecSelector,
-                        enableDecoderFallback,
-                        eventHandler,
-                        eventListener,
-                        audioSink,
-                    )
-                } else {
-                    renderer
-                },
+        // arguments: MP3's sink delay and padding match the decoder chosen (decision 0018). Order does
+        // not matter to the sink: a renderer sets itself as the sink's listener when it is enabled.
+        // Exactly one must be replaced (a subclass from a later Media3, or none, would leave MP3 529
+        // frames off without a sound); NeupodRenderersFactoryTest (androidTest) checks it.
+        val replaced = replaceEach(
+            built,
+            isTarget = { it.javaClass == MediaCodecAudioRenderer::class.java },
+        ) {
+            Mp3AwareAudioRenderer(
+                context,
+                codecAdapterFactory,
+                mediaCodecSelector,
+                enableDecoderFallback,
+                eventHandler,
+                eventListener,
+                audioSink,
             )
         }
+        if (replaced.count != 1) {
+            Log.e(TAG, "expected one MediaCodecAudioRenderer to replace, found ${replaced.count}: $built")
+        }
+        out.addAll(replaced.renderers)
     }
 
     /**
@@ -91,4 +95,24 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
             .setEnableFloatOutput(true)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams),
     )
+
+    private companion object {
+        private const val TAG = "NeupodAudio"
+    }
+}
+
+/** [renderers] with each one [isTarget] accepts replaced by a new one from [make], and how many were replaced. */
+internal class Replaced<T>(val renderers: List<T>, val count: Int)
+
+internal fun <T> replaceEach(renderers: List<T>, isTarget: (T) -> Boolean, make: () -> T): Replaced<T> {
+    var count = 0
+    val out = renderers.map {
+        if (isTarget(it)) {
+            count++
+            make()
+        } else {
+            it
+        }
+    }
+    return Replaced(out, count)
 }

@@ -124,3 +124,19 @@ class Mp3DecodersTest {
         })
     }
 }
+
+/** The renderer swap in NeupodRenderersFactory, on plain values (the real factory: NeupodRenderersFactoryTest). */
+class ReplaceEachTest {
+    @Test
+    fun `the one target is replaced in place`() {
+        val r = replaceEach(listOf("alac", "mediacodec", "midi"), { it == "mediacodec" }) { "mp3aware" }
+        assertEquals(listOf("alac", "mp3aware", "midi"), r.renderers)
+        assertEquals(1, r.count)
+    }
+
+    @Test
+    fun `no target, or two, is counted so the factory can report it`() {
+        assertEquals(0, replaceEach(listOf("alac", "subclass"), { it == "mediacodec" }) { "x" }.count)
+        assertEquals(2, replaceEach(listOf("mediacodec", "mediacodec"), { it == "mediacodec" }) { "x" }.count)
+    }
+}
