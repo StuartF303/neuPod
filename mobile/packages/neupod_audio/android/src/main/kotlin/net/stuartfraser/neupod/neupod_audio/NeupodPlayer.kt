@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ShuffleOrder
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -261,7 +263,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
 
-    /** Every listener added, by the wrapper that reports our commands ([CommandsListener]). */
+    /** Every listener added, with the wrapper that reports this player's commands ([commandsListener]). */
     private val listeners = HashMap<Player.Listener, Player.Listener>()
 
     /**
@@ -272,7 +274,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
      * [next].
      */
     override fun addListener(listener: Player.Listener) {
-        val wrapper = CommandsListener(listener)
+        val wrapper = commandsListener(listener)
         listeners.put(listener, wrapper)?.let { super.removeListener(it) }
         super.addListener(wrapper)
     }
@@ -281,9 +283,32 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         listeners.remove(listener)?.let { super.removeListener(it) }
     }
 
-    private inner class CommandsListener(private val inner: Player.Listener) : Player.Listener by inner {
-        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) =
-            inner.onAvailableCommandsChanged(this@NeupodPlayer.availableCommands)
+    /**
+     * [inner] with `onAvailableCommandsChanged` given this player's set; every other call passes
+     * through. A proxy, not Kotlin's `by` delegation: that does not forward a Java interface's
+     * default methods, and every `Player.Listener` method is one, so the session would hear nothing
+     * else (no metadata, no state).
+     */
+    private fun commandsListener(inner: Player.Listener): Player.Listener {
+        val type = Player.Listener::class.java
+        return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
+            val a = args ?: emptyArray()
+            when {
+                method.name == "onAvailableCommandsChanged" && a.size == 1 ->
+                    inner.onAvailableCommandsChanged(availableCommands)
+                // Identity, so ForwardingPlayer's removeListener finds the wrapper it was given.
+                method.declaringClass == Any::class.java -> when (method.name) {
+                    "equals" -> a[0] === self
+                    "hashCode" -> System.identityHashCode(self)
+                    else -> "commands($inner)"
+                }
+                else -> try {
+                    method.invoke(inner, *a)
+                } catch (e: InvocationTargetException) {
+                    throw e.targetException
+                }
+            }
+        } as Player.Listener
     }
 
     /** Play after the end starts the last entry again; after an error or a stop, loads it again. */
