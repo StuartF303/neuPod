@@ -158,15 +158,20 @@ class DriftTrackSizes {
   }
 
   /// Where the files of library tracks [trackIds] are, for the resume
-  /// record: every folder of the library now, once, and each track's
-  /// folder, path and size (null for one not in the library). Throws if the
-  /// database cannot be read.
+  /// record: every folder of the library now, once (flagged
+  /// [ResumeFolder.gone] when it is away, empty and never listed in full: a
+  /// bookmark that no longer resolves), and each track's folder, path and
+  /// size (null for one not in the library). Throws if the database cannot
+  /// be read.
   Future<ResumePlaces> placesOf(List<String> trackIds) async {
     final sources = await db
         .customSelect(
-          'SELECT id, uri_or_bookmark, kind, display_name FROM sources '
-          'ORDER BY id',
-          readsFrom: {db.sources},
+          'SELECT s.id AS id, s.uri_or_bookmark AS uri_or_bookmark, '
+          's.kind AS kind, s.display_name AS display_name, '
+          's.away_since IS NOT NULL AND s.last_complete_scan IS NULL AND '
+          'NOT EXISTS (SELECT 1 FROM tracks t WHERE t.source_id = s.id) '
+          'AS gone FROM sources s ORDER BY s.id',
+          readsFrom: {db.sources, db.tracks},
         )
         .get();
     final index = <int, int>{};
@@ -178,6 +183,7 @@ class DriftTrackSizes {
           r.read<String>('uri_or_bookmark'),
           r.read<String>('kind'),
           r.read<String>('display_name'),
+          gone: r.read<bool>('gone'),
         ),
       );
     }
@@ -230,8 +236,8 @@ class DriftTrackSizes {
   ///     ([ResumeWhere.hadTwin]: a copy there all along is not it);
   ///   - exactly one such new folder has the path (two: none, never a
   ///     guess);
-  ///   - every such new folder without it has been listed in full (one
-  ///     could still turn out to have it: pending); and
+  ///   - every such new folder without it, and not away, has been listed
+  ///     in full (one could still turn out to have it: pending); and
   ///   - the sizes agree where both are known (not 0).
   ///   Otherwise none: the caller's rule for a file not found decides.
   ///
@@ -321,9 +327,10 @@ class DriftTrackSizes {
       }
     }
     final done = {for (final r in rows) r.id: r.done};
+    final away = {for (final r in rows) r.id: r.away};
     return [
       for (final (k, f) in files.indexed)
-        _pick(f, looks[k].own, looks[k].fresh, at, done),
+        _pick(f, looks[k].own, looks[k].fresh, at, done, away),
     ];
   }
 
@@ -333,15 +340,22 @@ class DriftTrackSizes {
     List<int> fresh,
     Map<(int, String), TrackFile> at,
     Map<int, bool> done,
+    Map<int, bool> away,
   ) {
     if (own != null) {
       final t = at[(own, f.path)];
       if (t != null) return MovedFile.found(t);
-      return done[own] == true ? MovedFile.gone : MovedFile.pending;
+      if (done[own] == true) return MovedFile.gone;
+      // Away (an unplugged drive) is not waited for: the URI rule decides.
+      return away[own] == true ? MovedFile.none : MovedFile.pending;
     }
     final hits = [for (final s in fresh) ?at[(s, f.path)]];
     if (hits.length > 1) return MovedFile.none; // two candidates: no guess
-    if (fresh.any((s) => at[(s, f.path)] == null && done[s] != true)) {
+    // A folder away (an unplugged drive) is not waited for: it may never
+    // come back.
+    if (fresh.any(
+      (s) => at[(s, f.path)] == null && done[s] != true && away[s] != true,
+    )) {
       return MovedFile.pending;
     }
     if (hits.isEmpty) return MovedFile.none;

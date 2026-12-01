@@ -135,24 +135,31 @@ final class ResumeQueue {
 /// `documents`, `mediastore:audio`), its kind (`sources.kind`) and its name
 /// as shown (`sources.display_name`).
 final class ResumeFolder {
-  const ResumeFolder(this.id, this.kind, this.name);
+  const ResumeFolder(this.id, this.kind, this.name, {this.gone = false});
 
   final String id;
   final String kind;
   final String name;
+
+  /// Already gone when the record was saved: away, with no songs, never
+  /// listed in full (a bookmark that no longer resolves). Not a twin of the
+  /// folder picked in its place ([ResumeWhere.hadTwin]), but still a folder
+  /// of the time, never "new since the save".
+  final bool gone;
 
   @override
   bool operator ==(Object other) =>
       other is ResumeFolder &&
       other.id == id &&
       other.kind == kind &&
-      other.name == name;
+      other.name == name &&
+      other.gone == gone;
 
   @override
-  int get hashCode => Object.hash(id, kind, name);
+  int get hashCode => Object.hash(id, kind, name, gone);
 
   @override
-  String toString() => 'ResumeFolder($kind $name [$id])';
+  String toString() => 'ResumeFolder($kind $name [$id]${gone ? ', gone' : ''})';
 }
 
 /// Where one entry's file was: its folder (an index into
@@ -198,10 +205,11 @@ final class ResumePlaces {
   }
 
   /// The record's `folders` and `files` keys: `folders` as `[id, kind,
-  /// name]`, `files` as `[folder, path, size]` or null.
+  /// name]`, with a fourth element `true` for one [ResumeFolder.gone],
+  /// `files` as `[folder, path, size]` or null.
   Map<String, Object?> toJson() => {
     'folders': [
-      for (final f in folders) [f.id, f.kind, f.name],
+      for (final f in folders) [f.id, f.kind, f.name, if (f.gone) true],
     ],
     'files': [
       for (final f in files) f == null ? null : [f.folder, f.path, f.size],
@@ -217,10 +225,12 @@ final class ResumePlaces {
     }
     final folders = <ResumeFolder>[];
     for (final f in rawFolders) {
-      if (f is! List || f.length != 3) return null;
-      final [id, kind, name] = f;
+      if (f is! List || f.length < 3 || f.length > 4) return null;
+      final id = f[0], kind = f[1], name = f[2];
+      final gone = f.length == 4 ? f[3] : false;
       if (id is! String || kind is! String || name is! String) return null;
-      folders.add(ResumeFolder(id, kind, name));
+      if (gone is! bool) return null;
+      folders.add(ResumeFolder(id, kind, name, gone: gone));
     }
     final files = <ResumeFile?>[];
     for (final f in rawFiles) {
@@ -254,11 +264,15 @@ final class ResumeWhere {
   final int size;
   final List<ResumeFolder> then;
 
-  /// Another folder of the same kind and name was there when saved: the
-  /// file is then never looked for in another folder (which one it was is
-  /// not told by its name).
+  /// Another folder of the same kind and name was there when saved, and
+  /// not already gone ([ResumeFolder.gone]): the file is then never looked
+  /// for in another folder (which one it was is not told by its name).
   bool get hadTwin => then.any(
-    (f) => f.id != folder.id && f.kind == folder.kind && f.name == folder.name,
+    (f) =>
+        !f.gone &&
+        f.id != folder.id &&
+        f.kind == folder.kind &&
+        f.name == folder.name,
   );
 }
 

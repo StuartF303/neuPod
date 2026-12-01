@@ -1232,6 +1232,7 @@ void main() {
         const [
           ResumeFolder('bookmark-1', 'local_folder', 'Music'),
           ResumeFolder('documents', 'local_folder', 'neuPod'),
+          ResumeFolder('dead', 'local_folder', 'Music', gone: true),
         ],
         const [ResumeFile(0, 'A/1.flac', 1234), null, ResumeFile(1, 'x.mp3')],
       );
@@ -1247,6 +1248,7 @@ void main() {
       expect(json['folders'], [
         ['bookmark-1', 'local_folder', 'Music'],
         ['documents', 'local_folder', 'neuPod'],
+        ['dead', 'local_folder', 'Music', true],
       ]);
       expect(json['files'], [
         [0, 'A/1.flac', 1234],
@@ -1289,6 +1291,11 @@ void main() {
           ],
         },
         {'folders': 'x'},
+        {
+          'folders': [
+            ['x', 'local_folder', 'Music', 'yes'],
+          ],
+        },
       ]) {
         final r = ResumeQueue.fromJson(Map.of(json)..addAll(broken));
         expect(r, isNotNull, reason: '$broken');
@@ -1307,6 +1314,12 @@ void main() {
         reason: 'another kind is not a twin',
       );
       expect(const ResumeWhere(music, 'a', 0, [music]).hadTwin, isFalse);
+      const dead = ResumeFolder('t0', 'local_folder', 'Music', gone: true);
+      expect(
+        const ResumeWhere(music, 'a', 0, [dead, music]).hadTwin,
+        isFalse,
+        reason: 'a folder already gone when saved is no twin',
+      );
     });
 
     test('a saved queue is stored at once, then again with where its files '

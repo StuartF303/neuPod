@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -48,6 +49,10 @@ class DirApi extends NeupodStorageApi {
   /// The platform loses the root mid-walk (a grant revoked, a drive pulled):
   /// after this many pages the next one fails, as `root-unavailable`.
   int? loseRootAfterPages;
+
+  /// The error code of that failure; `timeout` stands for a page that took
+  /// too long (`walkPageTimeout`).
+  String loseRootCode = 'root-unavailable';
   final Map<String, int> _served = {};
 
   @override
@@ -82,7 +87,7 @@ class DirApi extends NeupodStorageApi {
     final served = _served[walkId] ?? 0;
     if (loseRootAfterPages != null && served >= loseRootAfterPages!) {
       _walks.remove(walkId);
-      throw PlatformException(code: 'root-unavailable');
+      throw PlatformException(code: loseRootCode);
     }
     _served[walkId] = served + 1;
     final rest = _walks[walkId]!;
@@ -634,8 +639,8 @@ void main() {
     );
 
     test('a folder found away is marked so (resume, decision 0017), and '
-        'unmarked once a walk of it runs to its end; access lost mid-walk '
-        'marks it too', () async {
+        'unmarked as soon as a walk of it reaches it; access lost mid-walk '
+        'marks it too, a page that took too long does not', () async {
       put('a.flac', flac(['TITLE=A']));
       put('b.flac', flac(['TITLE=B']));
       Future<Map<String, int?>> away() async => {
@@ -665,6 +670,35 @@ void main() {
       api.loseRootAfterPages = null;
       await scanner.scan().drain<void>();
       expect((await away())['m'], isNull, reason: 'walked again');
+
+      // A page timing out (a slow provider) is not the folder being away.
+      api
+        ..loseRootAfterPages = 1
+        ..loseRootCode = 'timeout';
+      await scanner.scan().drain<void>();
+      expect((await away())['m'], isNull, reason: 'a timeout is not away');
+
+      // A walk killed after its first page leaves no stale mark: the mark
+      // goes when the walk reaches the folder, not at its end.
+      access.held
+        ..clear()
+        ..add(folder('m', available: false));
+      await scanner.scan().drain<void>();
+      expect((await away())['m'], isNotNull);
+      access.held
+        ..clear()
+        ..add(folder('m'));
+      api
+        ..loseRootAfterPages = null
+        ..pageSize = 1;
+      final sub = scanner.scan().listen(null);
+      final firstPage = Completer<void>();
+      sub.onData((_) {
+        if (!firstPage.isCompleted) firstPage.complete();
+      });
+      await firstPage.future;
+      await sub.cancel(); // the app killed mid-walk
+      expect((await away())['m'], isNull);
     });
   });
 

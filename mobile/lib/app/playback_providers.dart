@@ -79,6 +79,18 @@ final trackFilesProvider = Provider<TrackFiles>(
       _DriftTrackFiles(DriftTrackSizes(ref.watch(libraryDatabaseProvider))),
 );
 
+/// A scan has run to its end since the app started (not cancelled): a song
+/// that might still turn up in a folder that has not been listed in full
+/// is no longer waited for (decision 0017), since that folder may never be
+/// (an unreadable subfolder, access lost).
+final resumeScanSettledProvider = Provider<bool>(
+  (ref) => ref.watch(
+    libraryScanProvider.select(
+      (s) => s != null && s.done && s.error != scanCancelled,
+    ),
+  ),
+);
+
 /// Looks a saved queue's songs up in the library now, by file (the library
 /// database is not backed up, and a rebuild gives new ids): one query for
 /// every file's id and size, then the library's songs once. A song found
@@ -91,11 +103,12 @@ final trackFilesProvider = Provider<TrackFiles>(
 /// as not known yet. A song whose file is not found by URI is looked for
 /// by where it was (decision 0017: a folder removed and added again, picked
 /// again after a restore), only where exactly one file fits. Null (nothing
-/// is gone, the whole record is kept and looked at again after the next
-/// folder's first complete scan) when the library could not be read or
+/// is gone, the whole record is kept and looked at again when the next
+/// scan ends) when the library could not be read or
 /// holds no songs, and when a song looked for by where it was may still
 /// turn up in a folder not listed in full yet: restoring the songs found so
-/// far would save a queue without it, for good.
+/// far would save a queue without it, for good. That wait ends once a scan
+/// has run to its end ([resumeScanSettledProvider]).
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
@@ -121,8 +134,13 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
         for (final (i, k) in lost.indexed) {
           moved[k] = answer[i];
         }
-        // Not known yet: the whole record waits (see above).
-        if (answer.any((m) => m.state == MovedState.pending)) return null;
+        // Not known yet: the whole record waits (see above), until a scan
+        // has run to its end this session; then a folder that did not
+        // complete is not waited for, and #193's URI rule decides.
+        if (answer.any((m) => m.state == MovedState.pending) &&
+            !ref.read(resumeScanSettledProvider)) {
+          return null;
+        }
       }
       TrackFile? fileOf(int k) => files[entries[k].uri] ?? moved[k]?.file;
       final found = <Song?>[
@@ -204,16 +222,12 @@ final playbackLaunchProvider = FutureProvider<void>((ref) async {
     onDetach: () => unawaited(controller.saveNow()),
   );
   ref.onDispose(lifecycle.dispose);
-  // A folder's first complete scan landed: songs launch could not know
-  // about may be found now. Restore if nothing plays (not after every scan).
+  // A scan ended: songs launch could not know about may be found now (a
+  // folder's first complete scan), or a song waited for is no longer waited
+  // for (decision 0017). Restore if nothing plays and a record is left.
   ref.listen(libraryScanProvider, (was, now) {
-    final landed =
-        was != null &&
-        !was.done &&
-        now != null &&
-        now.done &&
-        now.firstComplete;
-    if (landed) unawaited(controller.restoreSaved());
+    final ended = was != null && !was.done && now != null && now.done;
+    if (ended) unawaited(controller.restoreSaved());
   });
   await controller.launch();
 });

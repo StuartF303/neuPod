@@ -94,9 +94,14 @@ Song _song(String id, String uri, {String? reason}) => Song(
   unplayableReason: reason,
 );
 
-ProviderContainer _container(LibraryView? view, _Files files) {
+ProviderContainer _container(
+  LibraryView? view,
+  _Files files, {
+  bool settled = false,
+}) {
   final c = ProviderContainer.test(
     overrides: [
+      resumeScanSettledProvider.overrideWith((ref) => settled),
       libraryViewProvider.overrideWith(
         (ref) async => view ?? (throw StateError('no library')),
       ),
@@ -255,5 +260,25 @@ void main() {
       ]),
       isNull,
     );
+  });
+
+  test('once a scan has run to its end, a song still pending is not '
+      'waited for: the URI rule decides it', () async {
+    final view = _View([_song('22', 'file:///new/b.flac')]);
+    final c = _container(
+      view,
+      _Files(
+        {'file:///new/b.flac': (id: '22', size: 2)},
+        complete: false,
+        elsewhere: {'a.flac': MovedFile.pending},
+      ),
+      settled: true,
+    );
+    final found = (await c.read(resumeResolverProvider)([
+      ResumeEntry('1', 'file:///old/a.flac', _at('a.flac')),
+      const ResumeEntry('2', 'file:///new/b.flac'),
+    ]))!;
+    expect(found[0]!.known, isFalse, reason: 'not known yet: left out');
+    expect(found[1]!.item.id, '22');
   });
 }

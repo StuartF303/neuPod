@@ -29,7 +29,8 @@ for good, beside the folder the user picks again under the same name.
 ## Decision
 
 **The record keeps where each file was** (`ResumePlaces`, built by `DriftTrackSizes.placesOf`):
-- `folders`: every folder of the library when the record was saved, once, as `[id, kind, name]`;
+- `folders`: every folder of the library when the record was saved, once, as `[id, kind, name]`, with a fourth
+  element `true` for one already gone then (away, no songs, never listed in full: a dead bookmark);
 - `files`: per entry, `[folder index, relative path, size]` (null for one the library did not hold).
 
 It is optional, in the version 2 queue record: an older build ignores it, and a record without it (or with a broken
@@ -39,8 +40,9 @@ again, nothing is kept from the last), and stores the queue again with it. So a 
 never waits for the library, and a record from before the lookup answers is found by URI.
 
 **`sources.away_since`** (library schema 7, a `from6To7` step and its test): set when a scan finds the folder away
-(folder access reports it unavailable, or access is lost mid-walk), kept from the first time, cleared when a walk of
-it runs to its end.
+(folder access reports it unavailable, or a walk of it fails with an access error), kept from the first time, and
+cleared as soon as a walk reaches the folder (its first page), so a scan killed mid-walk leaves no stale mark. A page
+that took too long (`timeout`) says nothing about the folder and does not mark it.
 
 **At launch, a saved song not found by URI** is looked for by where it was (`DriftTrackSizes.moved`), in one lookup:
 
@@ -48,22 +50,28 @@ it runs to its end.
    is the device's identity for a song; this covers the iOS Documents container that moved.
    - If the folder has no file there and has been listed in full: the song is **gone**, whatever its old URI says.
      The old URI lies under no folder now, so #193's URI rule alone would leave it "not known yet" for good.
-   - If the folder has not been listed in full (including the row a scan makes before reaching it): **pending**.
+   - If the folder has not been listed in full (including the row a scan makes before reaching it): **pending**,
+     unless it is away (an unplugged drive is not waited for; #193's rule decides).
 2. **Its folder is gone:** no row, or a row the last scan found away that holds no songs and was never listed in
    full (a bookmark that no longer resolves). The song is then the file at the same relative path in a folder of the
    same kind and display name **that is new since the record was saved** (not in `folders`), and only when:
-   - its own folder had **no twin** of that kind and name when saved. With two `Music` trees (internal storage and an
+   - its own folder had **no twin** of that kind and name when saved (a folder flagged gone then is no twin, so a
+     dead bookmark does not switch this off for the folder picked in its place). With two `Music` trees (internal storage and an
      SD card), removing one leaves the other, a copy that was there all along, and which one a song came from is not
      told by its name. It never cross-matches; its songs are gone once every folder is listed, as before.
    - **exactly one** new folder has the path. Two or more is no match, never a guess. With every folder listed in
      full the songs are then gone, so a queue whose songs all have two candidates is dropped, as before this change.
-   - every new folder of that name without the path has been listed in full; otherwise **pending**.
+   - every new folder of that name without the path, and not away, has been listed in full; otherwise **pending**.
    - the sizes agree where both are known. A size of 0 (unknown, or an iCloud file not on the phone) is not compared.
 3. Otherwise (no folder fits) the song is not found this way, and #193's rule decides: gone when its old URI lies
    under a folder listed in full or every folder has been, otherwise not known yet.
 
-**Pending keeps the whole record.** If any song is pending, nothing is restored and the record is kept whole. The app
-looks again at the next folder's first complete scan, as #193 does. The alternative was to restore the songs found
+**Pending keeps the whole record, until a scan has run to its end.** If any song is pending, nothing is restored and
+the record is kept whole. The app looks again whenever a scan ends (not only at a folder's first complete scan; this
+also covers the first launch after the upgrade to schema 7). Once a scan has run to its end this session (not
+cancelled), pending counts as not found and #193's URI rule decides: a folder that never completes (an unreadable
+subfolder, access lost; decision 0004) must not block resume for good, and the songs found are then restored as before
+this change. The alternative was to restore the songs found
 so far and keep the rest in the record only. That was not taken: the restored queue saves its own record, so keeping
 both would need a record that differs from the queue playing. Restoring only the songs found would lose the others
 for good. Songs not known yet by #193's URI rule (records without places) are still left out as before.
@@ -91,6 +99,8 @@ song and restores the exact place. The restored queue is saved again with the ne
 - **Match by name and path whenever the URI is not found,** or against any folder of the name. Rejected: a copy in
   a same-named folder that was there when the record was saved (an SD card beside internal storage) is a guess.
 - **Restore what is found while a folder is still being listed.** Rejected: see "Pending keeps the whole record".
+- **Wait for pending songs with no bound.** Rejected: a folder that never completes, or an unplugged drive, would
+  block resume for good where main restores the rest.
 
 ## Tests
 
@@ -112,7 +122,10 @@ fake engine. The cases:
 - another kind with the same name: not taken;
 - the folder genuinely gone: the record dropped;
 - a new folder with only the saved song listed: the record kept whole, then all of it restored;
-- another new same-named folder not listed yet: the record kept.
+- another new same-named folder not listed yet: the record kept;
+- a new same-named folder that is away: not waited for;
+- its own folder never completing, one song deleted: kept until a scan ends, then the rest restored;
+- a dead bookmark and a live folder of the same name when saved, the live one removed and picked again: restored.
 
 Also tested:
 - the record's JSON, the twin rule, and the store-then-look-up order (`queue_controller_test.dart`);

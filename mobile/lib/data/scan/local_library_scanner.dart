@@ -182,9 +182,15 @@ final class LocalLibraryScanner implements LibraryScanner {
       // root), from every file the walk lists.
       final covers = <String, List<StorageEntry>>{};
       var complete = false;
-      var lost = false;
+      var reached = false;
       try {
         await for (final page in _storage.walk(folder.id)) {
+          if (!reached) {
+            // Reached: not away, even if the walk is cut short later (a
+            // kill mid-walk leaves no stale mark).
+            reached = true;
+            await _markAway(sourceId, away: false);
+          }
           for (final e in page.entries) {
             if (artFolderRank(_fileName(e.relPath)) != 0) {
               (covers[_folderOf(e.relPath)] ??= []).add(e);
@@ -207,11 +213,12 @@ final class LocalLibraryScanner implements LibraryScanner {
           if (page.done) complete = page.complete;
           yield ScanProgress(filesFound: found, filesRead: read);
         }
-      } on StorageException {
+      } on StorageException catch (e) {
         complete = false; // access went away mid-walk: keep what the folder had
-        lost = true;
+        // Away only for an access error; a page that took too long
+        // (`timeout`, a slow provider) says nothing about the folder.
+        if (e.code != 'timeout') await _markAway(sourceId, away: true);
       }
-      await _markAway(sourceId, away: lost);
       if (pending.isNotEmpty) {
         read += await _readAndStore(sourceId, pending, known, moves);
       }

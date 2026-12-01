@@ -40,12 +40,17 @@ void main() {
   late ProviderContainer app;
   late MemoryResumeStore record;
 
+  /// Whether a scan has run to its end this session.
+  var settled = false;
+
   setUp(() {
+    settled = false;
     db = LibraryDatabase(NativeDatabase.memory());
     record = MemoryResumeStore();
     app = ProviderContainer.test(
       overrides: [
         libraryDatabaseProvider.overrideWithValue(db),
+        resumeScanSettledProvider.overrideWith((ref) => settled),
         libraryViewProvider.overrideWith((ref) async => DriftLibraryView(db)),
         queueMapperProvider.overrideWithValue(
           (songs, {int start = 0}) async => [
@@ -477,5 +482,72 @@ void main() {
     final (_, engine) = await relaunch();
     expect(setQueues(engine), isEmpty);
     expect(record.clears, 0);
+  });
+
+  test('its own folder never listed in full (an unreadable subfolder) and '
+      'one queued song deleted: waited for only until a scan has run to its '
+      'end, then the rest restored as before', () async {
+    await folder('documents', 'file:///c1/Documents', name: 'neuPod');
+    await listenAndLeave('file:///c1/Documents');
+
+    await removeFolder('documents');
+    await folder(
+      'documents',
+      'file:///c2/Documents',
+      name: 'neuPod',
+      paths: ['A/1.flac', 'A/2.flac'], // B/3.flac deleted
+      complete: false, // and never will be
+    );
+    final (c, engine) = await relaunch();
+    expect(setQueues(engine), isEmpty, reason: 'B/3 might still turn up');
+    expect(record.clears, 0);
+
+    settled = true; // a scan ended, the folder still not listed in full
+    app.invalidate(resumeScanSettledProvider);
+    await c.restoreSaved();
+    expect(setQueues(engine), ['setQueue(1, 61000)']);
+    expect(
+      [for (final i in engine.state.queue) i.uri],
+      ['file:///c2/Documents/A/1.flac', 'file:///c2/Documents/A/2.flac'],
+    );
+  });
+
+  test('a new folder of the same name that is away (an unplugged drive) is '
+      'not waited for', () async {
+    await folder('bookmark-1', 'file:///old/Music');
+    await listenAndLeave('file:///old/Music');
+
+    await removeFolder('bookmark-1');
+    await folder('bookmark-2', 'file:///new/Music');
+    await folder(
+      'bookmark-3',
+      'file:///usb/Music',
+      paths: [],
+      complete: false,
+      away: true,
+    );
+    final (_, engine) = await relaunch();
+    expect(setQueues(engine), ['setQueue(1, 61000)']);
+  });
+
+  test('a dead bookmark of the same name when saved is no twin: the folder '
+      'saved from, removed and picked again, still comes back', () async {
+    await folder(
+      'u1',
+      'file:///gone/Music',
+      paths: [],
+      complete: false,
+      away: true,
+    );
+    await folder('u2', 'file:///b/Music');
+    await listenAndLeave('file:///b/Music');
+    expect(record.queue!.places!.folders.first.gone, isTrue);
+    expect(record.queue!.places!.folders.last.gone, isFalse);
+
+    await removeFolder('u2');
+    await folder('u3', 'file:///c/Music');
+    final (_, engine) = await relaunch();
+    expect(setQueues(engine), ['setQueue(1, 61000)']);
+    expect(engine.state.current!.uri, 'file:///c/Music/A/2.flac');
   });
 }
