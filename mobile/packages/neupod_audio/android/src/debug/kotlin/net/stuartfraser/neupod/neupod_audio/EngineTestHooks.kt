@@ -41,9 +41,10 @@ import kotlinx.coroutines.launch
  *   mute), past both command checks, so only its no-op setters keep the levels at 1.
  * - `levels`: what the ExoPlayer itself runs at (`speed`, `pitch`, `volume`), whether the
  *   plugin's MediaController is offered speed or volume (`controllerSpeed`, `controllerVolume`),
- *   the platform session's playback type (`playbackType`: 1 local, where the volume keys
- *   adjust the system's stream), and Media3's audio-focus gain (`focusVolume`: 1.0, or its duck
- *   multiplier while it ducks itself).
+ *   and the platform session's playback type (`playbackType`: 1 local, where the volume keys
+ *   adjust the system's stream).
+ * - `focusVolume`: Media3's audio-focus gain (1.0, or its duck multiplier while it ducks
+ *   itself), read from Media3's private fields; only the duck test asks.
  * - `focus` (`loss`, `loss_transient`, `loss_transient_can_duck`, `gain`): another audio-focus
  *   holder, through the real AudioManager. The first three request focus with
  *   AUDIOFOCUS_GAIN, _GAIN_TRANSIENT and _GAIN_TRANSIENT_MAY_DUCK, so the system dispatches the
@@ -59,7 +60,7 @@ import kotlinx.coroutines.launch
  *   delivers it. An app cannot broadcast it: it is a protected broadcast.
  * - `headsethook` (1, 2 or 3): a wired headset's single button pressed that many times, as quickly
  *   as a person does: each press a down then an up [PRESS_MS] later, the next down [GAP_MS] after
- *   that, so the presses are well inside ViewConfiguration.getDoubleTapTimeout(). Through the
+ *   that; the ups are checked to fall inside ViewConfiguration.getDoubleTapTimeout(). Through the
  *   system's media key dispatch, which holds a HEADSETHOOK down for its long-press check and sends
  *   the session the down and the up when the key comes up.
  */
@@ -102,8 +103,8 @@ class EngineTestHooks(
                     "headsethook" -> {
                         engine()
                         val presses = (call.arguments as Number).toInt()
-                        check(PRESS_MS + GAP_MS < ViewConfiguration.getDoubleTapTimeout()) { "presses too slow" }
                         val audio = context.getSystemService(AudioManager::class.java)
+                        val ups = LongArray(presses)
                         repeat(presses) { i ->
                             if (i > 0) delay(GAP_MS)
                             val down = SystemClock.uptimeMillis()
@@ -114,7 +115,23 @@ class EngineTestHooks(
                             audio.dispatchMediaKeyEvent(
                                 KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HEADSETHOOK, 0),
                             )
+                            ups[i] = SystemClock.uptimeMillis()
                         }
+                        // Media3 counts a double tap from one session ACTION_DOWN to the next, and
+                        // the system sends the session a HEADSETHOOK down when the button comes up:
+                        // the ups must be inside the double-tap timeout, or the test pressed too slowly.
+                        val timeout = ViewConfiguration.getDoubleTapTimeout()
+                        for (i in 1 until presses) {
+                            val apart = ups[i] - ups[i - 1]
+                            check(apart < timeout) {
+                                "headset presses ${i - 1} and $i came up $apart ms apart, not within the " +
+                                    "double-tap timeout ($timeout ms): the press timing, not the engine"
+                            }
+                        }
+                    }
+                    "focusVolume" -> {
+                        result.success(focusVolume(engine().wrappedPlayer).toDouble())
+                        return@launch
                     }
                     "controllerRepeat" -> controller().repeatMode = (call.arguments as Number).toInt()
                     "controller" -> when (call.arguments as String) {
@@ -128,6 +145,14 @@ class EngineTestHooks(
                     "reattach" -> reconnect()
                     "tryProcessing" -> when (call.arguments as String) {
                         "controller" -> controller().run {
+                            // The controller learns the entry is seekable a moment after the
+                            // engine: wait for the seek command, or the seek is refused.
+                            var waited = 0
+                            while (!isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+                                check(waited < 5000) { "the controller is never offered a seek" }
+                                delay(20)
+                                waited += 20
+                            }
                             setPlaybackSpeed(2f)
                             volume = 0.5f
                             seekTo(3000)
@@ -160,7 +185,6 @@ class EngineTestHooks(
                                 "controllerSpeed" to offered.contains(Player.COMMAND_SET_SPEED_AND_PITCH),
                                 "controllerVolume" to offered.contains(Player.COMMAND_SET_VOLUME),
                                 "playbackType" to platformController().playbackInfo?.playbackType,
-                                "focusVolume" to focusVolume(exo).toDouble(),
                             ),
                         )
                         return@launch
@@ -237,9 +261,9 @@ class EngineTestHooks(
 
     companion object {
         /** How long a quick press holds the headset button. */
-        const val PRESS_MS = 60L
+        const val PRESS_MS = 30L
 
         /** From one press's release to the next press. */
-        const val GAP_MS = 120L
+        const val GAP_MS = 50L
     }
 }

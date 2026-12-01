@@ -249,6 +249,14 @@ void main() {
     // MediaController, volume 0.5: refused, so the samples are not processed.
     const q = 'android-no-processing';
     await audio.setQueue(q, items(q, 1));
+    // Loaded first: until the entry is prepared it is not seekable, and the
+    // session offers no seek (run 46761348233: "Controller isn't allowed to
+    // call command= 5", so the controller's seek to 3 s never came).
+    await reaches(
+      q,
+      (e) => e.status == EngineStatus.ready && e.durationMs != null,
+      reason: 'the entry loaded',
+    );
     // 'engine' calls the engine's setters directly, past both command
     // checks: only its no-op setters (the second guard) keep the levels at 1.
     for (final path in ['controller', 'platform', 'engine']) {
@@ -367,9 +375,9 @@ void main() {
     final end = DateTime.now().add(const Duration(seconds: 10));
     double? volume;
     while (DateTime.now().isBefore(end)) {
-      final levels = (await _hooks.invokeMapMethod<String, Object?>('levels'))!;
-      volume = levels['focusVolume']! as double;
-      if (volume == want) return volume;
+      volume = (await _hooks.invokeMethod<double>('focusVolume'))!;
+      // A float on the native side: 0.2f is 0.2000000030 as a double.
+      if ((volume - want).abs() < 1e-6) return volume;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     return volume!;
@@ -388,6 +396,7 @@ void main() {
   testWidgets('a permanent focus loss pauses, and stays paused when the other '
       'app gives focus up', (tester) async {
     const q = 'android-focus-loss';
+    addTearDown(() => _hooks.invokeMethod<void>('focus', 'gain'));
     await playing(q, 2);
     // Another music app starts (AUDIOFOCUS_GAIN): Media3 pauses and gives
     // its focus up.
@@ -413,6 +422,7 @@ void main() {
     // Today's Media3 behaviour (handleAudioFocus), pinned as it is: the owner
     // has an open question about resuming after a call.
     const q = 'android-focus-transient';
+    addTearDown(() => _hooks.invokeMethod<void>('focus', 'gain'));
     await playing(q, 2);
     await _hooks.invokeMethod<void>('focus', 'loss_transient');
     final held = await reaches(
@@ -446,8 +456,9 @@ void main() {
     // Media3 (from another app, API 26+ ducks in the system's mixer and
     // Media3 is not told).
     const q = 'android-focus-duck';
+    addTearDown(() => _hooks.invokeMethod<void>('focus', 'gain'));
     await playing(q, 2);
-    expect(await focusVolume(1.0), 1.0);
+    expect(await focusVolume(1.0), closeTo(1.0, 1e-6));
     await _hooks.invokeMethod<void>('focus', 'loss_transient_can_duck');
     expect(await focusVolume(0.2), closeTo(0.2, 1e-6));
     final ducked = await audio.getState();
@@ -456,7 +467,7 @@ void main() {
     final levels = (await _hooks.invokeMapMethod<String, Object?>('levels'))!;
     expect(levels['volume'], 1.0, reason: 'the player volume is untouched');
     await _hooks.invokeMethod<void>('focus', 'gain');
-    expect(await focusVolume(1.0), 1.0);
+    expect(await focusVolume(1.0), closeTo(1.0, 1e-6));
     expect((await audio.getState()).isPlaying, isTrue);
   }, skip: skip != null);
 

@@ -105,7 +105,7 @@ been told `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`. Media3 asks for focus with `will
 API 26 and later (minSdk is 29) the system tells it that only when the duck comes from this app's own uid; another
 app's duck (a navigation prompt, a notification sound) the system applies in its own mixer, a 0.2 volume shaper on the
 track, and does not tell the app (AOSP `FocusRequester.handleFocusLoss` and `PlaybackActivityMonitor.DUCK_VSHAPE`,
-android-10.0.0_r47). The app requests no focus of its own, so in use the duck is the system's.
+android-10.0.0_r47). No other code in the app requests audio focus, so in real use a duck comes from another uid and the system applies it.
 `playback_android_engine_test.dart` checks the in-app case (0.2, playing on).
 
 ## 2. What each platform allows
