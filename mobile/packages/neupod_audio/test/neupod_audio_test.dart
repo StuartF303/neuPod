@@ -176,6 +176,7 @@ void main() {
           PcmCaptureMark(itemId: 'q:0', frame: 0),
           PcmCaptureMark(itemId: 'q:1', frame: 44100),
         ],
+        dropouts: [22050],
       ),
     );
     await audio.startPcmCapture(
@@ -190,6 +191,7 @@ void main() {
       ('q:0', 0),
       ('q:1', 44100),
     ]);
+    expect(capture.dropouts, [22050]);
     await audio.dispose();
   });
 

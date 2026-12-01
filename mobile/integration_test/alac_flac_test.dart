@@ -12,6 +12,12 @@
 // (Android's MIME types, iOS's short names). The exact samples are checked on
 // Android by the package's instrumented test (AlacFlacDecodeTest.kt), which
 // sees the decoded PCM.
+//
+// On iOS a timed play during which the output dropped out (an audio
+// overload, which a loaded CI simulator has: see EngineDriver.undisturbed)
+// is not measured: the play runs under the engine's PCM capture only to
+// read its dropouts, and is set up again, up to three times. A play
+// without a dropout is checked as before. Android reports no dropouts.
 
 import 'dart:async';
 import 'dart:convert';
@@ -25,6 +31,8 @@ import 'package:neupod/audio/neupod_player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod_audio/neupod_audio.dart';
+
+import 'support/engine_driver.dart' show maxAttempts;
 
 const _timeout = Duration(seconds: 30);
 const _assets = 'integration_test/assets/audio';
@@ -50,7 +58,8 @@ void main() {
     }
   });
 
-  final player = NeupodPlayer(NeupodAudio());
+  final audio = NeupodAudio();
+  final player = NeupodPlayer(audio);
 
   Future<PlayerState> until(
     bool Function(PlayerState s) test, {
@@ -118,6 +127,44 @@ void main() {
 
   setUp(() => player.setQueue(const []));
 
+  /// Runs [play] (a timed play, from setting the queue to its end) and
+  /// returns what it measured, once a play had no output dropout; at most
+  /// [maxAttempts] times. On iOS each play runs under a PCM capture, kept
+  /// only for its dropouts (EngineDriver.undisturbed says why a play with
+  /// one is not measured). Android has no such signal: it plays once.
+  Future<T> undisturbed<T>(String what, Future<T> Function() play) async {
+    if (!Platform.isIOS) return play();
+    final path = '${Directory.systemTemp.path}/neupod_capture/alac_flac.wav';
+    await File(path).parent.create(recursive: true);
+    final seen = <String>[];
+    for (var i = 1; i <= maxAttempts; i++) {
+      await audio.startPcmCapture(
+        path,
+        maxDuration: const Duration(seconds: 5),
+      );
+      final T result;
+      PcmCapture? cap;
+      try {
+        result = await play();
+      } finally {
+        cap = await audio.stopPcmCapture();
+      }
+      if (cap == null) throw StateError('$what: no capture was running');
+      if (cap.dropouts.isEmpty) return result;
+      final line =
+          'attempt $i of $maxAttempts: the output dropped out at capture '
+          'frame(s) ${cap.dropouts}';
+      // ignore: avoid_print
+      print('DROPOUT $what: $line; setting the case up again');
+      seen.add(line);
+      await player.setQueue(const []);
+    }
+    throw StateError(
+      '$what: the output dropped out in every attempt, nothing measured: '
+      '${seen.join('; ')}',
+    );
+  }
+
   /// Plays [name] alone and checks the format, the duration and the end.
   Future<void> playsToItsEnd(String name, String codec) async {
     final entry = await manifest(name);
@@ -125,22 +172,25 @@ void main() {
     final frames = entry['frames']! as int;
     final expected = Duration(microseconds: frames * 1000000 ~/ rate);
 
-    await player.setQueue([await item(name)]);
-    await player.play();
-    final playing = await until((s) => s.isPlaying, reason: '$name playing');
-    final clock = Stopwatch()..start();
+    final queue = [await item(name)];
+    final (playing, ended, elapsed) = await undisturbed(name, () async {
+      await player.setQueue(queue);
+      await player.play();
+      final playing = await until((s) => s.isPlaying, reason: '$name playing');
+      final clock = Stopwatch()..start();
+      final ended = await until(
+        (s) => s.status == PlaybackStatus.ended,
+        reason: '$name ended',
+      );
+      clock.stop();
+      return (playing, ended, clock.elapsed);
+    });
     expect(playing.error, isNull);
     debugPrint('$name playing: ${playing.format}');
     expect(playing.format?.codec, Platform.isAndroid ? 'audio/$codec' : codec);
     expect(playing.format?.sampleRate, rate);
     expect(playing.format?.channelCount, entry['channels']);
     expect(playing.format?.bitsPerSample, entry['bits']);
-
-    final ended = await until(
-      (s) => s.status == PlaybackStatus.ended,
-      reason: '$name ended',
-    );
-    clock.stop();
     expect(ended.error, isNull);
     expect(
       ended.duration?.inMilliseconds,
@@ -149,10 +199,10 @@ void main() {
     );
     // Not cut short (the sink played every frame), and not stalled.
     expect(
-      clock.elapsed,
+      elapsed,
       greaterThanOrEqualTo(expected - const Duration(milliseconds: 150)),
     );
-    expect(clock.elapsed, lessThanOrEqualTo(expected + _lateBy));
+    expect(elapsed, lessThanOrEqualTo(expected + _lateBy));
   }
 
   testWidgets('ALAC 16-bit 44.1 kHz plays to its end', (tester) async {
@@ -170,37 +220,43 @@ void main() {
   testWidgets('two ALAC tracks play back to back and end on time', (
     tester,
   ) async {
-    final indexes = <int>[];
-    final sub = player.states.listen((s) {
-      final i = s.index;
-      if (i != null && (indexes.isEmpty || indexes.last != i)) indexes.add(i);
-    });
-    await player.setQueue([
+    final queue = [
       await item('alac16_44k_st.m4a', id: 'a'),
       await item('alac16_44k_st.m4a', id: 'b'),
-    ]);
-    await player.play();
-    await until((s) => s.isPlaying, reason: 'playing');
-    final clock = Stopwatch()..start();
-    final ended = await until(
-      (s) => s.status == PlaybackStatus.ended,
-      reason: 'ended',
-    );
-    clock.stop();
-    await sub.cancel();
+    ];
+    final (ended, indexes, elapsed) = await undisturbed('two ALAC', () async {
+      final indexes = <int>[];
+      final sub = player.states.listen((s) {
+        final i = s.index;
+        if (i != null && (indexes.isEmpty || indexes.last != i)) {
+          indexes.add(i);
+        }
+      });
+      try {
+        await player.setQueue(queue);
+        await player.play();
+        await until((s) => s.isPlaying, reason: 'playing');
+        final clock = Stopwatch()..start();
+        final ended = await until(
+          (s) => s.status == PlaybackStatus.ended,
+          reason: 'ended',
+        );
+        clock.stop();
+        return (ended, indexes, clock.elapsed);
+      } finally {
+        await sub.cancel();
+      }
+    });
     expect(ended.error, isNull);
     expect(indexes, [0, 1]);
     // 2 x 44100 frames: 2.0 s, with no stop and start between them.
     expect(
-      clock.elapsed,
+      elapsed,
       greaterThanOrEqualTo(
         const Duration(seconds: 2) - const Duration(milliseconds: 150),
       ),
     );
-    expect(
-      clock.elapsed,
-      lessThanOrEqualTo(const Duration(seconds: 2) + _lateBy),
-    );
+    expect(elapsed, lessThanOrEqualTo(const Duration(seconds: 2) + _lateBy));
   });
 
   testWidgets(

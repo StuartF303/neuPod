@@ -69,17 +69,32 @@ calls the engine directly.
 | Unplayable entries | the firmware's rule, `skipsUnplayable: true`; an entry Media3 failed to load ahead is reached at the current one's end; the lap count resets when sound starts, not on READY |
 | `output` | route: `getAudioDevicesForAttributes` on API 33+, inferred on 29-32 (newest external output, hearing aid before A2DP); rate and depth: the AudioTrack's |
 | Audio sink | float output on: 24-bit FLAC and ALAC reach the AudioTrack whole |
-| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM |
+| Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's head and tail before playing (the header pages and the first audio page; the last pages, from up to 1 MB before the end) and sets the Format's end padding (and, for Vorbis, a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` gives the sink the LAME header's own delay and padding, because Android's MP3 decoders remove their 529-sample decoder delay themselves and Media3 assumes they do not. AAC: Media3's iTunSMPB handling as it is |
+| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM, with the delay and padding the Format declares dropped by Media3's trimming rules (`DirectTrim`), as the sink drops them. `dropouts` is always empty: the capture is taken before the AudioTrack, where an underrun takes nothing out |
 
 Known limits:
 - Bit-perfect output: Android 10-13 resample in the system mixer. Asking the mixer for the track's format on a USB DAC
   (Android 14's preferred mixer attributes) is deferred to a trial on a real DAC (decision 0001, check 5).
 - 32-bit integer PCM becomes float in the sink and loses its low bits; the capture is taken before that conversion and
   does not show it. 24-bit is exact.
-- Measured on the API 29 and 36 emulators: MP3 decodes 2 frames off the alignment window; Vorbis and Opus keep their
-  end padding (44608 and 48648 frames for 44100 and 48000), and the Vorbis join lands 355 frames late. These are the
-  decoders' (the platform MP3 decoder; Media3 does not trim Ogg end padding), not the engine's. FLAC and AAC join at
-  frame offset 0.
+- Measured on the API 29 and 36 emulators before the lossy trim (#191): MP3 dropped the source's first 529 frames and
+  played 529 frames of padding at the end (Media3's LAME delay counts the decoder delay the platform decoder has already
+  removed; the alignment window peaked at a false lag of -2 with correlation 0.93), Vorbis and Opus kept their end padding (44608 and 48648 frames for
+  44100 and 48000), and the Vorbis join landed 355 frames late. With it, all four lossy formats decode to the source's
+  exact length at lag 0, and every gapless join is at frame offset 0.
+- MP3 assumes the decoder removes its own 529-sample delay, as `c2.android.mp3.decoder` and `OMX.google.mp3.decoder`
+  do (the framework's contract; a debug build logs the decoder chosen). A phone whose MP3 decoder does not would play
+  529 frames late. Left as Mp3Extractor gives them, and so still 529 frames off on these decoders: MP3s whose gapless
+  values come from an iTunSMPB comment, a VBRI header, or a Xing header from another encoder than LAME or FFmpeg; and
+  a file with junk before its first frame (the LAME header is looked for right after the ID3 tag).
+- Opus seeks (measured on the API 29 emulator, not yet fixed or covered by a test): Media3's Ogg seek turns the
+  time into a granule without the pre-skip, so starting `opus_48k_st.opus` at 500 ms gave the source from frame 23688,
+  312 frames (the pre-skip) before frame 24000, stamped 500 ms. It also feeds no pre-roll: the platform decoder gets
+  the 80 ms seek pre-roll (3840 samples) as initialization data and, per its source (AOSP C2SoftOpusDec), drops that
+  many samples after a flush, so an in-place seek can lose them. Lengths and joins are not affected.
+- The end of the queue: Media3's sink trims the end padding at a gapless join, but after the last entry its
+  TrimmingAudioProcessor lets the held-back padding play (some milliseconds of the codec's padding, near silence), by
+  Media3's code. The same for every lossy format.
 - A debug build's sink has the capture's TeeAudioProcessor (a pass-through) and a ForwardingAudioSink around it; a
   release build's sink is the plain DefaultAudioSink with float output.
 
@@ -125,6 +140,11 @@ do.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
    - Only into the app's temporary folder; any other path is refused.
+   - Dropouts (`PcmCapture.dropouts`): a render notify on the output unit compares each cycle's sample time with the
+     end of the one before. A break is an overload that skipped a cycle (the simulator logs `IOWorkLoop: skipping
+     cycle due to overload`); the player's timeline moves on through it, so the tap holds silence where that stretch
+     should be. Placed in the file by host time. The unit's running state is watched, so a stop and start (a
+     reconnect for another format) is not a break.
    - A second debug hook, `debugEngine(action)` (iOS only): `configurationChange` stops the engine under the node
      as a route or hardware-format change does, then posts the configuration change once the node's completions
      have reached the main thread; `stopOnly` stops it with no notification; `earlyCompletion` delivers the current

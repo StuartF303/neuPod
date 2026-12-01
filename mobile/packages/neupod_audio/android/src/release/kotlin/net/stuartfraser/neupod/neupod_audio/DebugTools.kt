@@ -5,6 +5,7 @@ package net.stuartfraser.neupod.neupod_audio
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaController
@@ -22,6 +23,9 @@ internal object DebugTools {
     fun audioSink(builder: DefaultAudioSink.Builder): AudioSink = builder.build()
 
     val entryStarted: ((String) -> Unit)? = null
+
+    @Suppress("UNUSED_PARAMETER")
+    fun watchDecoders(player: ExoPlayer) = Unit
 
     @Suppress("UNUSED_PARAMETER")
     fun startCapture(path: String, maxDurationMs: Long, afterFlush: Boolean): Unit =
