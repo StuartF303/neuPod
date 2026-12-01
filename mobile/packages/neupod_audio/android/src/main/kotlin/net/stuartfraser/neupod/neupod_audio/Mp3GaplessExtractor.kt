@@ -22,25 +22,27 @@ import androidx.media3.extractor.metadata.id3.Id3Decoder
 import java.io.EOFException
 
 /**
- * Media3's Mp3Extractor, with the LAME header's encoder delay and padding as Android's MP3 decoders need them
- * (decision 0014, gapless).
+ * Media3's Mp3Extractor, with the LAME header's own encoder delay and padding attached to the Format for the renderer
+ * (decisions 0014, gapless, and 0018).
  *
  * A LAME (or FFmpeg) Info/Xing header gives the encoder's delay and padding, in samples of the source. An MP3 decoder
  * adds a delay of its own, 529 samples, and Media3 1.11's Mp3Extractor adds those 529 to the delay it puts in the
  * Format (and takes them from the padding), for a decoder whose output still holds them, as FFmpeg's does. Android's
- * MP3 decoders (MediaCodec, which the engine decodes MP3 with) have already removed them: c2.android.mp3.decoder cuts
- * 529 samples off its first output and appends 529 zeros at the end of the stream ("This essentially makes this
- * decoder have zero delay, which the rest of the pipeline assumes", AOSP C2SoftMp3Dec.cpp), and the framework's own
- * MediaExtractor hands MediaCodec the LAME values unchanged. So with Media3's values the sink trimmed 529 frames too
- * many at the start and 529 too few at the end: the track kept its length, but its first 529 frames (12 ms) of the
- * source were lost and 529 frames of padding played at its end; a gapless join had A's padding, then B without its
- * first 529 frames. Measured on the API 29 and 36
- * emulators: 46080 frames out of the decoder for a 44100-frame source with delay 576 and padding 1404, the source's
+ * software MP3 decoder has already removed them: c2.android.mp3.decoder cuts 529 samples off its first output and
+ * appends 529 zeros at the end of the stream ("This essentially makes this decoder have zero delay, which the rest of
+ * the pipeline assumes", AOSP C2SoftMp3Dec.cpp), and the framework's own MediaExtractor hands MediaCodec the LAME
+ * values unchanged. So with Media3's values the sink trimmed 529 frames too many at the start and 529 too few at the
+ * end: the track kept its length, but its first 529 frames (12 ms) of the source were lost and 529 frames of padding
+ * played at its end; a gapless join had A's padding, then B without its first 529 frames. Measured on the API 29 and
+ * 36 emulators: 46080 frames out of the decoder for a 44100-frame source with delay 576 and padding 1404, the source's
  * frame 0 at the decoder's frame 576.
  *
- * This reads the LAME header itself (peeking, so the input does not move) and, when the Format's delay and padding
- * are the ones Mp3Extractor derived from it, gives the sink the header's own values instead. Delay and padding taken
- * from an iTunSMPB comment, or a header from another encoder, are left as Mp3Extractor gives them.
+ * Which values are right depends on the decoder, which is chosen after the extractor has run. So this reads the LAME
+ * header itself (peeking, so the input does not move) and, when the Format's delay and padding are the ones
+ * Mp3Extractor derived from it, attaches the header's own values as the Format's custom data ([LameGapless]); the
+ * Format's delay and padding stay Mp3Extractor's. The renderer ([Mp3AwareAudioRenderer]) gives the sink the header's
+ * values only when the decoder it chose is one known to remove its own delay ([Mp3Decoders]). Delay and padding taken
+ * from an iTunSMPB comment, or a header from another encoder, get nothing attached.
  */
 @OptIn(UnstableApi::class)
 internal class Mp3GaplessExtractor(private val delegate: Extractor) : Extractor {
@@ -89,7 +91,7 @@ internal class Mp3GaplessExtractor(private val delegate: Extractor) : Extractor 
     }
 
     private inner class Track(private val track: TrackOutput) : TrackOutput {
-        override fun format(format: Format) = track.format(lame?.forPlatformDecoder(format) ?: format)
+        override fun format(format: Format) = track.format(lame?.attachTo(format) ?: format)
 
         override fun durationUs(durationUs: Long) = track.durationUs(durationUs)
 
@@ -116,14 +118,26 @@ internal data class LameGapless(val delay: Int, val padding: Int) {
      * (the header's plus the decoder's 529 samples); otherwise [format] unchanged.
      */
     fun forPlatformDecoder(format: Format): Format {
-        val media3Delay = delay + DECODER_DELAY
-        val media3Padding = maxOf(0, padding - DECODER_DELAY)
-        if (format.encoderDelay != media3Delay || format.encoderPadding != media3Padding) return format
+        if (!derivedFromThis(format)) return format
         return format.buildUpon().setEncoderDelay(delay).setEncoderPadding(padding).build()
     }
 
+    /**
+     * [format] with this header attached as its custom data, if its delay and padding are the ones Mp3Extractor
+     * derived from this header and it carries no custom data yet; otherwise [format] unchanged. The delay and padding
+     * stay Mp3Extractor's: the renderer changes them for a decoder that needs it ([Mp3Decoders.sinkFormat]).
+     */
+    fun attachTo(format: Format): Format {
+        if (!derivedFromThis(format) || format.customData != null) return format
+        return format.buildUpon().setCustomData(this).build()
+    }
+
+    /** Whether [format]'s delay and padding are Mp3Extractor's for this header: plus and minus the decoder's 529. */
+    private fun derivedFromThis(format: Format): Boolean =
+        format.encoderDelay == delay + DECODER_DELAY && format.encoderPadding == maxOf(0, padding - DECODER_DELAY)
+
     companion object {
-        /** An MP3 decoder's own delay (528 + 1 samples), which Android's decoders remove themselves. */
+        /** An MP3 decoder's own delay (528 + 1 samples), which Android's software decoder removes itself. */
         const val DECODER_DELAY = 529
     }
 }
