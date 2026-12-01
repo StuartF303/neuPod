@@ -18,11 +18,13 @@ import 'package:neupod/domain/playback/queue_item.dart';
 ///   (`PLAYER_ENDED`).
 /// - The length is [PlayerState.duration], 0 when unknown.
 /// - Nothing current (the firmware's "not a file") forgets the track.
-/// - A track start (the firmware's `track_id`) is a new queue or another
-///   index in it: a skip, a handoff to the next track, a tap on a song.
-///   A seek is not one. The engine does not report a restart of the same
-///   entry (Previous after three seconds; repeat one in phase 4), so that
-///   is not a new start yet: decision 0011 logs it for the audio engineer.
+/// - A track start (the firmware's `track_id`) is a rise of
+///   [PlayerState.startCount]: a new queue, a skip, a handoff to the next
+///   track, and the same entry again (Previous after three seconds, repeat
+///   one, play after the end). A seek, a pause or a queue edit is not one.
+///   A drop of the count is a new engine (on Android, a new Flutter
+///   engine's plugin), never a start: the track playing goes on being
+///   counted where it was.
 ///
 /// The passes run only while there is a current track (the firmware's pass
 /// does nothing else then). Before the first pass after a pause in the
@@ -52,8 +54,7 @@ final class PlayCounter {
 
   StreamSubscription<PlayerState>? _sub;
   Timer? _timer;
-  List<QueueItem>? _queue;
-  int? _index;
+  int? _startCount;
   int _startId = 0;
 
   /// Starts following the player.
@@ -91,11 +92,9 @@ final class PlayCounter {
   }
 
   void _noteStart(PlayerState s) {
-    if (!identical(s.queue, _queue) || s.index != _index) {
-      _queue = s.queue;
-      _index = s.index;
-      _startId++;
-    }
+    final was = _startCount;
+    _startCount = s.startCount;
+    if (was != null && s.startCount > was) _startId++;
   }
 
   /// One pass, as the timer makes it (tests call it directly).

@@ -122,12 +122,11 @@ All in `mobile/lib/domain/library/play_stats.dart`, checked against the compiled
 
 ## Known gaps (logged in PROGRESS)
 
-- **A restart of the same queue entry is not a new start yet.** The engine does not report one: Previous after 3 s and
-  (phase 4) repeat one restart the same index, so a second play in a row of the same entry is not counted. On the
-  device they are new starts (`begin_track`, `player.c`). Needs a start counter from `neupod_audio` (audio engineer).
-  The contract has it now, as `EngineEvent.startCount` and `PlayerState.startCount` (decision 0014). Still to do:
-  `PlayCounter` should count a change of it as a start, and the engines must report every restart (see the
-  `neupod_audio` README, "Phase 4 contract").
+- ~~A restart of the same queue entry is not a new start yet.~~ Closed in phase 4 (the queue controller PR):
+  `PlayCounter` keys a track start on a rise of `PlayerState.startCount` (decision 0014), so Previous from 4.0 s and
+  repeat one count as new starts, as on the device (`begin_track`, `player.c`); a queue edit or a read-back that only
+  moves the index is not one; a drop of the count (a new engine) is never a start. The engines must still report every
+  restart (see the `neupod_audio` README, "Phase 4 contract").
 - Plays are counted by Dart. Where Android keeps playing after the Flutter engine has gone (the media service alone),
   nothing counts them until the app is back.
 - The device's page 2 puts the stars above the rows, lit stars in the accent colour and the rest in the line grey.

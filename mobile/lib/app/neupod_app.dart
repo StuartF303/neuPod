@@ -9,6 +9,7 @@ import 'package:neupod/app/art_providers.dart';
 import 'package:neupod/app/library_scan_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/play_stats_providers.dart';
+import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/ui/device/device_view.dart';
 import 'package:neupod/ui/features/licences/licences_data.dart';
@@ -55,6 +56,9 @@ class _NeuPodAppState extends ConsumerState<NeuPodApp> {
     // Plays are counted for as long as the app runs, whatever screen is up
     // (the firmware counts them on its monitor task).
     ref.read(playCounterProvider);
+    // The queue Android's service kept, or the saved one, comes back
+    // (paused), and the place is saved as playback goes on.
+    ref.read(playbackLaunchProvider);
     unawaited(ref.read(libraryScanProvider.notifier).startIfSources());
     _lifecycle = AppLifecycleListener(
       onResume: () => unawaited(

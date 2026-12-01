@@ -16,8 +16,10 @@ next shuffled round, gapless), transport (play, pause, seek, skip), a stream of 
 is extrapolated on the Dart side), and a debug-only PCM capture. The contract is `pigeon/messages.dart`; regenerate
 with `dart run pigeon --input pigeon/messages.dart` then `dart format lib`.
 
-Not yet: Ogg Opus and Vorbis on iOS (bundled Xiph decoders, phase 4), ALAC on Android (Apple's decoder as a Media3
-decoder, phase 4), playback resumption from the system UI, interruption resume rules, and what the phase 4 contract
+ALAC on Android plays through Apple's decoder as a Media3 decoder (`AlacDecoder.kt`, `AlacAudioRenderer.kt`,
+`src/main/cpp/`; decision [0016](../../../docs/app/decisions/0016-android-alac-flac.md)).
+
+Not yet: Ogg Opus and Vorbis on iOS (bundled Xiph decoders, phase 4), playback resumption from the system UI, interruption resume rules, and what the phase 4 contract
 below leaves to the engine packages.
 
 ## Phase 4 contract
@@ -26,37 +28,44 @@ Decision [0014](../../../docs/app/decisions/0014-playback-contract.md) set the w
 packages fill it in without touching `pigeon/messages.dart` or the generated files. The rules for each call and field
 are in the contract's doc comments. Firmware references are `app/runtime/play_queue.c` and `app/runtime/player.c`.
 
-### Done in the contract PR
+### Done
+
+The contract PR, and on iOS the engine package (items 1 to 7, 9 and 10 below).
 
 | | Android | iOS |
 | --- | --- | --- |
 | `insert`, `remove`, `move`, `clear` | Media3 (as before); each drops the next round | `AudioEngine` (as before); each drops the next round |
 | `getQueue` | from the controller's items; `trackId` rides in the metadata extras | from the engine |
 | `EngineItem.trackId` | kept in the item's metadata extras | kept with the item |
-| `setRepeatMode` | stored in the plugin and reported in events, **not applied** | stored and reported, **not applied** |
-| `setNextRound` | checked (round 0 only, else `stale-round`; the queue's ids, each once, else `bad-round`) and stored, **not applied** | the same, against the engine's round |
+| `setRepeatMode` | stored in the plugin and reported in events, **not applied** | applied: repeat one and repeat all (items 1 and 2 below) |
+| `setNextRound` | checked (round 0 only, else `stale-round`; the queue's ids, each once, else `bad-round`) and stored, **not applied** | the same, against the engine's round; used at the wrap |
 | `skipToPrevious` | Media3's `maxSeekToPreviousPositionMs` = 3999: back before 4.0 s, restart from 4.0 s | `floor(position s) > 3` restarts; the first entry always restarts |
-| `skipsUnplayable` | false: the Dart player's interim skip acts | false, the same |
-| `setGapless` | stored, **not applied** (always gapless where Media3 can be) | stored, **not applied** (the next track is always pre-scheduled when it can be) |
-| `startCount` | counted in the plugin: every media item transition the controller sees, plus the plugin's own restarts (Previous restart, `skipTo` the current entry, play after the end or after an error). Starts again at 0 with each new Flutter engine: a drop is never a start | counted in the engine on every start (new queue, skip, Next, Previous move or restart, gapless or loaded advance, insert into an empty queue, removing the current entry, play after the end or an error); not on seeks or reschedules |
-| `round` | always 0 (no wrap yet) | always 0 (no wrap yet) |
-| `output` | `route: unknown`, nothing else | `route: unknown`, nothing else |
-| `startPcmCapture`, `stopPcmCapture` | `unimplemented` in a debuggable app, `unavailable` otherwise; stop returns null | `unimplemented` under `#if DEBUG`, `unavailable` otherwise; stop returns null |
+| `skipsUnplayable` | false: the Dart player's interim skip acts | true: the engine applies the rule (item 9) |
+| `setGapless` | stored, **not applied** (always gapless where Media3 can be) | applied: off loads the next entry when the current one finishes (item 4) |
+| `startCount` | counted in the plugin: every media item transition the controller sees, plus the plugin's own restarts (Previous restart, `skipTo` the current entry, play after the end or after an error). Starts again at 0 with each new Flutter engine: a drop is never a start | counted in the engine on every start (new queue, skip, Next, Previous move or restart, gapless or loaded advance, insert into an empty queue, removing the current entry, play after the end or an error, a repeat-one restart, a wrap, an unplayable skip); not on seeks or reschedules |
+| `round` | always 0 (no wrap yet) | counts the wraps (item 2) |
+| `output` | `route: unknown`, nothing else | route, name and achieved rate; no bit depth (items 5 and 6) |
+| `startPcmCapture`, `stopPcmCapture` | `unimplemented` in a debuggable app, `unavailable` otherwise; stop returns null | the capture under `#if DEBUG` (item 7), `unavailable` otherwise |
 | Seam | `NeupodRenderersFactory.kt` builds the service's renderers (Media3's defaults today) | `TrackSource` protocol, `AVAudioFileSource`, `TrackSources.open` |
 
 ### iOS engine package: fill in
 
-1. **Repeat one.** When an entry ends by itself, start it again from the top: count a start, and pre-schedule the same
-   source from frame 0 (in `scheduleNext`) so the repeat is gapless. Next, Previous and `skipTo` still move.
-2. **Repeat all.** At the end of the last entry, wrap. If there is a `nextRound`, reorder `items` to it. Then use the
-   next round, add one to `round`, play index 0 and count a start. Pre-schedule the wrap's first entry so the wrap is
-   gapless. Next on the last entry wraps too. `NowPlaying` enables `nextTrackCommand` on the last entry under repeat
-   all.
-3. **Next on the last entry with repeat off** stops, as the firmware's `player_next` does: status `idle`, the queue and
-   the index kept, no error, the play intent dropped. Today it does nothing.
-4. **Gapless off.** Do not pre-schedule. Load the next entry when the current one finishes (an ordinary stop and
-   start).
-5. **Output route.** Map `AVAudioSession.currentRoute.outputs` to `EngineRoute`:
+Items 1 to 7, 9 and 10 are built (`AudioEngine.swift`, `RouteMonitor.swift`, `PcmCapture.swift`); item 8 is still to
+do.
+
+1. **Repeat one** (built). An entry that ends by itself starts again from the top and counts a start. `scheduleNext`
+   pre-schedules a fresh source of the same entry from frame 0, so the repeat is gapless. Next, Previous and `skipTo`
+   still move.
+2. **Repeat all** (built). At the end of the last entry the queue wraps. If there is a `nextRound`, `items` are
+   reordered to it and the round is used up. Then `round` goes up by one, index 0 plays and a start is counted. The
+   wrap's first entry is pre-scheduled, so the wrap is gapless. Next on the last entry wraps too. `NowPlaying` enables
+   `nextTrackCommand` on the last entry under repeat all.
+3. **Next on the last entry with repeat off** (built) stops, as the firmware's `player_next` does: status `idle`, the
+   queue and the index kept, no error, the play intent dropped. Play then starts the last entry again.
+4. **Gapless off** (built). Nothing is pre-scheduled. The next entry is loaded when the current one finishes (an
+   ordinary stop and start).
+5. **Output route** (built, `RouteMonitor.swift`). The first of `AVAudioSession.currentRoute.outputs` maps to
+   `EngineRoute`:
    - `builtInSpeaker` and `builtInReceiver` → `speaker`
    - `headphones` → `wiredHeadphones`
    - `lineOut` → `lineOut`
@@ -67,25 +76,39 @@ are in the contract's doc comments. Firmware references are `app/runtime/play_qu
    - `carAudio` → `car`
    - anything else → `other`
 
-   The name is the port's `portName`. Refresh on `routeChangeNotification` and send an event.
-6. **Achieved rate.** `AVAudioSession.sampleRate` after activation, as `output.sampleRate`. Leave `bitDepth` null unless
-   the platform reports it. The preferred-rate hint stays as it is.
-7. **PCM capture**, in its own `#if DEBUG` file:
-   - Install a tap on the player node, write float32 WAV to the path, and stop after `maxDurationMs`.
-   - Record a mark (entry id, frame) at the capture's start and at each segment's `timelineStart`.
-   - `stopPcmCapture` removes the tap and returns the `PcmCapture`.
+   The name is the port's `portName`. Every `routeChangeNotification` and engine configuration change sends an event.
+6. **Achieved rate** (built). `output.sampleRate` is `AVAudioSession.sampleRate`, reported only while the session is
+   active (not after an interruption or the end, which deactivate it). `bitDepth` is always null: iOS does not report
+   the output's depth. The preferred-rate hint is unchanged.
+7. **PCM capture** (built, `PcmCapture.swift`, `#if DEBUG`).
+   - A tap on the player node writes float32 WAV to the path, for at most `maxDurationMs`. A later track in another
+     format is converted to the first one's.
+   - Marks: the current entry at frame 0, and each scheduled segment's `timelineStart` mapped through the node's
+     timeline, so a gapless join's mark is exact.
+   - The tap block never calls the engine or the node: `AVAudioEngine.stop()` waits for a running tap block while
+     holding the engine's lock, and `playerTime(forNodeTime:)` takes that lock.
+   - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
+     two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
+   - Only into the app's temporary folder; any other path is refused.
 8. **Ogg** (owner decision 5): an `OggTrackSource` in its own file, which decodes to buffers and schedules them with
    `scheduleBuffer`. Choose it in `TrackSources.open`.
-9. **Unplayable entries** (the firmware's rule, in the doc comment of `EngineEvent.errorMessage`):
-   - Keep a flag for how the current entry was reached: by itself (the end of a track, an advance, a wrap, a skip) or
-     by a command (`setQueue`, `skipTo`, Next, Previous, play).
-   - When an entry reached by itself fails to open, move with Next's rule: the next entry, or under repeat all the
-     wrap, never repeat one's restart. Count the skips: without repeat all, skip only while a later entry follows;
-     under repeat all, skip at most the queue's length in a row. Reset the count when an entry starts playing.
-   - An entry reached by a command that fails stays failed, with the error.
-   - Report `skipsUnplayable: true`.
-10. **Previous on the first entry** restarts and never wraps, even under repeat all. Keep it so when repeat all is
-    applied.
+9. **Unplayable entries** (built: the firmware's rule, in the doc comment of `EngineEvent.errorMessage`).
+   - The engine keeps a flag for how the current entry was reached: by itself (the end of a track, an advance, a wrap,
+     a skip) or by a command (`setQueue`, `skipTo`, Next, Previous, play, an edit).
+   - An entry reached by itself that fails to open is skipped with Next's move: the next entry, or under repeat all
+     the wrap, never repeat one's restart. Skips are counted: without repeat all, only while a later entry follows;
+     under repeat all, at most the queue's length in a row. The count is reset when an entry opens. Each skip counts a
+     start.
+   - An entry reached by a command that fails stays failed, with the error. A seek on it is refused. The engine stops
+     and the session is deactivated until a retry or a skip.
+   - A mode change or a queue edit checks a failed entry again, as the firmware's poll does: repeat all set on a
+     failed last entry wraps past it.
+   - `skipsUnplayable: true`.
+10. **Previous on the first entry** (built) restarts and never wraps, also under repeat all.
+
+Also built: every command and queue edit first settles a gapless join the node has already made (the firmware's
+`service()` at the top of `player_next`, `player_prev` and `player_seek`). The completion callback reaches the main
+actor a little after the next entry is sounding, and a command in that gap must not act on the entry that has ended.
 
 ### Android engine package: fill in
 
@@ -130,8 +153,9 @@ are in the contract's doc comments. Firmware references are `app/runtime/play_qu
 8. **PCM capture.** Add a `TeeAudioProcessor` with a `WavFileAudioBufferSink`-style sink in
    `NeupodRenderersFactory.buildAudioSink`, only when the app is debuggable. Record the marks from media item
    transitions and the frames written.
-9. **ALAC.** Add the renderer in `NeupodRenderersFactory.buildAudioRenderers`, ahead of the MediaCodec renderer, from
-   its own file.
+9. **ALAC.** Done (decision 0016): `AlacAudioRenderer` in `NeupodRenderersFactory.buildAudioRenderers`, ahead of the
+   MediaCodec renderer. 24-bit ALAC and FLAC reach the output intact only with float output in `buildAudioSink`
+   (decision 0014's seam; not yet a numbered item above): without it `DefaultAudioSink` cuts them to 16-bit.
 10. **Unplayable entries.** Apply the same rule as iOS item 9, in the service, so it also holds with no Flutter
     engine:
     - It replaces the Dart skip and `ErrorRecovery.kt`'s re-prepare for automatic advances.

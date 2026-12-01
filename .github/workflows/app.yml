@@ -63,11 +63,26 @@ jobs:
           # directory prefix matches everything below it.
           #   - scripts/app and the audio fixtures count because android-integration runs the folder-access script and
           #     picker driver and pushes these audio fixtures.
+          #   - the firmware sources the vector checks compile: the play queue ("Queue vectors match the firmware") and
+          #     the play tracker, ratings and plays stores ("Play count vectors match the firmware"), and the headers
+          #     those and the vector programs include.
           paths=(
             "mobile/"
             ".github/workflows/app.yml"
             "scripts/app/"
             "tests/assets/audio/"
+            "app/runtime/play_queue.c"
+            "app/include/play_queue.h"
+            "app/include/storage_service.h"
+            "app/runtime/play_tracker.c"
+            "app/include/play_tracker.h"
+            "app/settings/ratings_store.c"
+            "app/include/ratings_store.h"
+            "app/settings/plays_store.c"
+            "app/include/plays_store.h"
+            "hal/include/hal_storage.h"
+            "app/include/nfs.h"
+            "app/include/settings_store.h"
           )
           app=false
           update_goldens=false
@@ -108,6 +123,19 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - name: Format
         run: dart format --output=none --set-exit-if-changed lib test integration_test
       - run: flutter analyze
@@ -179,6 +207,13 @@ jobs:
           out=$(mktemp)
           sh ../scripts/app/gen-plays-vectors.sh "$out"
           diff -q "$out" test/fixtures/plays/firmware_vectors.json
+      # The play queue (mobile/lib/domain/playback/play_queue.dart, shuffle.dart, queue_session.dart) is checked against
+      # vectors printed by the firmware's own play_queue.c (and player.c's queue decisions). Regenerate and diff.
+      - name: Queue vectors match the firmware
+        run: |
+          out=$(mktemp)
+          sh ../scripts/app/gen-queue-vectors.sh "$out"
+          diff -q "$out" test/fixtures/queue/firmware_vectors.json
       # The in-repo plugin's own Dart side (its Pigeon messages against a fake host).
       - name: neupod_device plugin
         working-directory: mobile/packages/neupod_device
@@ -235,6 +270,19 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - run: flutter build apk --debug
       # JVM unit tests of the app module's Kotlin (the scan service's session and engine keeper, decision 0009).
       - name: Android unit tests
@@ -290,8 +338,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-24.04
-    # The builds (about 12 min) plus the integration step's limit (64 min).
-    timeout-minutes: 83
+    # The builds (about 14 min) plus the integration step's limit (93 min).
+    timeout-minutes: 114
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -331,10 +379,24 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       # Build the app and the instrumentation test APK before the emulator starts, so Gradle's downloads and first
       # compile don't compete with it. `flutter build` also writes android/local.properties for ./gradlew.
       - run: flutter build apk --debug
-      - run: (cd android && ./gradlew app:assembleDebugAndroidTest)
+      # The app's instrumentation APK, and the audio package's own (the ALAC and FLAC decode test, decision 0016).
+      - run: (cd android && ./gradlew app:assembleDebugAndroidTest :neupod_audio:assembleDebugAndroidTest)
       # The folder-access test app (tool/android_integration_tests.sh runs it through its adb-driven script).
       - run: |
           flutter build apk --debug -t integration_test/folder_access_test.dart --dart-define=NEUPOD_FOLDER_IT=true
@@ -342,9 +404,11 @@ jobs:
       # One instrumentation run per test file (tool/android_integration_tests.sh). No retry: a Dart test failure fails
       # the instrumentation test, which fails Gradle, which fails the step; a hang is caught by the script's per-file
       # timeout, then by the step timeout. The script is one line because the action runs each script line on its own.
-      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (7 files x 8 min:
-      # album_art, app_launch, backup_paths, folder_access, media_store, playback, scan_service), plus 3 min of margin,
-      # so a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
+      # The step timeout covers the emulator boot (about 5 min) plus every file at the per-file limit (10 files x 8 min:
+      # alac_flac, album_art, app_launch, backup_paths, folder_access, media_store, playback, playback_contract, resume,
+      # scan_service), the audio package's instrumented decode test (about 2 min; killed at 5 min by its own timeout,
+      # so a hang reports), plus 3 min of margin, so
+      # a hang in any file is reported by the script's own message. Raise it, and the job's timeout, when a file is
       # added.
       #
       # -feature RefCountPipe: the API 29 emulator's graphics stack sometimes deadlocks on the first frame (RenderThread
@@ -352,7 +416,7 @@ jobs:
       # Run 45039175170 (25 cold launches per job): 75/75 ok with RefCountPipe across 3 jobs, against 7/75 hung on the
       # earlier baseline without it. Keep -gpu swiftshader_indirect; -gpu guest timed out.
       - name: Integration tests
-        timeout-minutes: 64
+        timeout-minutes: 93
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 29
@@ -362,7 +426,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -feature RefCountPipe -noaudio -no-boot-anim -camera-back none -no-snapshot
           working-directory: mobile
-          script: FOLDER_IT_APK=build/folder_it/app-debug.apk bash tool/android_integration_tests.sh
+          script: FOLDER_IT_APK=build/folder_it/app-debug.apk bash tool/android_integration_tests.sh && (cd android && timeout --kill-after=30s 5m ./gradlew --no-daemon :neupod_audio:connectedDebugAndroidTest)
 
   # iOS: simulator build without signing, then the integration tests on an iPhone simulator. macos-26 is Apple
   # silicon; Xcode 26.5 is the version on the owner's Mac (docs/app/ENVIRONMENT.md) and ships the iOS 26.5 simulator.
@@ -376,7 +440,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -406,19 +470,43 @@ jobs:
           xcrun simctl boot "$udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - run: flutter build ios --simulator --debug --no-codesign
       # One app build per test file: `flutter build ios --config-only <file>` makes that file the app's Dart entry
       # point, and xcodebuild builds Runner.app with it plus RunnerTests.xctest. Debug, simulator, ad-hoc signed by
       # Xcode (no team). No retry: a Dart test failure fails XCTest, which fails xcodebuild, which fails the job; a hang
       # is caught by XCTest's time allowance, then by the step timeout. Each file takes about 3 min (5 files: 15 min
-      # in run 45655153546); with 7 files (about 21 min) the limit leaves room for a slow runner.
+      # in run 45655153546); with 10 files (about 30 min) the limit leaves room for a slow runner.
+      #
+      # Platform-only files, by name: a file with `_android_` in its name holds checks of one engine and runs only in
+      # the Android loop (tool/android_integration_tests.sh, which in turn leaves out files with `_ios_`), so neither
+      # loop runs a file whose tests all skip on its platform, and the Android loop's "ran no tests" check still holds
+      # for every file it runs (docs/app/ENVIRONMENT.md, "Platform-only integration tests").
       - name: Integration tests
-        timeout-minutes: 32
+        timeout-minutes: 42
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
           shopt -s nullglob
-          files=(integration_test/*_test.dart)
+          files=()
+          for f in integration_test/*_test.dart; do
+            case "$(basename "$f")" in
+              *_android_*) echo "skipping $f: Android only (runs in android-integration)" ;;
+              *) files+=("$f") ;;
+            esac
+          done
           if [ ${#files[@]} -eq 0 ]; then
             echo "::error::no integration tests in mobile/integration_test"
             exit 1
@@ -486,6 +574,19 @@ jobs:
           sw_vers
           echo "Goldens $([ "$UPDATE_GOLDENS" = true ] && echo made || echo compared) on ${ImageOS:-?} ${ImageVersion:-?} ($(sw_vers -productVersion))" >> "$GITHUB_STEP_SUMMARY"
       - run: flutter pub get
+      # The sqlite3 package's build hook would download SQLite from GitHub during the build, once, without retrying,
+      # and GitHub's release-asset redirect sometimes answers "618 jwt:expired" (runs 46508657382, 46509737865). Fetch
+      # the files first, with retries, checked against the package's pinned sha256, cached by sqlite3 version, and point
+      # the hook at a local copy (docs/app/ENVIRONMENT.md "SQLite in CI"). Build time only; the app is unchanged.
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - name: Compare goldens
         if: env.UPDATE_GOLDENS != 'true'
         run: |
