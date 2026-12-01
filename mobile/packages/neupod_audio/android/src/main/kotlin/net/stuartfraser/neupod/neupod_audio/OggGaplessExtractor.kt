@@ -43,9 +43,11 @@ import java.nio.ByteBuffer
  *
  * The Opus pre-skip is not in that delay: the platform's Opus decoder takes it from the codec's
  * initialization data and drops it itself (measured: 48960 frames of packets, 312 of pre-skip,
- * 48648 out). A stream the scan cannot follow (another codec in Ogg, chained or multiplexed
- * streams, damaged pages or headers, granules that contradict the packets, an end it cannot find
- * within 1 MB of the end of the file) is played as OggExtractor plays it.
+ * 48648 out). A stream the scan cannot follow is played as OggExtractor plays it: another codec in
+ * Ogg; a second logical stream (chained or multiplexed) among the head's pages or anywhere in the
+ * tail window it reads (one only in the middle of the file is not seen); damaged headers, or a
+ * damaged page in the tail; granules that contradict the packets; an end it cannot find within
+ * 1 MB of the end of the file.
  */
 @OptIn(UnstableApi::class)
 internal class OggGaplessExtractor(private val delegate: Extractor) : Extractor {
@@ -263,6 +265,9 @@ internal class OggTrimScanner(private val modesForTest: Array<VorbisUtil.Mode>? 
 
     private fun takeEnd(walker: Walker) {
         if (!walker.haveCandidate || !walker.candidateKnown) return
+        // The last granule page is the first audio page (no EOS flag needed): a short granule there
+        // is end trim only, never a start trim as well.
+        if (walker.candidateIsFirstAudioPage) firstPageIsLast = true
         endResolved = true
         endPrevGranule = walker.candidatePrevGranule
         endSamples = walker.candidateSamples
@@ -346,12 +351,23 @@ internal class OggTrimScanner(private val modesForTest: Array<VorbisUtil.Mode>? 
             if (n == C.RESULT_END_OF_INPUT) break
             read += n
         }
+        // A page of another logical stream anywhere in the window (a chained stream after this
+        // one's end, or a multiplexed one): its last granule is not this stream's end.
+        for (j in 0..read - 27) {
+            if (pageSizeAt(bytes, j, read, anySerial = true) > 0 && littleEndian(bytes, j + 14, 4).toInt() != serial) {
+                return fail("a second logical stream (serial ${littleEndian(bytes, j + 14, 4)}) in the tail")
+            }
+        }
         val walker = Walker(fromStart = false)
         var i = 0
         while (i + 27 <= read && pageSizeAt(bytes, i, read) < 0) i++
         while (i + 27 <= read) {
             val pageSize = pageSizeAt(bytes, i, read)
-            if (pageSize < 0) break
+            if (pageSize < 0) {
+                // Only a page cut off by the end of the file may end the walk early.
+                if (!runsPastEnd(bytes, i, read)) return fail("a damaged page in the tail")
+                break
+            }
             val segments = bytes[i + 26].toInt() and 0xff
             val type = bytes[i + 5].toInt()
             walker.feed(bytes, segments, type, littleEndian(bytes, i + 6, 8), bytes, i + 27 + segments, i)
@@ -371,16 +387,30 @@ internal class OggTrimScanner(private val modesForTest: Array<VorbisUtil.Mode>? 
         }
     }
 
-    /** The size of the page of this stream at [offset] (within [limit]), or -1 if none is there whole. */
-    private fun pageSizeAt(bytes: ByteArray, offset: Int, limit: Int): Int {
+    /**
+     * The size of the page at [offset] (within [limit]) with a valid CRC, of this stream unless
+     * [anySerial], or -1 if none is there whole.
+     */
+    private fun pageSizeAt(bytes: ByteArray, offset: Int, limit: Int, anySerial: Boolean = false): Int {
         if (offset + 27 > limit || !isPageStart(bytes, offset)) return -1
-        if (littleEndian(bytes, offset + 14, 4).toInt() != serial) return -1
+        if (!anySerial && littleEndian(bytes, offset + 14, 4).toInt() != serial) return -1
         val segments = bytes[offset + 26].toInt() and 0xff
         if (offset + 27 + segments > limit) return -1
         var size = 27 + segments
         for (s in 0 until segments) size += bytes[offset + 27 + s].toInt() and 0xff
         if (offset + size > limit) return -1
         return if (oggCrc(bytes, offset, size) == littleEndian(bytes, offset + 22, 4).toInt()) size else -1
+    }
+
+    /** True if the page header at [offset] says the page runs past [limit] (a file cut off). */
+    private fun runsPastEnd(bytes: ByteArray, offset: Int, limit: Int): Boolean {
+        if (offset + 27 > limit) return true
+        if (!isPageStart(bytes, offset)) return false
+        val segments = bytes[offset + 26].toInt() and 0xff
+        if (offset + 27 + segments > limit) return true
+        var size = 27 + segments
+        for (s in 0 until segments) size += bytes[offset + 27 + s].toInt() and 0xff
+        return offset + size > limit
     }
 
     // --- Packets ---------------------------------------------------------------------------------
@@ -408,6 +438,7 @@ internal class OggTrimScanner(private val modesForTest: Array<VorbisUtil.Mode>? 
         private var samplesKnown = true
 
         var haveCandidate = false
+        var candidateIsFirstAudioPage = false
         var candidateKnown = false
         var candidatePrevGranule = 0L
         var candidateSamples = 0L
@@ -461,6 +492,7 @@ internal class OggTrimScanner(private val modesForTest: Array<VorbisUtil.Mode>? 
             // A granule of -1 means no packet ends on the page.
             if (granule == -1L || audioCompleted == 0) return
             haveCandidate = previousGranuleKnown
+            candidateIsFirstAudioPage = fromStart && !firstAudioSeen
             candidateKnown = samplesKnown
             candidatePrevGranule = previousGranule
             candidateSamples = samples

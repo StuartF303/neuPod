@@ -185,24 +185,49 @@ class OggTrimScannerTest {
 
     @Test
     fun `a long opus stream is read at its head and its tail only`() {
-        val samplesPerPacket = 960 // TOC 0xFC: CELT fullband 20 ms, one frame
-        val packetsPerPage = 40
-        val pages = 1000
-        val w = OggWriter(7)
-        w.page(listOf(opusHead(preSkip = 312)), granule = 0, type = 0x02)
-        w.page(listOf("OpusTags".toByteArray() + ByteArray(8)), granule = 0, type = 0)
-        var total = 0L
-        repeat(pages) { p ->
-            val packets = List(packetsPerPage) { byteArrayOf(0xFC.toByte()) + ByteArray(99) { 1 } }
-            total += samplesPerPacket * packetsPerPage
-            val last = p == pages - 1
-            w.page(packets, granule = if (last) total - 500 else total, type = if (last) 0x04 else 0)
-        }
-        val bytes = w.bytes()
+        val bytes = longOpus()
         val s = scan(bytes)
         assertEquals(OggTrim(delay = 0, padding = 500), s.result)
         assertTrue(bytes.size > 4_000_000)
         assertTrue(s.bytesRead < 150_000, "read ${s.bytesRead} of ${bytes.size} bytes")
+    }
+
+    @Test
+    fun `a chained stream after the end is seen in the tail and gives no trim`() {
+        val chained = OggWriter(99).page(listOf(opusHead(preSkip = 312)), granule = 0, type = 0x02).bytes()
+        val s = scan(longOpus() + chained)
+        assertEquals(OggTrim.NONE, s.result)
+        assertTrue(s.scanner.failure!!.contains("second logical stream"), s.scanner.failure)
+    }
+
+    @Test
+    fun `a damaged page in the tail gives no trim`() {
+        val bytes = longOpus()
+        val pages = pageOffsets(bytes)
+        bytes[pages[pages.size - 3] + 100] = (bytes[pages[pages.size - 3] + 100] + 1).toByte() // breaks its CRC
+        val s = scan(bytes)
+        assertEquals(OggTrim.NONE, s.result)
+        assertTrue(s.scanner.failure!!.contains("damaged"), s.scanner.failure)
+    }
+
+    @Test
+    fun `a false capture pattern in the tail's packets is passed over`() {
+        // Every packet of the last pages carries "OggS" and a page-like header in its payload: the search for the first
+        // page in the tail window must check the CRC, not the capture pattern alone.
+        val s = scan(longOpus(falsePatterns = true))
+        assertEquals(OggTrim(delay = 0, padding = 500), s.result)
+    }
+
+    @Test
+    fun `a lone audio page with a short granule and no end-of-stream flag is trimmed once`() {
+        // The fixture's one audio page, its EOS flag cleared and its granule 100 short: end padding 608, not also a
+        // start trim of 100 (the first audio page is the last, whatever its flags).
+        val bytes = fixture("vorbis_44k_st.ogg")
+        val last = pageOffsets(bytes).last()
+        bytes[last + 5] = (bytes[last + 5].toInt() and 0x04.inv()).toByte()
+        setGranule(bytes, last, granule(bytes, last) - 100)
+        fixCrc(bytes, last)
+        assertEquals(OggTrim(delay = 0, padding = 608), scan(bytes).result)
     }
 
     @Test
@@ -231,6 +256,30 @@ class OggTrimScannerTest {
         assertEquals(OggTrim(delay = 100, padding = 200), scan(g.bytes()).result)
     }
 
+    /**
+     * About 4 MB of Opus: 1000 pages of 40 packets (TOC 0xFC: CELT fullband 20 ms, one frame, 960 samples), the last
+     * page's granule 500 short. With [falsePatterns], the last 30 pages' packets carry "OggS" headers in their payload.
+     */
+    private fun longOpus(falsePatterns: Boolean = false): ByteArray {
+        val pages = 1000
+        val w = OggWriter(7)
+        w.page(listOf(opusHead(preSkip = 312)), granule = 0, type = 0x02)
+        w.page(listOf("OpusTags".toByteArray() + ByteArray(8)), granule = 0, type = 0)
+        var total = 0L
+        repeat(pages) { p ->
+            val fake = falsePatterns && p >= pages - 30
+            val packets = List(40) {
+                val payload = ByteArray(99) { 1 }
+                if (fake) ("OggS".toByteArray() + byteArrayOf(0, 0) + ByteArray(8) + byteArrayOf(7, 0, 0, 0)).copyInto(payload, 10)
+                byteArrayOf(0xFC.toByte()) + payload
+            }
+            total += 960 * 40
+            val last = p == pages - 1
+            w.page(packets, granule = if (last) total - 500 else total, type = if (last) 0x04 else 0)
+        }
+        return w.bytes()
+    }
+
     // --- Ogg pages ---------------------------------------------------------------------------------------------------
 
     private fun pageOffsets(bytes: ByteArray): List<Int> {
@@ -254,6 +303,15 @@ class OggTrimScannerTest {
 
     private fun setGranule(bytes: ByteArray, page: Int, granule: Long) {
         for (i in 0 until 8) bytes[page + 6 + i] = (granule shr (8 * i)).toByte()
+    }
+
+    private fun fixCrc(bytes: ByteArray, page: Int) {
+        val segments = bytes[page + 26].toInt() and 0xff
+        var size = 27 + segments
+        for (s in 0 until segments) size += bytes[page + 27 + s].toInt() and 0xff
+        for (i in 22..25) bytes[page + i] = 0
+        val crc = oggCrcBitwise(bytes.copyOfRange(page, page + size))
+        for (i in 0 until 4) bytes[page + 22 + i] = (crc shr (8 * i)).toByte()
     }
 
     private fun opusHead(preSkip: Int): ByteArray =
@@ -307,14 +365,7 @@ class OggTrimScannerTest {
 
         fun bytes(): ByteArray = out.toByteArray()
 
-        private fun crc(page: ByteArray): Int {
-            var c = 0
-            for (b in page) {
-                c = c xor ((b.toInt() and 0xff) shl 24)
-                repeat(8) { c = if (c < 0) (c shl 1) xor 0x04c11db7 else c shl 1 }
-            }
-            return c
-        }
+        private fun crc(page: ByteArray): Int = oggCrcBitwise(page)
     }
 
     /**
@@ -382,4 +433,14 @@ class OggTrimScannerTest {
         for (i in 3 downTo 0) v = (v shl 8) or (bytes[offset + i].toInt() and 0xff)
         return v
     }
+}
+
+/** The Ogg CRC, bit by bit (apart from the scanner's table); the CRC field must be zero. */
+private fun oggCrcBitwise(page: ByteArray): Int {
+    var c = 0
+    for (b in page) {
+        c = c xor ((b.toInt() and 0xff) shl 24)
+        repeat(8) { c = if (c < 0) (c shl 1) xor 0x04c11db7 else c shl 1 }
+    }
+    return c
 }
