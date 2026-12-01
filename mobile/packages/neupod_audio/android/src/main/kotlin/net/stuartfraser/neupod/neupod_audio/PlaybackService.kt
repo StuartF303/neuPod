@@ -40,9 +40,10 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val dataSources = LocalDataSource.Factory(this)
-        // Renderers (decoders and the audio sink) come from NeupodRenderersFactory.kt.
+        // Renderers (decoders and the audio sink) come from NeupodRenderersFactory.kt, extractors
+        // (the Ogg trim) from NeupodExtractorsFactory.kt.
         val player = ExoPlayer.Builder(this, NeupodRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources, NeupodExtractorsFactory()))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
