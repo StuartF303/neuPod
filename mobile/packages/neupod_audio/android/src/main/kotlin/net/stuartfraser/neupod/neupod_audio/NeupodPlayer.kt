@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ShuffleOrder
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -42,7 +44,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  * is told shuffle is off ([getShuffleModeEnabled]): the shuffle order is a Dart rule.
  */
 @OptIn(UnstableApi::class)
-class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
+class NeupodPlayer(
+    private val exo: ExoPlayer,
+    /** Where [endedQueueId] is kept across the process's death ([EndedQueueMarker]). */
+    private val ended: EndedQueueMarker = EndedQueueMarker(null),
+) : ForwardingPlayer(exo) {
     /** The repeat mode (a `Player.REPEAT_MODE_*`), from the app or any controller. */
     private var repeat = Player.REPEAT_MODE_OFF
 
@@ -83,6 +89,26 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
 
     /** The id of the current entry, to tell a wrap from an advance. */
     private var currentId: String? = null
+
+    /**
+     * The command that stopped the player with the queue kept: Next on the last entry ([next]) or
+     * a plain [stop]. Dropped when the player leaves idle or the queue is cleared; reported only
+     * while idle ([stopReason]).
+     */
+    private var stoppedBy: EngineStopReason? = null
+
+    /**
+     * `EngineQueue.endedQueueId`: the queue Next on its last entry ended, until a new queue, an
+     * insert into an empty one, a clear, a removal of the current entry (as on iOS, where that
+     * loads or clears) or a start of it again. On disk ([ended]), so a launch after
+     * the process died (a Bluetooth Next with no Dart running, then the process killed) still learns
+     * that the saved record's queue was ended.
+     */
+    var endedQueueId: String?
+        get() = ended.id
+        private set(id) {
+            ended.id = id
+        }
 
     /** Told of every start of an entry's audio, for the debug PCM capture's marks. */
     var startListener: ((String) -> Unit)? = null
@@ -135,6 +161,15 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
             exo.getMediaItemAt(0).mediaMetadata.extras?.getString(QUEUE_ID)
         }
 
+    /**
+     * `EngineEvent.stopReason`: why a command stopped the player, while it is idle with a queue
+     * and no error; null otherwise.
+     */
+    val stopReason: EngineStopReason?
+        get() = stoppedBy.takeIf {
+            exo.playbackState == Player.STATE_IDLE && exo.mediaItemCount > 0 && exo.playerError == null
+        }
+
     /** Called after every change of the engine's state (on the main thread). */
     fun addChangeListener(listener: () -> Unit) {
         changeListeners.add(listener)
@@ -152,6 +187,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     fun setQueue(id: String, items: List<MediaItem>, startIndex: Int, startPositionMs: Long) = batch {
         nextRound = null
         round = 0
+        endedQueueId = null
         if (items.isEmpty()) {
             clearQueue()
             emptyQueueId = id
@@ -167,7 +203,10 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     fun insert(index: Int, items: List<MediaItem>) = batch {
         nextRound = null
         val wasEmpty = exo.mediaItemCount == 0
-        if (wasEmpty) command()
+        if (wasEmpty) {
+            command()
+            endedQueueId = null
+        }
         exo.addMediaItems(index, items)
         if (wasEmpty && items.isNotEmpty()) {
             emptyQueueId = null
@@ -179,7 +218,13 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         nextRound = null
         // Removing the last entry empties the queue: keep its id, as iOS does.
         if (exo.mediaItemCount == 1) emptyQueueId = queueId
-        if (index == exo.currentMediaItemIndex) command()
+        if (index == exo.currentMediaItemIndex) {
+            command()
+            // As on iOS, where removing the current entry loads another or clears: not stopped
+            // any more, and not ended.
+            stoppedBy = null
+            endedQueueId = null
+        }
         exo.removeMediaItem(index)
     }
 
@@ -193,6 +238,8 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         nextRound = null
         round = 0
         emptyQueueId = null
+        stoppedBy = null
+        endedQueueId = null
         command()
         exo.pause()
         exo.stop()
@@ -243,6 +290,54 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     }
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    /** Every listener added, with the wrapper that reports this player's commands ([commandsListener]). */
+    private val listeners = HashMap<Player.Listener, Player.Listener>()
+
+    /**
+     * Listeners (the session among them) are told of a change of the available commands with this
+     * player's set, not the ExoPlayer's. The session keeps the set it is told and checks a Media3
+     * controller's commands against it (MediaSessionImpl's `onAvailableCommandsChanged`): with the
+     * ExoPlayer's set a car's or a watch's Next on the last entry would be refused, never reaching
+     * [next].
+     */
+    override fun addListener(listener: Player.Listener) {
+        val wrapper = commandsListener(listener)
+        listeners.put(listener, wrapper)?.let { super.removeListener(it) }
+        super.addListener(wrapper)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        listeners.remove(listener)?.let { super.removeListener(it) }
+    }
+
+    /**
+     * [inner] with `onAvailableCommandsChanged` given this player's set; every other call passes
+     * through. A proxy, not Kotlin's `by` delegation: that does not forward a Java interface's
+     * default methods, and every `Player.Listener` method is one, so the session would hear nothing
+     * else (no metadata, no state).
+     */
+    private fun commandsListener(inner: Player.Listener): Player.Listener {
+        val type = Player.Listener::class.java
+        return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
+            val a = args ?: emptyArray()
+            when {
+                isAvailableCommandsCallback(method) ->
+                    inner.onAvailableCommandsChanged(availableCommands)
+                // Identity, so ForwardingPlayer's removeListener finds the wrapper it was given.
+                method.declaringClass == Any::class.java -> when (method.name) {
+                    "equals" -> a[0] === self
+                    "hashCode" -> System.identityHashCode(self)
+                    else -> "commands($inner)"
+                }
+                else -> try {
+                    method.invoke(inner, *a)
+                } catch (e: InvocationTargetException) {
+                    throw e.targetException
+                }
+            }
+        } as Player.Listener
+    }
 
     /** Play after the end starts the last entry again; after an error or a stop, loads it again. */
     override fun play() = batch {
@@ -302,6 +397,16 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         if (exo.playerError == null) prepareIfIdle()
     }
 
+    /**
+     * A plain Stop (a Bluetooth device's, a car's, a watch's, through the session): the queue and
+     * the index are kept, and the reason says it was not Next at the end (`player_stop` keeps the
+     * place to resume).
+     */
+    override fun stop() = batch {
+        if (exo.mediaItemCount > 0 && exo.playbackState != Player.STATE_IDLE) stoppedBy = EngineStopReason.STOP
+        exo.stop()
+    }
+
     override fun seekToNext() = batch { next() }
 
     override fun seekToNextMediaItem() = batch { next() }
@@ -352,8 +457,12 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
                 prepareIfIdle()
             }
             else -> {
-                // Next on the last entry: stop, the queue and the index kept, the play intent dropped.
+                // Next on the last entry (repeat off or one): stop, the queue and the index kept, the
+                // play intent dropped, and the reason given, so the Dart side ends the queue as
+                // `player_next` does at PQ_END.
                 command()
+                stoppedBy = EngineStopReason.NEXT_AT_END
+                endedQueueId = queueId
                 exo.pause()
                 exo.stop()
             }
@@ -572,6 +681,11 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            if (exo.playbackState != Player.STATE_IDLE) {
+                stoppedBy = null
+                // The ended queue plays again (Play from Bluetooth): it is not ended any more.
+                if (exo.mediaItemCount > 0) endedQueueId = null
+            }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                 applyNavigation()
             }
@@ -583,6 +697,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         /** Where an entry carries its queue's id (the metadata extras live in the session). */
         const val QUEUE_ID = "net.stuartfraser.neupod.queueId"
         const val TRACK_ID = "net.stuartfraser.neupod.trackId"
+
     }
 }
 

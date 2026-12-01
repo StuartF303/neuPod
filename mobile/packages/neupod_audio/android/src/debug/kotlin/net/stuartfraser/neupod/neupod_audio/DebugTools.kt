@@ -4,7 +4,10 @@ package net.stuartfraser.neupod.neupod_audio
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
@@ -32,6 +35,29 @@ internal object DebugTools {
     }
 
     val entryStarted: ((String) -> Unit)? = PcmRecorder::entryStarted
+
+    /** Logs each audio decoder the player initializes, with the stream's sample type. */
+    fun watchDecoders(player: ExoPlayer) = player.addAnalyticsListener(object : AnalyticsListener {
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            Log.i("NeupodAudio", "audio decoder: $decoderName")
+        }
+
+        override fun onAudioInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: androidx.media3.common.Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+        ) {
+            Log.i(
+                "NeupodAudio",
+                "audio input: ${format.sampleMimeType}, delay ${format.encoderDelay}, padding ${format.encoderPadding}",
+            )
+        }
+    })
 
     fun startCapture(path: String, maxDurationMs: Long, afterFlush: Boolean) =
         PcmRecorder.start(path, maxDurationMs, afterFlush)

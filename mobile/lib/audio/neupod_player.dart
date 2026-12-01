@@ -136,6 +136,7 @@ class NeupodPlayer implements Player {
         format: () => null,
         error: () => null,
         round: 0,
+        stopReason: () => null,
       ),
     );
     await _audio.setQueue(
@@ -168,6 +169,7 @@ class NeupodPlayer implements Player {
         index: () => current,
         status: wasEmpty ? PlaybackStatus.loading : null,
         duration: wasEmpty ? () => items.first.duration : null,
+        stopReason: wasEmpty ? () => null : null,
       ),
     );
     await _audio.insert(index, [
@@ -233,6 +235,7 @@ class NeupodPlayer implements Player {
         format: () => null,
         error: () => null,
         round: 0,
+        stopReason: () => null,
       ),
     );
     await _audio.clear();
@@ -306,6 +309,15 @@ class NeupodPlayer implements Player {
     // The transport (status, position, format) comes with the snapshot.
     _onEvent(await _audio.getState());
     return true;
+  }
+
+  @override
+  String? get queueId => _queueId;
+
+  @override
+  Future<String?> queueEndedWhileAway() async {
+    final q = await _audio.getQueue();
+    return q.items.isEmpty ? q.endedQueueId : null;
   }
 
   @override
@@ -431,6 +443,7 @@ class NeupodPlayer implements Player {
         error: () => event.errorMessage,
         startCount: event.startCount,
         round: event.round,
+        stopReason: () => _stopReason(event.stopReason),
       ),
     );
     if (emptied) _entryIds = const [];
@@ -625,6 +638,12 @@ class NeupodPlayer implements Player {
     EngineStatus.loading => PlaybackStatus.loading,
     EngineStatus.ready => PlaybackStatus.ready,
     EngineStatus.ended => PlaybackStatus.ended,
+  };
+
+  static StopReason? _stopReason(EngineStopReason? reason) => switch (reason) {
+    null => null,
+    EngineStopReason.stop => StopReason.stop,
+    EngineStopReason.nextAtEnd => StopReason.nextAtEnd,
   };
 
   static RepeatMode _repeat(EngineRepeatMode mode) => switch (mode) {

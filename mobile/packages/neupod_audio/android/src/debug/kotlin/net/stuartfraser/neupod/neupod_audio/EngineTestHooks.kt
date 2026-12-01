@@ -15,11 +15,13 @@ import kotlinx.coroutines.launch
  * Debug builds only: what integration_test/playback_android_engine_test.dart drives beyond the
  * contract. [NeupodAudioPlugin] registers it only in a debuggable app.
  *
- * - `transport` (`next`, `previous`, `play`, `pause`): a media key, dispatched by the system to
+ * - `transport` (`next`, `previous`, `play`, `pause`, `stop`): a media key, dispatched by the system to
  *   the active media session, the way a headset's or a Bluetooth device's buttons reach it (the
  *   same session commands as the lock screen's buttons).
  * - `controllerRepeat` (a `Player.REPEAT_MODE_*`): set through the plugin's MediaController, the
  *   session path another controller's repeat button takes.
+ * - `controller` (`next`, `stop`): the command through the plugin's MediaController, the session
+ *   path a car's (Android Auto) or a watch's controller takes.
  * - `reattach`: drops the plugin's controller and engine listener and connects again, as a new
  *   Flutter engine's plugin does.
  */
@@ -41,6 +43,7 @@ class EngineTestHooks(
                             "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
                             "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
                             else -> {
                                 result.notImplemented()
                                 return@launch
@@ -52,6 +55,14 @@ class EngineTestHooks(
                         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
                     }
                     "controllerRepeat" -> controller().repeatMode = (call.arguments as Number).toInt()
+                    "controller" -> when (call.arguments as String) {
+                        "next" -> controller().seekToNext()
+                        "stop" -> controller().stop()
+                        else -> {
+                            result.notImplemented()
+                            return@launch
+                        }
+                    }
                     "reattach" -> reconnect()
                     else -> {
                         result.notImplemented()

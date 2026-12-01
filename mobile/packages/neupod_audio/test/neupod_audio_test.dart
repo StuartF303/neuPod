@@ -89,6 +89,33 @@ void main() {
     expect(state.output.name, 'DAC');
     expect(state.output.sampleRate, 96000);
     expect(state.output.bitDepth, 24);
+    expect(state.stopReason, isNull);
+    await audio.dispose();
+  });
+
+  test('the stop reason crosses the channel', () async {
+    final audio = NeupodAudio();
+    recordHostCalls(
+      'getState',
+      EngineEvent(
+        status: EngineStatus.idle,
+        playWhenReady: false,
+        isPlaying: false,
+        queueId: 'q1',
+        positionMs: 0,
+        queueLength: 2,
+        index: 1,
+        skipsUnplayable: true,
+        startCount: 3,
+        round: 0,
+        repeatMode: EngineRepeatMode.off,
+        stopReason: EngineStopReason.nextAtEnd,
+        output: EngineOutput(route: EngineRoute.speaker),
+      ),
+    );
+    final state = await audio.getState();
+    expect(state.status, EngineStatus.idle);
+    expect(state.stopReason, EngineStopReason.nextAtEnd);
     await audio.dispose();
   });
 
@@ -176,6 +203,7 @@ void main() {
           PcmCaptureMark(itemId: 'q:0', frame: 0),
           PcmCaptureMark(itemId: 'q:1', frame: 44100),
         ],
+        dropouts: [22050],
       ),
     );
     await audio.startPcmCapture(
@@ -190,6 +218,7 @@ void main() {
       ('q:0', 0),
       ('q:1', 44100),
     ]);
+    expect(capture.dropouts, [22050]);
     await audio.dispose();
   });
 

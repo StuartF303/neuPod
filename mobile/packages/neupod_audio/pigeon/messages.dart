@@ -33,10 +33,10 @@ import 'package:pigeon/pigeon.dart';
 )
 /// What the engine is doing, independent of whether the user asked to play.
 enum EngineStatus {
-  /// Nothing loaded, stopped after an error, or stopped by a command at the
-  /// end of the queue (Next on the last entry with repeat off, as the
-  /// firmware's `player_next` stops: the queue is kept, and there is no
-  /// [EngineEvent.errorMessage]).
+  /// Nothing loaded, stopped after an error, or stopped by a command with
+  /// the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
+  /// on the last entry with repeat off or one ([EngineEvent.stopReason] says
+  /// which).
   idle,
 
   /// Opening or buffering the current item.
@@ -50,6 +50,23 @@ enum EngineStatus {
   /// entry at its end: the engine never empties a queue on its own. Only an
   /// entry that played out ends this way, never a command.
   ended,
+}
+
+/// Why a command stopped the engine with the queue kept
+/// ([EngineEvent.stopReason]).
+enum EngineStopReason {
+  /// A plain Stop: a Bluetooth device's, a car's, a watch's or the
+  /// notification's (on Android, the session's `stop`). The firmware's
+  /// `player_stop` keeps the place to resume: the queue stays.
+  stop,
+
+  /// Next on the last entry with repeat off or one, from any path (the app,
+  /// the lock screen, the notification, a headset, Bluetooth, a car): the
+  /// firmware's `player_next` at `PQ_END`, which ends the queue
+  /// (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
+  /// the Dart side ends it. After a plain [stop], Next behaves as when not
+  /// stopped: it moves on, and on the last entry gives this reason.
+  nextAtEnd,
 }
 
 /// Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h).
@@ -250,6 +267,14 @@ class EngineEvent {
 
   EngineRepeatMode repeatMode;
 
+  /// Why the engine stopped, while it is [EngineStatus.idle] with a queue
+  /// and no [errorMessage] because a command stopped it; null at every
+  /// other time (a start, a play, a new queue or [AudioHostApi.clear]
+  /// drops it). A state rather than a one-off event, so a Dart side that
+  /// was not listening when it happened (Android's service lives on
+  /// without one) still reads it.
+  EngineStopReason? stopReason;
+
   /// Where the sound goes, and at what rate and depth.
   EngineOutput output;
 }
@@ -272,6 +297,17 @@ class EngineQueue {
   int round;
   EngineRepeatMode repeatMode;
   bool gapless;
+
+  /// The id of a queue that Next on its last entry ended
+  /// ([EngineStopReason.nextAtEnd]) and that nothing has replaced or played
+  /// since, kept on disk, so it outlives the process: when the engine has
+  /// no queue at launch (the process died after a Bluetooth Next with no
+  /// Dart running), it says the queue the saved record describes was ended.
+  /// Null otherwise. Any new queue, insert into an empty queue, [clear],
+  /// removal of the current entry, or start of that queue again drops it.
+  /// The Dart side matches it against the id its saved record was made
+  /// with, and clears only that record.
+  String? endedQueueId;
 }
 
 /// Where one entry's audio starts within a PCM capture.
@@ -295,6 +331,7 @@ class PcmCapture {
     required this.isFloat,
     required this.frameCount,
     required this.marks,
+    required this.dropouts,
   });
 
   /// The WAV file written.
@@ -310,6 +347,17 @@ class PcmCapture {
   /// Where each entry's audio starts in the capture, in order. A join
   /// between two entries is at the second one's mark.
   List<PcmCaptureMark> marks;
+
+  /// Where the output dropped out while the capture ran, as capture frames
+  /// (approximate, to the render cycle), in order; empty when it ran
+  /// without a break. A dropout is an audio overload: the system's output
+  /// thread skipped a render cycle, the player's timeline moved on through
+  /// it, and that stretch of the entry was never rendered (the capture holds
+  /// silence there instead). A capture with a dropout is not the engine's
+  /// whole output, so a test that measures it sets the case up again.
+  /// iOS: a break in the output unit's sample time between two render
+  /// cycles. Android: always empty (no such signal is read there).
+  List<int> dropouts;
 }
 
 /// What the system media session shows (the lock screen and the

@@ -243,14 +243,25 @@ final class QueueController {
   /// record.
   Future<void> launch() async {
     await start();
-    var adopted = false;
+    var settled = false;
     await _serial(() async {
       if (await player.adoptQueue()) {
         await _adopt();
-        adopted = true;
+        settled = true;
+      } else if (await player.queueEndedWhileAway() case final ended?) {
+        final (saved, _) = await resume.load();
+        if (saved?.engineQueueId == ended) {
+          // Next on the last song ended the saved queue with no Dart
+          // running, and the process died before it could say so: end it
+          // now (`rs_queue_clear`), rather than bring it back.
+          await resume.clear();
+          settled = true;
+        }
+        // Either way the engine forgets the id (another queue's is stale).
+        await player.clear();
       }
     });
-    if (adopted || _disposed) return;
+    if (settled || _disposed) return;
     await restoreSaved();
   }
 
@@ -278,7 +289,11 @@ final class QueueController {
     await _serial(() async {
       if (_busy) return; // something was played meanwhile
       switch (verdict) {
-        case _Found():
+        case _Found(:final saved):
+          // Still the record looked at: launch, or an end of the queue, may
+          // have cleared it while the library was looked in.
+          final (now, _) = await resume.load();
+          if (now?.generation != saved.generation) return;
           await _restore(verdict);
         case _Drop(:final generation):
           // Only the record that was looked at: a queue played meanwhile
@@ -509,6 +524,12 @@ final class QueueController {
       return;
     }
     if (index != _session.queue.position) _moveTo(index);
+    if (s.stopReason == StopReason.nextAtEnd) {
+      // Next on the last song reached the engine without us (the lock
+      // screen, a headset, Bluetooth, a car): the end of the queue, as
+      // `player_next` at PQ_END (`rs_queue_clear`, `go_idle`).
+      return _endOfQueue();
+    }
     if (s.status == PlaybackStatus.ended) {
       final key = (s.round, s.index, s.startCount);
       if (_endedSeen != key) {
@@ -519,11 +540,9 @@ final class QueueController {
         return _trackOver();
       }
     }
-    // The engine stopping on the last song (idle, the queue kept) is left
-    // alone: Next there from the lock screen or a headset, which the device
-    // would end the queue on, cannot be told from a Stop (Bluetooth, a car,
-    // a watch, the notification), which keeps it. The queue and the record
-    // stay; an end-of-queue signal in the contract would settle it.
+    // A plain Stop (Bluetooth, a car, a watch, the notification; idle with
+    // the queue kept, [StopReason.stop]) is left alone: the queue and the
+    // record stay, as `player_stop` keeps the place to resume.
     await _followRepeat(s);
     if (s.isPlaying) {
       _tick ??= Timer.periodic(
@@ -765,8 +784,9 @@ final class QueueController {
 
   Future<void> _endOfQueue() async {
     _forget();
-    await player.clear();
+    // The record first: if the process dies in between, nothing comes back.
     await resume.clear();
+    await player.clear();
   }
 
   void _forget() {
@@ -798,6 +818,7 @@ final class QueueController {
         trackIds: [for (final i in items) i.id],
         uris: [for (final i in items) i.uri],
         state: q.export(),
+        engineQueueId: player.queueId,
         places: identical(_placesFor, items) ? _places : null,
       ),
     );
@@ -872,6 +893,11 @@ final class QueueController {
   /// list order.
   Future<void> _adopt() async {
     final s = player.state;
+    if (s.stopReason == StopReason.nextAtEnd) {
+      // Next on the last song ended the queue while no Dart was running
+      // (Android's service lives on): end it now, as the device did.
+      return _endOfQueue();
+    }
     final queue = s.queue;
     final index = s.index ?? 0;
     final (saved, _) = await resume.load();

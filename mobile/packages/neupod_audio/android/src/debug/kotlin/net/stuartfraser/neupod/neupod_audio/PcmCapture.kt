@@ -26,12 +26,16 @@ import java.nio.ByteOrder
  *
  * **Where the PCM is taken.** 16-bit PCM goes through the sink's audio processors, so the tee
  * sees it after the trimming, as the AudioTrack gets it. High-resolution PCM (24-bit, 32-bit,
- * float: the sink has float output on) goes past every processor, so the tee never sees it; it
- * is taken from the sink's input instead ([wrap]): the decoder's output, before the sink turns
+ * float: the sink has float output on) goes through Media3's own trimming and then straight to
+ * the float conversion, past the processors added to the sink, so the tee never sees it; it is
+ * taken from the sink's input instead ([wrap]): the decoder's output, before the sink turns
  * integer PCM into float for the AudioTrack (no processor of ours can see after that). 24-bit
  * integers are exact in float, so for them the two are the same samples; 32-bit integer PCM
  * loses its low bits in that conversion, which this capture does not show (a known limit,
- * README "Phase 4 contract").
+ * README "Phase 4 contract"). Taken there, the PCM still holds the codec delay and padding the
+ * stream's Format declares, which the sink's TrimmingAudioProcessor drops; the capture drops the
+ * same frames by the same rules ([DirectTrim]), so that a lossy decoder that hands over float
+ * (as the platform decoders do on CI's x86_64 emulator) is captured as the AudioTrack gets it.
  *
  * **Marks.** Where a stream starts is found in the sink, not from the player's events (which come
  * when the sound is heard, long after the sink took it):
@@ -80,6 +84,8 @@ object PcmRecorder {
     private var inputEncoding = C.ENCODING_INVALID
     private var direct = false
 
+    private val trim = DirectTrim()
+
     private var frames = 0L
     private var boundary = Boundary.NONE
     private val starts = mutableListOf<Long>()
@@ -112,6 +118,11 @@ object PcmRecorder {
                 inputEncoding = format.pcmEncoding
                 // The sink's float output takes high-resolution PCM past every processor.
                 direct = Util.isEncodingHighResolutionPcm(format.pcmEncoding)
+                trim.configure(
+                    if (direct) format.encoderDelay else 0,
+                    if (direct) format.encoderPadding else 0,
+                    Util.getPcmFrameSize(format.pcmEncoding, format.channelCount),
+                )
                 // A stream starts: through the processors once the sink has drained the previous
                 // one and flushed them, from the input with the next buffer.
                 boundary = if (direct) Boundary.AT_NEXT_BUFFER else Boundary.AT_NEXT_FLUSH
@@ -133,7 +144,7 @@ object PcmRecorder {
                     val taken = buffer.duplicate()
                     taken.position(from)
                     taken.limit(buffer.position())
-                    write(taken, inputRate, inputChannels, inputEncoding)
+                    trim.take(taken)?.let { write(it, inputRate, inputChannels, inputEncoding) }
                 }
             }
             return handled
@@ -151,6 +162,7 @@ object PcmRecorder {
     }
 
     private fun sinkFlushed() = synchronized(lock) {
+        trim.flushed()
         if (armed) {
             armed = false
             running = true
@@ -194,6 +206,9 @@ object PcmRecorder {
             isFloat = encoding == C.ENCODING_PCM_FLOAT,
             frameCount = frames,
             marks = starts.zip(entries) { frame, id -> PcmCaptureMark(itemId = id, frame = frame) },
+            // The capture is taken before the AudioTrack, so an output underrun (the AudioTrack
+            // starved) never takes frames out of it: there is no dropout to report here.
+            dropouts = emptyList(),
         )
     }
 
@@ -277,4 +292,67 @@ object PcmRecorder {
     }
 
     private const val WAV_HEADER = 44
+}
+
+/**
+ * Media3's TrimmingAudioProcessor's rules (media3-exoplayer 1.11.1), for the PCM the capture takes
+ * from the sink's input: a stream's [configure] drops what the previous stream still holds back
+ * (its end padding, trimmed at a gapless join) and sets the new trim; the stream's first `delay`
+ * frames are dropped; its last `padding` frames are always held back. A flush (a seek) drops what
+ * is held, and starts the start trim again only if it is the first since a [configure]. Frames
+ * still held when the capture stops are not written (Media3 plays them only after the last entry
+ * of the queue).
+ *
+ * The rules, and the held-back end buffer that carries them out, follow Media3's
+ * `androidx.media3.exoplayer.audio.TrimmingAudioProcessor` (Copyright The Android Open Source
+ * Project, Apache License 2.0); this is a reimplementation for the capture, not a copy of its code.
+ */
+internal class DirectTrim {
+    private var startBytes = 0
+    private var pendingStart = 0
+    private var holdBytes = 0
+    private var held = ByteArray(0)
+    private var heldSize = 0
+    private var configured = false
+
+    fun configure(delayFrames: Int, paddingFrames: Int, frameSize: Int) {
+        heldSize = 0
+        startBytes = delayFrames * frameSize
+        pendingStart = startBytes
+        holdBytes = paddingFrames * frameSize
+        if (held.size < holdBytes) held = ByteArray(holdBytes)
+        configured = true
+    }
+
+    fun flushed() {
+        heldSize = 0
+        if (configured) pendingStart = startBytes
+    }
+
+    /** What of [input] reaches the AudioTrack now, or null for nothing. */
+    fun take(input: ByteBuffer): ByteBuffer? {
+        configured = false
+        val skip = minOf(pendingStart, input.remaining())
+        pendingStart -= skip
+        input.position(input.position() + skip)
+        if (holdBytes == 0) return if (input.hasRemaining()) input else null
+        // Out goes what no longer fits in the held-back tail: the oldest held bytes first.
+        val outSize = maxOf(0, heldSize + input.remaining() - holdBytes)
+        val out = if (outSize > 0) ByteBuffer.allocate(outSize).order(input.order()) else null
+        if (out != null) {
+            val fromHeld = minOf(outSize, heldSize)
+            out.put(held, 0, fromHeld)
+            System.arraycopy(held, fromHeld, held, 0, heldSize - fromHeld)
+            heldSize -= fromHeld
+            val limit = input.limit()
+            input.limit(input.position() + (outSize - fromHeld))
+            out.put(input)
+            input.limit(limit)
+            out.flip()
+        }
+        val rest = input.remaining()
+        input.get(held, heldSize, rest)
+        heldSize += rest
+        return out
+    }
 }

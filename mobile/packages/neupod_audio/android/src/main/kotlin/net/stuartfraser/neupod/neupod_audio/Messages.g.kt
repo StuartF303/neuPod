@@ -205,10 +205,10 @@ class FlutterError (
 /** What the engine is doing, independent of whether the user asked to play. */
 enum class EngineStatus(val raw: Int) {
   /**
-   * Nothing loaded, stopped after an error, or stopped by a command at the
-   * end of the queue (Next on the last entry with repeat off, as the
-   * firmware's `player_next` stops: the queue is kept, and there is no
-   * [EngineEvent.errorMessage]).
+   * Nothing loaded, stopped after an error, or stopped by a command with
+   * the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
+   * on the last entry with repeat off or one ([EngineEvent.stopReason] says
+   * which).
    */
   IDLE(0),
   /** Opening or buffering the current item. */
@@ -227,6 +227,36 @@ enum class EngineStatus(val raw: Int) {
     private val pigeonValues = values()
 
     fun ofRaw(raw: Int): EngineStatus? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+/**
+ * Why a command stopped the engine with the queue kept
+ * ([EngineEvent.stopReason]).
+ */
+enum class EngineStopReason(val raw: Int) {
+  /**
+   * A plain Stop: a Bluetooth device's, a car's, a watch's or the
+   * notification's (on Android, the session's `stop`). The firmware's
+   * `player_stop` keeps the place to resume: the queue stays.
+   */
+  STOP(0),
+  /**
+   * Next on the last entry with repeat off or one, from any path (the app,
+   * the lock screen, the notification, a headset, Bluetooth, a car): the
+   * firmware's `player_next` at `PQ_END`, which ends the queue
+   * (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
+   * the Dart side ends it. After a plain [stop], Next behaves as when not
+   * stopped: it moves on, and on the last entry gives this reason.
+   */
+  NEXT_AT_END(1);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): EngineStopReason? {
       return pigeonValues.getOrNull(raw)
     }
   }
@@ -578,6 +608,15 @@ data class EngineEvent (
    */
   val round: Long,
   val repeatMode: EngineRepeatMode,
+  /**
+   * Why the engine stopped, while it is [EngineStatus.idle] with a queue
+   * and no [errorMessage] because a command stopped it; null at every
+   * other time (a start, a play, a new queue or [AudioHostApi.clear]
+   * drops it). A state rather than a one-off event, so a Dart side that
+   * was not listening when it happened (Android's service lives on
+   * without one) still reads it.
+   */
+  val stopReason: EngineStopReason? = null,
   /** Where the sound goes, and at what rate and depth. */
   val output: EngineOutput
 )
@@ -599,8 +638,9 @@ data class EngineEvent (
       val startCount = pigeonVar_list[12] as Long
       val round = pigeonVar_list[13] as Long
       val repeatMode = pigeonVar_list[14] as EngineRepeatMode
-      val output = pigeonVar_list[15] as EngineOutput
-      return EngineEvent(queueId, status, playWhenReady, isPlaying, index, itemId, positionMs, durationMs, queueLength, format, errorMessage, skipsUnplayable, startCount, round, repeatMode, output)
+      val stopReason = pigeonVar_list[15] as EngineStopReason?
+      val output = pigeonVar_list[16] as EngineOutput
+      return EngineEvent(queueId, status, playWhenReady, isPlaying, index, itemId, positionMs, durationMs, queueLength, format, errorMessage, skipsUnplayable, startCount, round, repeatMode, stopReason, output)
     }
   }
   fun toList(): List<Any?> {
@@ -620,6 +660,7 @@ data class EngineEvent (
       startCount,
       round,
       repeatMode,
+      stopReason,
       output,
     )
   }
@@ -631,7 +672,7 @@ data class EngineEvent (
       return true
     }
     val other = other as EngineEvent
-    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.status, other.status) && MessagesPigeonUtils.deepEquals(this.playWhenReady, other.playWhenReady) && MessagesPigeonUtils.deepEquals(this.isPlaying, other.isPlaying) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.positionMs, other.positionMs) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs) && MessagesPigeonUtils.deepEquals(this.queueLength, other.queueLength) && MessagesPigeonUtils.deepEquals(this.format, other.format) && MessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && MessagesPigeonUtils.deepEquals(this.skipsUnplayable, other.skipsUnplayable) && MessagesPigeonUtils.deepEquals(this.startCount, other.startCount) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.output, other.output)
+    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.status, other.status) && MessagesPigeonUtils.deepEquals(this.playWhenReady, other.playWhenReady) && MessagesPigeonUtils.deepEquals(this.isPlaying, other.isPlaying) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.itemId, other.itemId) && MessagesPigeonUtils.deepEquals(this.positionMs, other.positionMs) && MessagesPigeonUtils.deepEquals(this.durationMs, other.durationMs) && MessagesPigeonUtils.deepEquals(this.queueLength, other.queueLength) && MessagesPigeonUtils.deepEquals(this.format, other.format) && MessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && MessagesPigeonUtils.deepEquals(this.skipsUnplayable, other.skipsUnplayable) && MessagesPigeonUtils.deepEquals(this.startCount, other.startCount) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.stopReason, other.stopReason) && MessagesPigeonUtils.deepEquals(this.output, other.output)
   }
 
   override fun hashCode(): Int {
@@ -651,11 +692,12 @@ data class EngineEvent (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.startCount)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.round)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatMode)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.stopReason)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.output)
     return result
   }
   override fun toString(): String {
-    return "EngineEvent(queueId=$queueId, status=$status, playWhenReady=$playWhenReady, isPlaying=$isPlaying, index=$index, itemId=$itemId, positionMs=$positionMs, durationMs=$durationMs, queueLength=$queueLength, format=$format, errorMessage=$errorMessage, skipsUnplayable=$skipsUnplayable, startCount=$startCount, round=$round, repeatMode=$repeatMode, output=$output)"
+    return "EngineEvent(queueId=$queueId, status=$status, playWhenReady=$playWhenReady, isPlaying=$isPlaying, index=$index, itemId=$itemId, positionMs=$positionMs, durationMs=$durationMs, queueLength=$queueLength, format=$format, errorMessage=$errorMessage, skipsUnplayable=$skipsUnplayable, startCount=$startCount, round=$round, repeatMode=$repeatMode, stopReason=$stopReason, output=$output)"
   }
 }
 
@@ -672,7 +714,19 @@ data class EngineQueue (
   val index: Long? = null,
   val round: Long,
   val repeatMode: EngineRepeatMode,
-  val gapless: Boolean
+  val gapless: Boolean,
+  /**
+   * The id of a queue that Next on its last entry ended
+   * ([EngineStopReason.nextAtEnd]) and that nothing has replaced or played
+   * since, kept on disk, so it outlives the process: when the engine has
+   * no queue at launch (the process died after a Bluetooth Next with no
+   * Dart running), it says the queue the saved record describes was ended.
+   * Null otherwise. Any new queue, insert into an empty queue, [clear],
+   * removal of the current entry, or start of that queue again drops it.
+   * The Dart side matches it against the id its saved record was made
+   * with, and clears only that record.
+   */
+  val endedQueueId: String? = null
 )
  {
   companion object {
@@ -683,7 +737,8 @@ data class EngineQueue (
       val round = pigeonVar_list[3] as Long
       val repeatMode = pigeonVar_list[4] as EngineRepeatMode
       val gapless = pigeonVar_list[5] as Boolean
-      return EngineQueue(queueId, items, index, round, repeatMode, gapless)
+      val endedQueueId = pigeonVar_list[6] as String?
+      return EngineQueue(queueId, items, index, round, repeatMode, gapless, endedQueueId)
     }
   }
   fun toList(): List<Any?> {
@@ -694,6 +749,7 @@ data class EngineQueue (
       round,
       repeatMode,
       gapless,
+      endedQueueId,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -704,7 +760,7 @@ data class EngineQueue (
       return true
     }
     val other = other as EngineQueue
-    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.items, other.items) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.gapless, other.gapless)
+    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.items, other.items) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.gapless, other.gapless) && MessagesPigeonUtils.deepEquals(this.endedQueueId, other.endedQueueId)
   }
 
   override fun hashCode(): Int {
@@ -715,10 +771,11 @@ data class EngineQueue (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.round)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatMode)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.gapless)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.endedQueueId)
     return result
   }
   override fun toString(): String {
-    return "EngineQueue(queueId=$queueId, items=$items, index=$index, round=$round, repeatMode=$repeatMode, gapless=$gapless)"
+    return "EngineQueue(queueId=$queueId, items=$items, index=$index, round=$round, repeatMode=$repeatMode, gapless=$gapless, endedQueueId=$endedQueueId)"
   }
 }
 
@@ -787,7 +844,19 @@ data class PcmCapture (
    * Where each entry's audio starts in the capture, in order. A join
    * between two entries is at the second one's mark.
    */
-  val marks: List<PcmCaptureMark>
+  val marks: List<PcmCaptureMark>,
+  /**
+   * Where the output dropped out while the capture ran, as capture frames
+   * (approximate, to the render cycle), in order; empty when it ran
+   * without a break. A dropout is an audio overload: the system's output
+   * thread skipped a render cycle, the player's timeline moved on through
+   * it, and that stretch of the entry was never rendered (the capture holds
+   * silence there instead). A capture with a dropout is not the engine's
+   * whole output, so a test that measures it sets the case up again.
+   * iOS: a break in the output unit's sample time between two render
+   * cycles. Android: always empty (no such signal is read there).
+   */
+  val dropouts: List<Long>
 )
  {
   companion object {
@@ -799,7 +868,8 @@ data class PcmCapture (
       val isFloat = pigeonVar_list[4] as Boolean
       val frameCount = pigeonVar_list[5] as Long
       val marks = pigeonVar_list[6] as List<PcmCaptureMark>
-      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks)
+      val dropouts = pigeonVar_list[7] as List<Long>
+      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks, dropouts)
     }
   }
   fun toList(): List<Any?> {
@@ -811,6 +881,7 @@ data class PcmCapture (
       isFloat,
       frameCount,
       marks,
+      dropouts,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -821,7 +892,7 @@ data class PcmCapture (
       return true
     }
     val other = other as PcmCapture
-    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks)
+    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks) && MessagesPigeonUtils.deepEquals(this.dropouts, other.dropouts)
   }
 
   override fun hashCode(): Int {
@@ -833,10 +904,11 @@ data class PcmCapture (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.isFloat)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.frameCount)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.marks)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.dropouts)
     return result
   }
   override fun toString(): String {
-    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks)"
+    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks, dropouts=$dropouts)"
   }
 }
 
@@ -923,50 +995,55 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
       }
       130.toByte() -> {
         (readValue(buffer) as Long?)?.let {
-          EngineRepeatMode.ofRaw(it.toInt())
+          EngineStopReason.ofRaw(it.toInt())
         }
       }
       131.toByte() -> {
         (readValue(buffer) as Long?)?.let {
-          EngineRoute.ofRaw(it.toInt())
+          EngineRepeatMode.ofRaw(it.toInt())
         }
       }
       132.toByte() -> {
-        (readValue(buffer) as? List<Any?>)?.let {
-          EngineOutput.fromList(it)
+        (readValue(buffer) as Long?)?.let {
+          EngineRoute.ofRaw(it.toInt())
         }
       }
       133.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          EngineItem.fromList(it)
+          EngineOutput.fromList(it)
         }
       }
       134.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          EngineFormat.fromList(it)
+          EngineItem.fromList(it)
         }
       }
       135.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          EngineEvent.fromList(it)
+          EngineFormat.fromList(it)
         }
       }
       136.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          EngineQueue.fromList(it)
+          EngineEvent.fromList(it)
         }
       }
       137.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          PcmCaptureMark.fromList(it)
+          EngineQueue.fromList(it)
         }
       }
       138.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          PcmCapture.fromList(it)
+          PcmCaptureMark.fromList(it)
         }
       }
       139.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          PcmCapture.fromList(it)
+        }
+      }
+      140.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           SessionInfo.fromList(it)
         }
@@ -980,44 +1057,48 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         stream.write(129)
         writeValue(stream, value.raw.toLong())
       }
-      is EngineRepeatMode -> {
+      is EngineStopReason -> {
         stream.write(130)
         writeValue(stream, value.raw.toLong())
       }
-      is EngineRoute -> {
+      is EngineRepeatMode -> {
         stream.write(131)
         writeValue(stream, value.raw.toLong())
       }
-      is EngineOutput -> {
+      is EngineRoute -> {
         stream.write(132)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is EngineItem -> {
+      is EngineOutput -> {
         stream.write(133)
         writeValue(stream, value.toList())
       }
-      is EngineFormat -> {
+      is EngineItem -> {
         stream.write(134)
         writeValue(stream, value.toList())
       }
-      is EngineEvent -> {
+      is EngineFormat -> {
         stream.write(135)
         writeValue(stream, value.toList())
       }
-      is EngineQueue -> {
+      is EngineEvent -> {
         stream.write(136)
         writeValue(stream, value.toList())
       }
-      is PcmCaptureMark -> {
+      is EngineQueue -> {
         stream.write(137)
         writeValue(stream, value.toList())
       }
-      is PcmCapture -> {
+      is PcmCaptureMark -> {
         stream.write(138)
         writeValue(stream, value.toList())
       }
-      is SessionInfo -> {
+      is PcmCapture -> {
         stream.write(139)
+        writeValue(stream, value.toList())
+      }
+      is SessionInfo -> {
+        stream.write(140)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)

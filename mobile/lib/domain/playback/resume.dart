@@ -63,6 +63,7 @@ final class ResumeQueue {
     required this.trackIds,
     required this.uris,
     required this.state,
+    this.engineQueueId,
     this.places,
   });
 
@@ -79,6 +80,12 @@ final class ResumeQueue {
 
   /// The play queue: kind, play order, position, modes, generator.
   final PlayQueueState state;
+
+  /// The id the engine knew this queue by ([Player.queueId]) when saved:
+  /// tells whether an ended queue the engine remembers
+  /// ([Player.queueEndedWhileAway]) is this one. Null in a record saved
+  /// before it was kept, or when the saved value does not read.
+  final String? engineQueueId;
 
   /// Where the entries' files were, null when not known (a record saved
   /// before these were kept, or before the library answered). Added to
@@ -97,6 +104,7 @@ final class ResumeQueue {
     'trackIds': trackIds,
     'uris': uris,
     'state': state.toJson(),
+    if (engineQueueId != null) 'engineQueueId': engineQueueId,
     ...?places?.toJson(),
   };
 
@@ -117,14 +125,19 @@ final class ResumeQueue {
         uris.length != state.length) {
       return null;
     }
-    // Where the files were: a part that does not read is left out (the
-    // songs are then found by URI only), not the reason the record goes.
+    // The optional parts: one that does not read is left out, not the
+    // reason the record goes. Where the files were: the songs are then
+    // found by URI only. The engine's queue id: the record is then taken
+    // for none the engine remembers.
     final places = ResumePlaces.fromJson(json, state.length);
+    final rawEngineId = json['engineQueueId'];
+    final engineQueueId = rawEngineId is String ? rawEngineId : null;
     return ResumeQueue(
       generation: gen,
       trackIds: List<String>.unmodifiable(ids),
       uris: List<String>.unmodifiable(uris),
       state: state,
+      engineQueueId: engineQueueId,
       places: places,
     );
   }

@@ -25,6 +25,13 @@
   /// timelineStart, which falls in one recorded buffer. So a gapless join's
   /// mark is exact.
   ///
+  /// Dropouts. An audio overload (the IO thread skipping a render cycle,
+  /// common on a loaded simulator) loses a stretch of the entry: the tap
+  /// then holds silence where it should have been, with the file's length
+  /// and the marks unchanged. [OutputBreaks] sees each one as a break in the
+  /// output unit's sample time; the capture reports where they fell
+  /// (`dropouts`), placed in the file by host time.
+  ///
   /// The tap block never calls the engine or the node: AVAudioEngine.stop()
   /// waits for a running tap block while holding the engine's lock, and
   /// `playerTime(forNodeTime:)` takes that lock (a deadlock, seen on the
@@ -44,6 +51,8 @@
       let frame: Int64
       /// File frames per node frame (1 unless converted).
       let ratio: Double
+      /// Host time of its render (0 if not valid), to place a dropout.
+      let hostTime: UInt64
     }
 
     // All below under [lock].
@@ -59,6 +68,8 @@
     private var buffers = 0
     private var finished = false
     private weak var node: AVAudioPlayerNode?
+    /// The output unit's render cycles, for dropouts. Main thread.
+    private var output: OutputBreaks?
 
     /// Creates the file at [path] (replacing any) and taps [node].
     /// [currentId] is the entry playing now, marked at frame 0.
@@ -85,6 +96,7 @@
       maxFrames = maxDurationMs > 0 && rate > 0 ? maxDurationMs * Int64(rate) / 1000 : nil
       initialMark = currentId.map { PcmCaptureMark(itemId: $0, frame: 0) }
       install(on: node)
+      output = OutputBreaks(unit: node.engine?.outputNode.audioUnit)
     }
 
     /// A segment of entry [id] was scheduled at [timelineStart]. Main thread.
@@ -162,6 +174,8 @@
           usleep(10_000)
         }
       }
+      let seen = output?.stop()
+      output = nil
       if let node {
         noteOffset(node: node)
         node.removeTap(onBus: 0)
@@ -169,6 +183,7 @@
       lock.lock()
       defer { lock.unlock() }
       finished = true
+      let dropouts = (seen?.breaks ?? []).map { frame(atHost: $0.before) }
       let rate = format?.sampleRate ?? 0
       let channels = Int(format?.channelCount ?? 0)
       handle.seek(toFileOffset: 0)
@@ -177,8 +192,28 @@
       try? handle.close()
       return PcmCapture(
         path: path, sampleRate: Int64(rate), channelCount: Int64(channels), bitsPerSample: 32,
-        isFloat: true, frameCount: frames, marks: marks())
+        isFloat: true, frameCount: frames, marks: marks(), dropouts: dropouts)
     }
+
+    /// The file frame rendered at host time [host]: the frame of the last
+    /// buffer rendered at or before it, plus the time since. Under [lock].
+    private func frame(atHost host: UInt64) -> Int64 {
+      guard let rate = format?.sampleRate,
+        let w = written.last(where: { $0.hostTime != 0 && $0.hostTime <= host })
+      else { return 0 }
+      return min(frames, w.frame + Int64(Self.seconds(host &- w.hostTime) * rate))
+    }
+
+    /// Host time ticks in seconds.
+    private static func seconds(_ ticks: UInt64) -> Double {
+      Double(ticks) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+    }
+
+    private static let timebase: mach_timebase_info_data_t = {
+      var info = mach_timebase_info_data_t()
+      mach_timebase_info(&info)
+      return info
+    }()
 
     /// Each registered segment at the file frame where its first sample
     /// went, in file order. Under [lock].
@@ -203,11 +238,15 @@
       self.node = node
       node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, when in
         // No engine or node calls here: see the type's comment.
-        self?.append(buffer, nodeTime: when.isSampleTimeValid ? when.sampleTime : nil)
+        self?.append(
+          buffer, nodeTime: when.isSampleTimeValid ? when.sampleTime : nil,
+          hostTime: when.isHostTimeValid ? when.hostTime : 0)
       }
     }
 
-    private func append(_ buffer: AVAudioPCMBuffer, nodeTime: AVAudioFramePosition?) {
+    private func append(
+      _ buffer: AVAudioPCMBuffer, nodeTime: AVAudioFramePosition?, hostTime: UInt64
+    ) {
       lock.lock()
       defer { lock.unlock() }
       guard !finished, buffer.frameLength > 0 else { return }
@@ -224,7 +263,7 @@
           Written(
             epoch: epoch, nodeTime: nodeTime,
             nodeFrames: AVAudioFramePosition(buffer.frameLength), frame: frames,
-            ratio: format.sampleRate / buffer.format.sampleRate))
+            ratio: format.sampleRate / buffer.format.sampleRate, hostTime: hostTime))
       }
       write(pcm)
     }
@@ -314,6 +353,99 @@
       u32(dataBytes)
       return d
     }
+  }
+
+  /// Watches the output unit's render cycles for a dropout (PcmCapture.dropouts):
+  /// an audio overload, where the system's IO thread skips a render cycle
+  /// (the simulator logs "IOWorkLoop: skipping cycle due to overload"). The
+  /// output's sample time then moves on past the skipped cycle; so does the
+  /// player node's timeline, so that stretch of the entry is never rendered
+  /// and the tap's buffers hold silence in its place. Each render cycle's
+  /// timestamp is compared with the end of the one before; a break is a
+  /// dropout. An output stopped and started again (the engine reconnecting
+  /// for another format, or stopping at an error) is not one: the unit's
+  /// running state is watched, and the cycle after a start begins afresh.
+  ///
+  /// The render notify runs on the IO thread: it only writes into memory
+  /// allocated here, never locks or allocates. It is read once the notify
+  /// is removed ([stop]). That memory (about 2 KB a capture) is never
+  /// freed: removing a notify does not wait for a cycle the IO thread is
+  /// rendering (the capture stops while the engine runs), and a notify that
+  /// finished in freed memory would corrupt the heap. Debug builds only.
+  final class OutputBreaks: @unchecked Sendable {
+    struct Break {
+      /// Host time of the cycle before the break, and of the one after it.
+      var before: UInt64 = 0
+      var after: UInt64 = 0
+      /// Output frames skipped.
+      var frames: Double = 0
+    }
+
+    struct State {
+      var seen = false
+      var lastSample: Double = 0
+      var lastFrames: UInt32 = 0
+      var lastHost: UInt64 = 0
+      var count = 0
+      var breaks: UnsafeMutablePointer<Break>
+    }
+
+    /// Breaks kept (more are counted).
+    static let capacity = 64
+    private let unit: AudioUnit
+    private let state: UnsafeMutablePointer<State>
+    private let breaks: UnsafeMutablePointer<Break>
+
+    init?(unit: AudioUnit?) {
+      guard let unit else { return nil }
+      self.unit = unit
+      breaks = .allocate(capacity: Self.capacity)
+      breaks.initialize(repeating: Break(), count: Self.capacity)
+      state = .allocate(capacity: 1)
+      state.initialize(to: State(breaks: breaks))
+      AudioUnitAddPropertyListener(
+        unit, kAudioOutputUnitProperty_IsRunning, outputRunningChanged, UnsafeMutableRawPointer(state))
+      AudioUnitAddRenderNotify(unit, outputRendered, UnsafeMutableRawPointer(state))
+    }
+
+    /// Stops watching; the breaks seen (at most [capacity]) and how many
+    /// there were in all.
+    func stop() -> (breaks: [Break], count: Int) {
+      AudioUnitRemoveRenderNotify(unit, outputRendered, UnsafeMutableRawPointer(state))
+      AudioUnitRemovePropertyListenerWithUserData(
+        unit, kAudioOutputUnitProperty_IsRunning, outputRunningChanged, UnsafeMutableRawPointer(state))
+      let count = state.pointee.count
+      return ((0..<min(count, Self.capacity)).map { breaks[$0] }, count)
+    }
+  }
+
+  /// The output unit rendered a cycle (IO thread): see [OutputBreaks].
+  private let outputRendered: AURenderCallback = { refCon, flags, timeStamp, _, frames, _ in
+    guard flags.pointee.contains(.unitRenderAction_PostRender) else { return noErr }
+    let s = refCon.assumingMemoryBound(to: OutputBreaks.State.self)
+    let t = timeStamp.pointee
+    guard t.mFlags.contains(.sampleTimeValid) else { return noErr }
+    if s.pointee.seen {
+      let expected = s.pointee.lastSample + Double(s.pointee.lastFrames)
+      if t.mSampleTime != expected {
+        if s.pointee.count < OutputBreaks.capacity {
+          s.pointee.breaks[s.pointee.count] = OutputBreaks.Break(
+            before: s.pointee.lastHost, after: t.mHostTime, frames: t.mSampleTime - expected)
+        }
+        s.pointee.count += 1
+      }
+    }
+    s.pointee.seen = true
+    s.pointee.lastSample = t.mSampleTime
+    s.pointee.lastFrames = frames
+    s.pointee.lastHost = t.mHostTime
+    return noErr
+  }
+
+  /// The output unit started or stopped: the next cycle begins afresh (the
+  /// unit renders no cycle while stopped, so this does not race the notify).
+  private let outputRunningChanged: AudioUnitPropertyListenerProc = { refCon, _, _, _, _ in
+    refCon.assumingMemoryBound(to: OutputBreaks.State.self).pointee.seen = false
   }
 
   extension AudioEngine {

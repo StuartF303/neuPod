@@ -25,6 +25,7 @@ export 'package:neupod_audio/src/messages.g.dart'
         EngineRepeatMode,
         EngineRoute,
         EngineStatus,
+        EngineStopReason,
         PcmCapture,
         PcmCaptureMark,
         SessionInfo;

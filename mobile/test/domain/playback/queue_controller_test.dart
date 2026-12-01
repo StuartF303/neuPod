@@ -45,6 +45,7 @@ class _Rig {
     this.resolve,
     PlayerState initial = PlayerState.empty,
     Duration resumeEvery = resumePeriod,
+    TrackPlaces? placesOf,
   }) : engine = EngineFakePlayer(initial),
        settings = MemorySettingsStore(settings) {
     controller = QueueController(
@@ -55,6 +56,7 @@ class _Rig {
       nowMs: () => now,
       resolve: resolve == null ? null : (entries) => resolve!(entries),
       sizeOf: (item) async => 100,
+      placesOf: placesOf,
       resumeEvery: resumeEvery,
     );
   }
@@ -369,18 +371,80 @@ void main() {
       await expectNothingPlaying();
     });
 
-    test('the engine stopping on the last song (Next from the lock screen, '
-        'or a Stop) keeps the queue and the record', () async {
+    test('Next on the last song from the lock screen, a headset or '
+        'Bluetooth ends the queue (the engine says nextAtEnd)', () async {
+      use(_Rig());
+      await c.play(_items(2), 1);
+      await rig.settle();
+      expect(rig.resume.queue, isNotNull);
+      engine.stopAtEnd();
+      await expectNothingPlaying();
+    });
+
+    test('the record keeps the id the engine knows the queue by', () async {
+      use(_Rig());
+      await c.play(_items(2), 0);
+      expect(engine.queueId, isNotNull);
+      expect(rig.resume.queue!.engineQueueId, engine.queueId);
+    });
+
+    test('after a remote Next ended the queue, a new queue plays', () async {
       use(_Rig());
       await c.play(_items(2), 1);
       await rig.settle();
       engine.stopAtEnd();
+      await rig.settle();
+      expect(c.hasQueue, isFalse);
+      engine.calls.clear();
+      await c.play(_items(3), 0);
+      await rig.settle();
+      expect(engine.calls.first, 'setQueue(0, 0)');
+      expect(engine.calls, contains('play'));
+      expect(c.hasQueue, isTrue);
+      expect(engine.state.stopReason, isNull);
+      expect(engine.state.playWhenReady, isTrue);
+      expect(rig.queue.position, 0);
+      expect(rig.resume.queue, isNotNull);
+      rig.expectInStep();
+    });
+
+    test('the same Next with repeat one and shuffle on ends it too', () async {
+      use(_Rig(settings: {'playback.repeat': 'one', 'playback.shuffle': true}));
+      await c.play(_items(3), 0);
+      await rig.settle();
+      // To the last slot of the shuffled order.
+      await c.next();
+      await c.next();
+      await rig.settle();
+      expect(rig.queue.position, 2);
+      engine.stopAtEnd();
+      await expectNothingPlaying();
+    });
+
+    test('a plain Stop on the last song (Bluetooth, a car, a watch, the '
+        'notification) keeps the queue and the record', () async {
+      use(_Rig());
+      await c.play(_items(2), 1);
+      await rig.settle();
+      engine.stopAtEnd(StopReason.stop);
       await rig.settle();
       expect(engine.calls, isNot(contains('clear')));
       expect(c.hasQueue, isTrue);
       expect(rig.resume.clears, 0);
       expect(rig.resume.queue, isNotNull);
       expect(rig.resume.place!.playing, isFalse);
+    });
+
+    test('a plain Stop on an earlier song keeps the queue too', () async {
+      use(_Rig());
+      await c.play(_items(3), 0);
+      await rig.settle();
+      engine.stopAtEnd(StopReason.stop);
+      await rig.settle();
+      expect(engine.calls, isNot(contains('clear')));
+      expect(c.hasQueue, isTrue);
+      expect(rig.queue.position, 0);
+      expect(rig.resume.queue, isNotNull);
     });
 
     test(
@@ -719,7 +783,11 @@ void main() {
   });
 
   group('launch', () {
-    ResumeQueue savedQueue({bool shuffle = false, int gen = 4}) {
+    ResumeQueue savedQueue({
+      bool shuffle = false,
+      int gen = 4,
+      String? engineQueueId,
+    }) {
       final q = pq.PlayQueue()
         ..seed(99)
         ..prepare(
@@ -732,6 +800,7 @@ void main() {
         trackIds: [for (var i = 0; i < 5; i++) 't$i'],
         uris: [for (var i = 0; i < 5; i++) 'file:///t$i.flac'],
         state: q.export(),
+        engineQueueId: engineQueueId,
       );
     }
 
@@ -1089,6 +1158,163 @@ void main() {
       expect(engine.calls.last, 'skipTo(2)');
     });
 
+    test('a queue the engine ended with Next while the app was gone is '
+        'ended, not adopted or restored', () async {
+      use(_Rig(resolve: library()));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      engine.engineQueue = PlayerState(
+        queue: _items(4),
+        index: 3,
+        startCount: 9,
+        stopReason: StopReason.nextAtEnd,
+      );
+      await c.launch();
+      await rig.settle();
+      expect(c.hasQueue, isFalse);
+      expect(engine.calls, contains('clear'));
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.queue, isNull);
+      expect(rig.resume.place, isNull);
+    });
+
+    test('a queue Next ended while the app was gone, the process killed '
+        'since, is not restored: the record goes', () async {
+      var looked = false;
+      use(
+        _Rig(
+          resolve: (ids) async {
+            looked = true;
+            return [];
+          },
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e1')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      await rig.settle();
+      expect(looked, isFalse);
+      expect(c.hasQueue, isFalse);
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(engine.calls, contains('clear'));
+      expect(engine.endedWhileAway, isNull, reason: 'clear forgets it');
+      expect(rig.resume.queue, isNull);
+      expect(rig.resume.place, isNull);
+      // The scan's later call finds nothing to restore.
+      await c.restoreSaved();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+    });
+
+    test('an ended queue that is not the saved one: the record is restored, '
+        'the stale id dropped', () async {
+      use(_Rig(resolve: library()));
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e2')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      await rig.settle();
+      expect(engine.calls, contains('clear'));
+      expect(engine.endedWhileAway, isNull);
+      expect(c.hasQueue, isTrue, reason: 'restored');
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), hasLength(1));
+      expect(rig.resume.queue, isNotNull);
+    });
+
+    ResumePlaces placesFor(List<QueueItem> items) => ResumePlaces(
+      const [ResumeFolder('f', 'local_folder', 'Music')],
+      [for (final i in items) ResumeFile(0, '${i.id}.flac')],
+    );
+
+    test('an ended queue that is not the saved one, with songs still '
+        'pending: the stale id dropped, the record kept whole; restored when '
+        'a scan ends, and both saves after it keep the engine\'s queue id '
+        'and where the files are', () async {
+      var ready = false;
+      final whole = library();
+      use(
+        _Rig(
+          resolve: (entries) async => ready ? whole(entries) : null,
+          placesOf: (items) async => placesFor(items),
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e2')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      await rig.settle();
+      expect(engine.calls, contains('clear'));
+      expect(c.hasQueue, isFalse);
+      expect(rig.resume.clears, 0);
+      expect(rig.resume.queue!.engineQueueId, 'e2', reason: 'kept whole');
+
+      ready = true; // a scan ended
+      await c.restoreSaved();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), [
+        'setQueue(2, 61000)',
+      ]);
+      final first = rig.resume.queue!;
+      expect(first.engineQueueId, engine.queueId);
+      expect(first.engineQueueId, isNotNull);
+      for (var i = 0; i < 20 && rig.resume.queue!.places == null; i++) {
+        await rig.settle();
+      }
+      final second = rig.resume.queue!;
+      expect(second.places, isNotNull, reason: 'the second save');
+      expect(second.engineQueueId, engine.queueId, reason: 'kept by it');
+      expect(second.generation, first.generation);
+    });
+
+    test('the saved queue ended while away, with songs still pending: the '
+        'record goes at launch, and a scan ending later brings nothing '
+        'back', () async {
+      use(
+        _Rig(
+          resolve: (entries) async => null, // pending
+          placesOf: (items) async => placesFor(items),
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e1')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      expect(rig.resume.queue, isNull);
+      await c.restoreSaved(); // a scan ended
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.queue, isNull);
+    });
+
+    test(
+      'a record cleared while the library was looked in is not restored',
+      () async {
+        final lookedUp = Completer<void>();
+        final answer = Completer<List<ResumeTrack?>?>();
+        use(
+          _Rig(
+            resolve: (ids) {
+              lookedUp.complete();
+              return answer.future;
+            },
+          ),
+        );
+        rig.resume
+          ..queue = savedQueue()
+          ..place = savedPlace();
+        final restoring = c.restoreSaved();
+        await lookedUp.future;
+        await rig.resume.clear(); // as launch's ended-queue branch does
+        answer.complete(await library()(savedQueue().entries));
+        await restoring;
+        expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+        expect(c.hasQueue, isFalse);
+      },
+    );
+
     test('an adopted queue that is the saved one keeps its state', () async {
       use(_Rig(resolve: library()));
       final saved = savedQueue(shuffle: true);
@@ -1397,6 +1623,23 @@ void main() {
         expect(copy.entryAt(s), q.entryAt(s));
       }
       expect(copy.rngState, q.rngState);
+      expect(back.engineQueueId, isNull);
+      final withId = ResumeQueue(
+        generation: 2,
+        trackIds: rq.trackIds,
+        uris: rq.uris,
+        state: rq.state,
+        engineQueueId: 'q9',
+      );
+      expect(ResumeQueue.fromJson(withId.toJson())!.engineQueueId, 'q9');
+      // A queue id that does not read is left out, as any optional part:
+      // the record still loads, taken for none the engine remembers.
+      final badId = ResumeQueue.fromJson(
+        withId.toJson()..['engineQueueId'] = 3,
+      );
+      expect(badId, isNotNull);
+      expect(badId!.engineQueueId, isNull);
+      expect(badId.uris, withId.uris);
       expect(ResumePlace.fromJson(place.toJson())!.position, place.position);
       expect(ResumeQueue.fromJson({'v': 3}), isNull);
       // A version 1 record (ids, no files) is no record.
