@@ -427,10 +427,20 @@ final class QueueController {
       return;
     }
     final queue = s.queue;
-    if (queue.isEmpty || queue.length != _order.length) {
-      // Someone else emptied or replaced the player's queue: ours is gone.
+    if (queue.isEmpty) {
+      // The engine came back empty without a command from here (every end
+      // of the queue here forgets the queue first): Android's service was
+      // recreated under the live app, and the plugin reports the fresh one.
+      // Not an end: the record stays, and the queue comes back from it,
+      // paused, as at launch.
       _forget();
-      if (queue.isEmpty) await resume.clear();
+      unawaited(restoreSaved());
+      return;
+    }
+    if (queue.length != _order.length) {
+      // Someone else replaced the player's queue: ours is gone (its own
+      // queue saves its own record).
+      _forget();
       return;
     }
     if (s.round != _round) {

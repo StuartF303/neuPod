@@ -963,6 +963,30 @@ void main() {
       expect(rig.resume.clears, 0, reason: 'unknown is not gone');
     });
 
+    test('an engine that comes back empty (Android service recreated) is '
+        'not an end: the record stays and the queue comes back from it, '
+        'paused', () async {
+      use(_Rig(resolve: library()));
+      await c.play(_items(5), 2);
+      engine.state = engine.state.copyWith(
+        position: const Duration(seconds: 30),
+      );
+      await engine.pause();
+      await rig.settle();
+      expect(rig.resume.place!.position, const Duration(seconds: 30));
+      engine.calls.clear();
+
+      // The fresh service: nothing queued, its counters from 0.
+      engine.state = PlayerState.empty;
+      await rig.settle();
+      await rig.settle();
+      expect(rig.resume.clears, 0);
+      expect(engine.calls, contains('setQueue(2, 30000)'));
+      expect(engine.calls, isNot(contains('play')));
+      expect(_file(engine.state.current!), 't2');
+      expect(c.hasQueue, isTrue);
+    });
+
     test('never restored over a queue the player already holds', () async {
       use(
         _Rig(

@@ -101,7 +101,12 @@ void main() {
   // (decision 0016).
   setUpAll(() async {
     for (final name in ['alac16_44k_st.m4a', 'alac24_48k_st.m4a']) {
-      await player.setQueue([await item(name, id: 'warm-up:$name')]);
+      // A copy of its own: the timed test of the same fixture then opens a
+      // file the warm-up never touched.
+      final file = await copy(name, as: 'warm-up_$name');
+      await player.setQueue([
+        QueueItem(id: 'warm-up:$name', uri: file.uri.toString(), title: name),
+      ]);
       await player.play();
       await until(
         (s) => s.status == PlaybackStatus.ended,
