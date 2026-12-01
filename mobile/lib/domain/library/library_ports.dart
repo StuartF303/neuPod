@@ -17,6 +17,7 @@ final class ScanProgress {
     this.filesRead = 0,
     this.done = false,
     this.error,
+    this.firstComplete = false,
   });
 
   /// Audio files found so far by the walk.
@@ -30,20 +31,27 @@ final class ScanProgress {
   /// Set when the scan stopped early.
   final String? error;
 
+  /// Done, and a folder was listed in full for the first time (its first
+  /// complete scan): songs not found before may be there now.
+  final bool firstComplete;
+
   @override
   bool operator ==(Object other) =>
       other is ScanProgress &&
       other.filesFound == filesFound &&
       other.filesRead == filesRead &&
       other.done == done &&
-      other.error == error;
+      other.error == error &&
+      other.firstComplete == firstComplete;
 
   @override
-  int get hashCode => Object.hash(filesFound, filesRead, done, error);
+  int get hashCode =>
+      Object.hash(filesFound, filesRead, done, error, firstComplete);
 
   @override
   String toString() =>
       'ScanProgress(found: $filesFound, read: $filesRead, done: $done'
+      '${firstComplete ? ', first complete' : ''}'
       '${error == null ? '' : ', error: $error'})';
 }
 

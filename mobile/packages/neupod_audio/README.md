@@ -51,6 +51,38 @@ The contract PR, and on iOS the engine package (items 1 to 7, 9 and 10 below).
 | `startPcmCapture`, `stopPcmCapture` | `unimplemented` in a debuggable app, `unavailable` otherwise; stop returns null | the capture under `#if DEBUG` (item 7), `unavailable` otherwise |
 | Seam | `NeupodRenderersFactory.kt` builds the service's renderers (Media3's defaults today) | `TrackSource` protocol, `AVAudioFileSource`, `TrackSources.open` |
 
+### Android engine: what it does now (#191)
+
+The rules live in `NeupodPlayer.kt`, a `ForwardingPlayer` the session wraps, so the app, the lock screen, the
+notification and Bluetooth follow them, and a new Flutter engine's plugin reads them back from the service. The plugin
+keeps a MediaController connected (which keeps the service bound, and reconnects if the service is recreated) and
+calls the engine directly.
+
+| | Android |
+| --- | --- |
+| Modes and counters | repeat, gapless, the next round, `round` and `startCount` in the service; the plugin keeps none |
+| Repeat one / all | Media3's own repeat modes. A next round: while the last entry plays, the ExoPlayer's shuffle order (`RoundShuffleOrder`) makes the round's first entry follow it, so the wrap is gapless; the queue is reordered and `round` counted at the transition, never before. A round that arrives after the player moved on is dropped (the wrap keeps the queue's order) |
+| Next on the last entry | wraps (repeat all) or stops `idle`, queue and index kept; Next is offered whenever there is a queue |
+| Previous | 3999 ms boundary; the first entry restarts, never wraps, from any controller |
+| Gapless off | pause at each end, then seek on and play |
+| `startCount` | every media item transition (REPEAT too), the app's restarts (`skipTo` the current entry, Previous's restart from any controller, Play after the end or an error); another controller's seek to 0 is a seek |
+| Unplayable entries | the firmware's rule, `skipsUnplayable: true`; an entry Media3 failed to load ahead is reached at the current one's end; the lap count resets when sound starts, not on READY |
+| `output` | route: `getAudioDevicesForAttributes` on API 33+, inferred on 29-32 (newest external output, hearing aid before A2DP); rate and depth: the AudioTrack's |
+| Audio sink | float output on: 24-bit FLAC and ALAC reach the AudioTrack whole |
+| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM |
+
+Known limits:
+- Bit-perfect output: Android 10-13 resample in the system mixer. Asking the mixer for the track's format on a USB DAC
+  (Android 14's preferred mixer attributes) is deferred to a trial on a real DAC (decision 0001, check 5).
+- 32-bit integer PCM becomes float in the sink and loses its low bits; the capture is taken before that conversion and
+  does not show it. 24-bit is exact.
+- Measured on the API 29 and 36 emulators: MP3 decodes 2 frames off the alignment window; Vorbis and Opus keep their
+  end padding (44608 and 48648 frames for 44100 and 48000), and the Vorbis join lands 355 frames late. These are the
+  decoders' (the platform MP3 decoder; Media3 does not trim Ogg end padding), not the engine's. FLAC and AAC join at
+  frame offset 0.
+- A debug build's sink has the capture's TeeAudioProcessor (a pass-through) and a ForwardingAudioSink around it; a
+  release build's sink is the plain DefaultAudioSink with float output.
+
 ### iOS engine package: fill in
 
 Items 1 to 7, 9 and 10 are built (`AudioEngine.swift`, `RouteMonitor.swift`, `PcmCapture.swift`); item 8 is still to
@@ -119,7 +151,7 @@ Also built: every command and queue edit first settles a gapless join the node h
 `service()` at the top of `player_next`, `player_prev` and `player_seek`). The completion callback reaches the main
 actor a little after the next entry is sounding, and a command in that gap must not act on the entry that has ended.
 
-### Android engine package: fill in
+### Android engine package: fill in (done in #191; item 9 in #188)
 
 1. **Move the modes and the counter into the service**, with session custom commands, or a `ForwardingPlayer` in
    `PlaybackService` that reports through the session extras. This is so the lock screen, Bluetooth, and a service

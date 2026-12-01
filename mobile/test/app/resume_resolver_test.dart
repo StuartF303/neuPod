@@ -6,14 +6,11 @@
 // gone; a library that could not be looked in gives no answer at all, so
 // the record is kept.
 
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/data/playback/drift_track_sizes.dart';
-import 'package:neupod/data/playback/library_scan_marker.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/resume.dart';
@@ -36,18 +33,28 @@ class _View implements LibraryView {
 }
 
 class _Files implements TrackFiles {
-  _Files(this.files);
+  _Files(this.files, {this.complete = true, this.roots = const []});
+
+  /// The roots of the sources listed in full.
+  final List<String> roots;
 
   final Map<String, TrackFile> files;
+
+  /// Every source has had a complete scan.
+  final bool complete;
   final calls = <List<String>>[];
 
   @override
-  Future<Map<String, TrackFile>> byUris(List<String> uris) async {
+  Future<TrackLookup> byUris(List<String> uris) async {
     calls.add(uris);
-    return {
-      for (final u in uris)
-        if (files[u] != null) u: files[u]!,
-    };
+    return (
+      files: {
+        for (final u in uris)
+          if (files[u] != null) u: files[u]!,
+      },
+      everySourceComplete: complete,
+      completeRoots: roots,
+    );
   }
 
   @override
@@ -64,21 +71,9 @@ Song _song(String id, String uri, {String? reason}) => Song(
   unplayableReason: reason,
 );
 
-ProviderContainer _container(
-  LibraryView? view,
-  _Files files, {
-  bool scanned = true,
-}) {
-  final dir = Directory.systemTemp.createTempSync('neupod_marker_');
-  addTearDown(() => dir.deleteSync(recursive: true));
-  if (scanned) {
-    File('${dir.path}/${LibraryScanMarker.fileName}').writeAsStringSync('1');
-  }
+ProviderContainer _container(LibraryView? view, _Files files) {
   final c = ProviderContainer.test(
     overrides: [
-      libraryScanMarkerProvider.overrideWithValue(
-        LibraryScanMarker(() async => dir.path),
-      ),
       libraryViewProvider.overrideWith(
         (ref) async => view ?? (throw StateError('no library')),
       ),
@@ -143,25 +138,41 @@ void main() {
     expect(await empty.read(resumeResolverProvider)(_entries), isNull);
   });
 
-  test('a library that has not finished a full scan yet gives no answer: '
-      'songs not scanned yet are not gone', () async {
-    final view = _View([_song('11', 'file:///a.flac')]);
-    final files = _Files({'file:///a.flac': (id: '11', size: 100)});
-    final partial = _container(view, files, scanned: false);
-    expect(await partial.read(resumeResolverProvider)(_entries), isNull);
-    expect(files.calls, isEmpty, reason: 'not even looked in');
-  });
+  test(
+    'a song not found while a folder has never been listed in full is '
+    'not known yet, not gone; once every folder has been, it is gone',
+    () async {
+      final view = _View([_song('11', 'file:///a.flac')]);
+      final found = {'file:///a.flac': (id: '11', size: 100)};
+      final partial = _container(view, _Files(found, complete: false));
+      final now = (await partial.read(resumeResolverProvider)(_entries))!;
+      expect(now[0]!.known, isTrue);
+      expect(now[0]!.playable, isTrue);
+      expect(now[1]!.known, isFalse);
+      expect(now[1]!.playable, isFalse);
+      expect(now[1]!.item.uri, 'file:///b.flac');
+      expect(now[2]!.known, isFalse);
 
-  test('the scan mark is set once and read back', () async {
-    final dir = Directory.systemTemp.createTempSync('neupod_marker_');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final marker = LibraryScanMarker(() async => dir.path);
-    expect(await marker.isSet(), isFalse);
-    await marker.set();
-    await marker.set();
-    expect(await marker.isSet(), isTrue);
-    final broken = LibraryScanMarker(() async => throw StateError('none'));
-    expect(await broken.isSet(), isFalse);
-    await broken.set();
+      final whole = _container(view, _Files(found));
+      final after = (await whole.read(resumeResolverProvider)(_entries))!;
+      expect(after[1], isNull);
+      expect(after[2], isNull);
+    },
+  );
+
+  test('with another folder not listed yet, a song missing from a folder '
+      'that was listed in full is gone', () async {
+    final view = _View([_song('11', 'file:///a.flac')]);
+    final c = _container(
+      view,
+      _Files(
+        {'file:///a.flac': (id: '11', size: 100)},
+        complete: false,
+        roots: ['file:///b'],
+      ),
+    );
+    final now = (await c.read(resumeResolverProvider)(_entries))!;
+    expect(now[1], isNull, reason: 'b.flac lies under a listed root');
+    expect(now[2]!.known, isFalse, reason: 'c.flac does not');
   });
 }

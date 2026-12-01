@@ -15,7 +15,6 @@ import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/data/playback/drift_track_sizes.dart';
 import 'package:neupod/data/playback/file_resume_store.dart';
-import 'package:neupod/data/playback/library_scan_marker.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/playback_modes.dart';
@@ -40,9 +39,9 @@ final resumeStoreProvider = Provider<ResumeStore>((ref) {
 });
 
 /// Finds library tracks by their files: ids and sizes for a list of URIs,
-/// in a few queries.
+/// in a few queries, and whether every source has been listed in full.
 abstract interface class TrackFiles {
-  Future<Map<String, TrackFile>> byUris(List<String> uris);
+  Future<TrackLookup> byUris(List<String> uris);
 
   Future<int> sizeOf(String trackId);
 }
@@ -53,8 +52,7 @@ class _DriftTrackFiles implements TrackFiles {
   final DriftTrackSizes _sizes;
 
   @override
-  Future<Map<String, TrackFile>> byUris(List<String> uris) =>
-      _sizes.byUris(uris);
+  Future<TrackLookup> byUris(List<String> uris) => _sizes.byUris(uris);
 
   @override
   Future<int> sizeOf(String trackId) => _sizes.sizeOf(trackId);
@@ -66,32 +64,28 @@ final trackFilesProvider = Provider<TrackFiles>(
       _DriftTrackFiles(DriftTrackSizes(ref.watch(libraryDatabaseProvider))),
 );
 
-/// Whether the library database has had a full scan: until then its tracks
-/// are only the first batches of one (or none, after a phone restore), and
-/// a song not in it is not gone.
-final libraryScanMarkerProvider = Provider<LibraryScanMarker>((ref) {
-  final storage = ref.watch(neupodStorageProvider);
-  return LibraryScanMarker(storage.appSupportPath);
-});
-
 /// Looks a saved queue's songs up in the library now, by file (the library
 /// database is not backed up, and a rebuild gives new ids): one query for
 /// every file's id and size, then the library's songs once. A song found
-/// that cannot play now is given as not playable, not gone. Null (nothing
-/// is gone) when the library could not be read, holds no songs, or has not
-/// finished a full scan yet (its first, after the phone was restored from a
-/// backup: the songs not scanned yet are not gone).
+/// that cannot play now is given as not playable, not gone. A song not
+/// found is gone when its file lies under a folder that has been listed in
+/// full (`sources.last_complete_scan`, the folder found by the root its
+/// tracks share), or when every folder has been (a removed folder's songs
+/// then too); otherwise it may be in a folder not listed yet (the first
+/// scan after a phone restore, a folder never available), and it is given
+/// as not known yet. Null (nothing is gone) when the library could not be
+/// read or holds no songs.
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
-      if (!await ref.read(libraryScanMarkerProvider).isSet()) return null;
       final view = await ref.read(libraryViewProvider.future);
       final all = await view.songs();
       if (all.isEmpty) return null;
       final songs = {for (final s in all) s.id: s};
-      final files = await ref.read(trackFilesProvider).byUris([
+      final lookup = await ref.read(trackFilesProvider).byUris([
         for (final e in entries) e.uri,
       ]);
+      final files = lookup.files;
       final found = <Song?>[for (final e in entries) songs[files[e.uri]?.id]];
       final playable = [
         for (final s in found)
@@ -103,7 +97,9 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       return [
         for (final (k, s) in found.indexed)
           s == null
-              ? null
+              ? (goneIfMissing(lookup, entries[k].uri)
+                    ? null
+                    : ResumeTrack.unknown(entries[k]))
               : ResumeTrack(
                   byId[s.id] ?? QueueItem(id: s.id, uri: s.uri),
                   size: files[entries[k].uri]?.size ?? 0,
@@ -130,6 +126,7 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     nowMs: () => clock.elapsedMilliseconds,
     resolve: (entries) => ref.read(resumeResolverProvider)(entries),
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
+    log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());
   ref.onDispose(controller.dispose);
@@ -160,20 +157,16 @@ final playbackLaunchProvider = FutureProvider<void>((ref) async {
     onDetach: () => unawaited(controller.saveNow()),
   );
   ref.onDispose(lifecycle.dispose);
-  // A full scan finished: the library is whole. Mark it, and restore now if
-  // launch could not look the record up before (nothing is playing).
+  // A folder's first complete scan landed: songs launch could not know
+  // about may be found now. Restore if nothing plays (not after every scan).
   ref.listen(libraryScanProvider, (was, now) {
-    final finished =
+    final landed =
         was != null &&
         !was.done &&
         now != null &&
         now.done &&
-        now.error == null;
-    if (!finished) return;
-    unawaited(() async {
-      await ref.read(libraryScanMarkerProvider).set();
-      await controller.restoreSaved();
-    }());
+        now.firstComplete;
+    if (landed) unawaited(controller.restoreSaved());
   });
   await controller.launch();
 });

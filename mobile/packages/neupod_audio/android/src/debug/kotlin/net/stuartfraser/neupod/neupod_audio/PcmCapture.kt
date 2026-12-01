@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package net.stuartfraser.neupod.neupod_audio
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import java.io.BufferedOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * The debug-only PCM capture ([AudioHostApi.startPcmCapture], decision 0014): a WAV file of the
+ * decoded PCM the engine hands to the audio sink (after Media3's trimming of encoder delay and
+ * padding, before the system mixer), and where each entry's audio starts in it.
+ *
+ * [DebugTools] (this debug source set only) puts [bufferSink] in the audio sink through a
+ * TeeAudioProcessor and wraps the sink with [wrap]. A release build has none of this.
+ *
+ * **Where the PCM is taken.** 16-bit PCM goes through the sink's audio processors, so the tee
+ * sees it after the trimming, as the AudioTrack gets it. High-resolution PCM (24-bit, 32-bit,
+ * float: the sink has float output on) goes past every processor, so the tee never sees it; it
+ * is taken from the sink's input instead ([wrap]): the decoder's output, before the sink turns
+ * integer PCM into float for the AudioTrack (no processor of ours can see after that). 24-bit
+ * integers are exact in float, so for them the two are the same samples; 32-bit integer PCM
+ * loses its low bits in that conversion, which this capture does not show (a known limit,
+ * README "Phase 4 contract").
+ *
+ * **Marks.** Where a stream starts is found in the sink, not from the player's events (which come
+ * when the sound is heard, long after the sink took it):
+ * - Media3's audio renderers configure the sink for each stream as its first output comes (the
+ *   MediaCodec renderer and the decoder renderers alike; the stream offset call is not a guide,
+ *   since a decoder renderer that reads ahead makes it early). Through the processors, the sink
+ *   then drains the previous stream and flushes them: the new stream starts at the tee's next
+ *   flush. Taken from the input, it starts with the next buffer.
+ * - A seek, a stop or a new queue flushes the sink: what follows starts at that frame.
+ * Starts with no frame between them are one. Which entry each start is comes from the player, in
+ * the same order ([entryStarted]: every media item transition, and a seek within an entry): the
+ * n-th start in the sink is the n-th entry. (The sink's configuration names a period too, but a
+ * decoder renderer that reads ahead, as the ALAC one does, can name the next one.)
+ *
+ * The sink's calls run on the playback thread, the others on the main thread: all under [lock].
+ */
+@OptIn(UnstableApi::class)
+object PcmRecorder {
+    private val lock = Any()
+
+    private enum class Boundary { NONE, AT_NEXT_BUFFER, AT_NEXT_FLUSH }
+
+    private var path: String? = null
+    private var out: OutputStream? = null
+
+    /** Waiting for the sink's next flush (a seek the plugin made) before writing. */
+    private var armed = false
+
+    /** Writing. */
+    private var running = false
+    private var maxDurationMs = 0L
+
+    /** The file's format: the first format written. */
+    private var rate = 0
+    private var channels = 0
+    private var encoding = C.ENCODING_INVALID
+
+    /** The tee's current input format (from its flushes). */
+    private var teeRate = 0
+    private var teeChannels = 0
+    private var teeEncoding = C.ENCODING_INVALID
+
+    /** The sink's current input format, and whether it bypasses the processors. */
+    private var inputRate = 0
+    private var inputChannels = 0
+    private var inputEncoding = C.ENCODING_INVALID
+    private var direct = false
+
+    private var frames = 0L
+    private var boundary = Boundary.NONE
+    private val starts = mutableListOf<Long>()
+    private val entries = mutableListOf<String>()
+
+    /** The tee's sink: 16-bit PCM going to the AudioTrack. */
+    val bufferSink = object : TeeAudioProcessor.AudioBufferSink {
+        override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) = synchronized(lock) {
+            teeRate = sampleRateHz
+            teeChannels = channelCount
+            teeEncoding = encoding
+            if (boundary == Boundary.AT_NEXT_FLUSH) {
+                boundary = Boundary.NONE
+                mark()
+            }
+        }
+
+        override fun handleBuffer(buffer: ByteBuffer) = synchronized(lock) {
+            if (!direct) write(buffer, teeRate, teeChannels, teeEncoding)
+        }
+    }
+
+    /** The audio sink as the renderer sees it, telling the capture where streams start. */
+    fun wrap(sink: AudioSink): AudioSink = object : ForwardingAudioSink(sink) {
+        override fun configure(config: AudioSink.AudioSinkConfig) {
+            synchronized(lock) {
+                val format = config.format
+                inputRate = format.sampleRate
+                inputChannels = format.channelCount
+                inputEncoding = format.pcmEncoding
+                // The sink's float output takes high-resolution PCM past every processor.
+                direct = Util.isEncodingHighResolutionPcm(format.pcmEncoding)
+                // A stream starts: through the processors once the sink has drained the previous
+                // one and flushed them, from the input with the next buffer.
+                boundary = if (direct) Boundary.AT_NEXT_BUFFER else Boundary.AT_NEXT_FLUSH
+            }
+            super.configure(config)
+        }
+
+        override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+            val from = buffer.position()
+            synchronized(lock) {
+                if (boundary == Boundary.AT_NEXT_BUFFER) {
+                    boundary = Boundary.NONE
+                    mark()
+                }
+            }
+            val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            synchronized(lock) {
+                if (direct && buffer.position() > from) {
+                    val taken = buffer.duplicate()
+                    taken.position(from)
+                    taken.limit(buffer.position())
+                    write(taken, inputRate, inputChannels, inputEncoding)
+                }
+            }
+            return handled
+        }
+
+        override fun flush() {
+            sinkFlushed()
+            super.flush()
+        }
+
+        override fun reset() {
+            sinkFlushed()
+            super.reset()
+        }
+    }
+
+    private fun sinkFlushed() = synchronized(lock) {
+        if (armed) {
+            armed = false
+            running = true
+        }
+        boundary = Boundary.NONE
+        mark()
+    }
+
+    /**
+     * Starts a capture to [file] (replacing one running). With [afterFlush] it begins at the
+     * sink's next flush: the caller seeks, so that audio the sink already holds is not captured.
+     */
+    fun start(file: String, maxMs: Long, afterFlush: Boolean) = synchronized(lock) {
+        finish()
+        val stream = BufferedOutputStream(java.io.FileOutputStream(file), 1 shl 16)
+        stream.write(ByteArray(WAV_HEADER))
+        out = stream
+        path = file
+        maxDurationMs = maxMs
+        rate = 0
+        channels = 0
+        encoding = C.ENCODING_INVALID
+        frames = 0
+        boundary = Boundary.NONE
+        starts.clear()
+        entries.clear()
+        armed = afterFlush
+        running = !afterFlush
+    }
+
+    /** Ends the capture and describes the file; null if none was running. */
+    fun stop(): PcmCapture? = synchronized(lock) {
+        val file = path ?: return null
+        finish()
+        val bits = if (encoding == C.ENCODING_INVALID) 0 else Util.getByteDepth(encoding) * 8
+        PcmCapture(
+            path = file,
+            sampleRate = rate.toLong(),
+            channelCount = channels.toLong(),
+            bitsPerSample = bits.toLong(),
+            isFloat = encoding == C.ENCODING_PCM_FLOAT,
+            frameCount = frames,
+            marks = starts.zip(entries) { frame, id -> PcmCaptureMark(itemId = id, frame = frame) },
+        )
+    }
+
+    /** Closes the file and writes its WAV header. Lock held. */
+    private fun finish() {
+        val stream = out ?: return
+        val file = path ?: return
+        out = null
+        path = null
+        armed = false
+        running = false
+        try {
+            stream.close()
+            RandomAccessFile(file, "rw").use { it.write(header()) }
+        } catch (_: IOException) {
+            // The test reads the file and fails on what is missing.
+        }
+    }
+
+    /** An entry started (main thread): the next start found in the sink is its. */
+    fun entryStarted(id: String) = synchronized(lock) {
+        if (out != null) entries.add(id)
+    }
+
+    /** A stream starts at the current frame. Lock held. */
+    private fun mark() {
+        if (running && starts.lastOrNull() != frames) starts.add(frames)
+    }
+
+    /** Appends PCM of the given format. Lock held. */
+    private fun write(buffer: ByteBuffer, rateHz: Int, channelCount: Int, pcmEncoding: Int) {
+        val stream = out ?: return
+        if (!running || !buffer.hasRemaining() || pcmEncoding == C.ENCODING_INVALID || channelCount <= 0) return
+        if (encoding == C.ENCODING_INVALID) {
+            rate = rateHz
+            channels = channelCount
+            encoding = pcmEncoding
+        } else if (rate != rateHz || channels != channelCount || encoding != pcmEncoding) {
+            // The format changed (a mixed-rate queue): one WAV holds one format, so it ends here.
+            running = false
+            return
+        }
+        if (starts.isEmpty()) starts.add(frames)
+        val frameSize = Util.getPcmFrameSize(encoding, channels)
+        val maxFrames = rate.toLong() * maxDurationMs / 1000
+        val take = minOf(buffer.remaining() / frameSize.toLong(), maxFrames - frames).toInt()
+        if (take <= 0) {
+            running = false
+            return
+        }
+        val bytes = ByteArray(take * frameSize)
+        buffer.duplicate().get(bytes)
+        try {
+            stream.write(bytes)
+            frames += take
+        } catch (_: IOException) {
+            running = false
+        }
+    }
+
+    private fun header(): ByteArray {
+        val bits = if (encoding == C.ENCODING_INVALID) 16 else Util.getByteDepth(encoding) * 8
+        val ch = maxOf(channels, 1)
+        val blockAlign = ch * bits / 8
+        val dataBytes = frames * blockAlign
+        return ByteBuffer.allocate(WAV_HEADER).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt((36 + dataBytes).toInt())
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort((if (encoding == C.ENCODING_PCM_FLOAT) 3 else 1).toShort())
+            putShort(ch.toShort())
+            putInt(rate)
+            putInt(rate * blockAlign)
+            putShort(blockAlign.toShort())
+            putShort(bits.toShort())
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(dataBytes.toInt())
+        }.array()
+    }
+
+    private const val WAV_HEADER = 44
+}

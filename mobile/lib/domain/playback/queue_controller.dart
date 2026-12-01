@@ -75,7 +75,13 @@ final class QueueController {
     this.resolve,
     this.sizeOf,
     this.resumeEvery = resumePeriod,
-  });
+    void Function(String message)? log,
+  }) : _log = log ?? _noLog;
+
+  static void _noLog(String message) {}
+
+  /// Where failures that are not thrown are reported (the app's debug log).
+  final void Function(String message) _log;
 
   final Player player;
   final PlaybackSettingsStore settings;
@@ -101,6 +107,12 @@ final class QueueController {
 
   /// Runs while playing: the periodic resume update.
   Timer? _tick;
+
+  /// One look at the engine's repeat once [repeatSettle] has passed.
+  Timer? _repeatRecheck;
+
+  /// The engine's start count at the last state seen.
+  int? _startCountSeen;
 
   /// When repeat was last sent to the engine (null: never). For
   /// [repeatSettle] after it, a different engine report is one of ours
@@ -177,6 +189,10 @@ final class QueueController {
   /// The controller holds a queue of its own.
   bool get hasQueue => !_session.queue.isEmpty;
 
+  /// A queue is there, the controller's or one the player holds (set by
+  /// other code, or adopted): a record is never restored over it.
+  bool get _busy => hasQueue || player.state.queue.isNotEmpty;
+
   /// The session (tests read its position and modes).
   QueueSession get session => _session;
 
@@ -225,13 +241,25 @@ final class QueueController {
   /// controller has a queue by then. The app calls it again once the
   /// library's first full scan is done, when launch found the library not
   /// ready to look in.
+  ///
+  /// Never throws: a restore that fails (the player refusing the queue, a
+  /// record that cannot be read) is logged and leaves nothing playing, the
+  /// record as it was.
   Future<void> restoreSaved() async {
+    try {
+      await _restoreSaved();
+    } on Object catch (e) {
+      _log('restore failed: $e');
+    }
+  }
+
+  Future<void> _restoreSaved() async {
     await start();
-    if (hasQueue || _disposed) return;
+    if (_busy || _disposed) return;
     final verdict = await _lookUp();
     if (verdict == null) return;
     await _serial(() async {
-      if (hasQueue) return; // the user played something meanwhile
+      if (_busy) return; // something was played meanwhile
       switch (verdict) {
         case _Found():
           await _restore(verdict);
@@ -250,6 +278,8 @@ final class QueueController {
     _disposed = true;
     _tick?.cancel();
     _tick = null;
+    _repeatRecheck?.cancel();
+    _repeatRecheck = null;
     await _sub?.cancel();
     _sub = null;
     await _modesOut.close();
@@ -406,6 +436,11 @@ final class QueueController {
   Future<void> _follow() async {
     if (_disposed) return;
     final s = player.state;
+    // The engine's start count dropped: a new engine (Android's service
+    // recreated, or a new plugin), not anything done to this one.
+    final seen = _startCountSeen;
+    final freshEngine = seen != null && s.startCount < seen;
+    _startCountSeen = s.startCount;
     // A seek is over once it has opened (loading, then not), or when another
     // song start replaced it.
     final loading = s.status == PlaybackStatus.loading;
@@ -418,10 +453,26 @@ final class QueueController {
       return;
     }
     final queue = s.queue;
-    if (queue.isEmpty || queue.length != _order.length) {
-      // Someone else emptied or replaced the player's queue: ours is gone.
+    if (queue.isEmpty) {
+      // Emptied without a command from here (every end of the queue here
+      // forgets the queue first).
       _forget();
-      if (queue.isEmpty) await resume.clear();
+      if (freshEngine) {
+        // Android's service was recreated under the live app, and the
+        // plugin reports the fresh one: not an end. The record stays, and
+        // the queue comes back from it, paused, as at launch.
+        unawaited(restoreSaved());
+      } else {
+        // Cleared on purpose by other code (the player debug screen): the
+        // queue is gone, and with it what there was to resume.
+        await resume.clear();
+      }
+      return;
+    }
+    if (queue.length != _order.length) {
+      // Someone else replaced the player's queue: ours is gone (its own
+      // queue saves its own record).
+      _forget();
       return;
     }
     if (s.round != _round) {
@@ -487,7 +538,18 @@ final class QueueController {
     final engine = s.repeatMode;
     if (!_engineModesSet || engine == _modes.repeat) return;
     final sent = _repeatSentAt;
-    if (sent != null && nowMs() - sent < repeatSettle) return;
+    if (sent != null && nowMs() - sent < repeatSettle) {
+      // Look again once the window has passed, so an engine change made
+      // inside it is not left waiting for the next state.
+      _repeatRecheck?.cancel();
+      _repeatRecheck = Timer(
+        Duration(milliseconds: repeatSettle - (nowMs() - sent)),
+        () => _serial(() async {
+          if (hasQueue) await _followRepeat(player.state);
+        }),
+      );
+      return;
+    }
     _setModes(_modes.copyWith(repeat: engine));
     _session.setRepeat(_pqRepeat(engine));
     await _handPlan();
@@ -839,7 +901,9 @@ final class QueueController {
     final now = await find(saved.entries);
     if (now == null || now.length != saved.trackIds.length) return null;
     final current = now[place.entry];
-    if (current != null && !current.playable) return null; // for now
+    // There but unplayable for now, or not known yet (a folder never listed
+    // in full): keep the record, restore later.
+    if (current != null && !current.playable) return null;
     final playable = [for (final t in now) t != null && t.playable ? t : null];
     if (resumePlan(place, playable).kind == ResumePlanKind.nothing) {
       // Songs there but unplayable for now are not gone: keep the record.
@@ -890,7 +954,14 @@ final class QueueController {
       if (step == null) return;
     }
     _items = List.unmodifiable(left);
-    await _setPlayerQueue(position: plan.position);
+    try {
+      await _setPlayerQueue(position: plan.position);
+    } on Object {
+      // The player would not take it: no queue here, so that a state the
+      // failure brings is not taken for one this controller set.
+      _forget();
+      rethrow;
+    }
     await _syncEngineModes();
     for (final t in now) {
       if (t != null && t.size != 0) _sizes[t.item.uri] = t.size;

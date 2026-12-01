@@ -72,15 +72,15 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 
 ## Phase 4: playback
 
-- [ ] Queue: Play, Play Next, Add to Queue; reorder; clear
-- [ ] Gapless, with the measured join test
-- [ ] Shuffle and repeat (off, all, one)
-- [ ] Seek and the three-second skip-back rule
+- [ ] Queue: Play, Play Next, Add to Queue; reorder; clear. Play done (#190); Play Next, Add to Queue, reorder and clear BLOCKED on owner questions (asked 2026-11-30)
+- [ ] Gapless, with the measured join test (iOS and Android lossless and AAC joins measured exact in #189 and #191; Android MP3, Vorbis and Opus and iOS Ogg in progress)
+- [x] Shuffle and repeat (off, all, one) (#184 firmware queue port, checked against the compiled C; #185 contract; #189 iOS engine; #191 Android engine; #190 controller; 2026-11-30 to 2026-12-01)
+- [x] Seek and the three-second skip-back rule (#184, #185, #189, #191, #190; 2026-11-30 to 2026-12-01)
 - [ ] Interruptions: call, headphones unplugged, another app
 - [ ] Headset and Bluetooth transport buttons
-- [ ] Output route icon
-- [ ] Resume queue, track and position
-- [ ] Each format decodes: FLAC, ALAC, MP3, AAC, WAV, Opus, Ogg Vorbis; fixture checksums where possible (iOS Ogg through bundled Xiph decoders; Android ALAC through Apple's Apache-2.0 decoder; Android 24/192 FLAC checked, libflac extension if needed)
+- [x] Output route icon (#187; the engines report the route in #189 and #191; 2026-11-30 to 2026-12-01). The icons for wired headphones, car and Android Auto, hearing aid, HDMI and other wait on an owner question: no icon is shown for those today
+- [x] Resume queue, track and position (#190, #193; 2026-11-30 to 2026-12-01)
+- [ ] Each format decodes (ALAC on Android done #188 with 24/192 FLAC checked; iOS Ogg and Opus PR #194 open; Android lossy trimming in progress): FLAC, ALAC, MP3, AAC, WAV, Opus, Ogg Vorbis; fixture checksums where possible (iOS Ogg through bundled Xiph decoders; Android ALAC through Apple's Apache-2.0 decoder; Android 24/192 FLAC checked, libflac extension if needed)
 - [ ] No resampling or processing in the app; sample-rate passthrough: what each platform allows, measured and reported
 - [ ] Device check: lock screen, headset buttons, Bluetooth, interruptions on the iPhone and Pixel, recorded with the date
 
@@ -149,6 +149,8 @@ The team never uploads, submits or handles store credentials.
 ## Notes
 
 (One line per thing the next session must know. Newest first.)
+
+- 2026-12-01: Phase 4 work merged, #183 to #193: fixtures (#183), the firmware queue port (#184), the playback contract (#185, decision 0014), the route icon (#187), Android ALAC (#188, decision 0016), the iOS engine (#189), the queue controller and resume (#190), the Android engine (#191), the CI SQLite prefetch (#192) and resume after a complete scan (#193). Both engines apply the firmware's unplayable-skip rule themselves (`skipsUnplayable`). Android outputs float so 24-bit is not cut. USB DAC mixer selection on Android 14+ is deferred to a real-DAC trial (decision 0001, check 5); Android 10 to 13 always resample in the system mixer. `BluetoothIcon.saved` has no data source (the route reports only the active output), and `OutputIcon.headphones` is unused until the owner answers. Integration files named `_ios_` or `_android_` run on one platform only (docs/app/ENVIRONMENT.md). Known follow-ups: an explicit end-of-queue engine event (lock-screen Next on the last song versus a plain Stop); iOS reports a damaged ALAC file as playable; the iOS engine may treat a system engine stop as a played-out track; resume matches by (folder, relative path), so a reinstall or a re-picked folder loses it.
 
 - 2026-11-30: The owner deferred the phase 3 device check ("I won't get to test today, carry on with subsequent phases and I'll check later"). Phase 4 opened with it unticked. Both phones run main 094eb6b (profile builds) with the 20,000-track scale library copied (Pixel `/sdcard/Music/neuPod-scale-20k`, iPhone app Documents `neuPod-scale-20k`). Fold any failures it finds into the open phase.
 

@@ -118,7 +118,8 @@ platform codec's float output is the source exactly on both, so no API-level gua
   through the app's engine with the reported codec, rate, channels and depth, the duration their frames give, and end
   on time; two ALAC tracks play back to back in 2 s; a damaged ALAC file reports an error (Android only, see "Not
   verified").
-- The test plays one short ALAC fixture to its end, untimed, before the timed checks (2026-11-30, PR #190). It is the
+- The test plays both ALAC fixtures (16-bit, then 24-bit) to their end, untimed, before the timed checks (2026-11-30,
+  PRs #190 and the scan-complete follow-up). It is the
   first file of a CI run, on an iOS simulator just booted, where the first play stalled: 4.4 s from setQueue to
   playing and 7.3 s from playing to the end of a 1 s file, against the 1.5 s slack (an earlier run missed by 20 ms).
   The same test, code and fixture passed on main and locally from a cold boot. The warm-up makes the on-time checks

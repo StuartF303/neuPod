@@ -281,6 +281,55 @@ void main() {
     await p.dispose();
   });
 
+  test(
+    'a fresh engine (no queue id, nothing queued, its start count from '
+    'the start) is this queue lost: shown emptied with the new count',
+    () async {
+      await player.setQueue([_flac, _mp3]);
+      audio.emit(_event(queueId: 'q1', itemId: 'q1:0', startCount: 5));
+      await pumpEventQueue();
+      expect(player.state.queue, hasLength(2));
+      expect(player.state.startCount, 5);
+
+      // Android's service recreated under the live app.
+      audio.emit(_emptyEngine());
+      await pumpEventQueue();
+      expect(player.state.queue, isEmpty);
+      expect(player.state.index, isNull);
+      expect(player.state.startCount, 0);
+      expect(player.state.status, PlaybackStatus.idle);
+
+      // A new queue on the fresh engine is followed as usual.
+      await player.setQueue([_flac]);
+      audio.emit(
+        _event(queueId: 'q2', itemId: 'q2:0', queueLength: 1, startCount: 1),
+      );
+      await pumpEventQueue();
+      expect(player.state.queue, [_flac]);
+      expect(player.state.startCount, 1);
+    },
+  );
+
+  test('an empty engine whose count did not drop (a late answer from before '
+      'the first queue) does not take the queue away', () async {
+    audio.emit(_event(queueId: 'q1', itemId: 'q1:0', startCount: 0));
+    await player.setQueue([_flac, _mp3]);
+    audio.emit(_event(queueId: 'q1', itemId: 'q1:0', startCount: 3));
+    await pumpEventQueue();
+    audio.emit(
+      _event(
+        queueId: null,
+        index: null,
+        status: EngineStatus.idle,
+        playWhenReady: false,
+        queueLength: 0,
+        startCount: 3,
+      ),
+    );
+    await pumpEventQueue();
+    expect(player.state.queue, hasLength(2));
+  });
+
   test('setQueue rejects a start index outside the queue', () {
     expect(() => player.setQueue([_flac], startIndex: 1), throwsRangeError);
   });

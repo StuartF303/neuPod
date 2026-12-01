@@ -95,13 +95,24 @@ void main() {
 
   // An untimed warm-up: the first file of a run starts on a simulator just
   // booted, where the first play can stall for seconds (CI saw 7.3 s for a
-  // 1 s file) while iOS brings up audio. Playing one short ALAC fixture to
-  // its end first makes the timed checks below measure the engine, not the
-  // boot; the slack ([_lateBy]) stays as it was (decision 0016).
+  // 1 s file, the 16-bit one) while iOS brings up audio. Playing both ALAC
+  // fixtures to their end first, untimed, makes the timed checks below
+  // measure the engine, not the boot; the slack ([_lateBy]) stays as it was
+  // (decision 0016).
   setUpAll(() async {
-    await player.setQueue([await item('alac24_48k_st.m4a', id: 'warm-up')]);
-    await player.play();
-    await until((s) => s.status == PlaybackStatus.ended, reason: 'warm-up');
+    for (final name in ['alac16_44k_st.m4a', 'alac24_48k_st.m4a']) {
+      // A copy of its own: the timed test of the same fixture then opens a
+      // file the warm-up never touched.
+      final file = await copy(name, as: 'warm-up_$name');
+      await player.setQueue([
+        QueueItem(id: 'warm-up:$name', uri: file.uri.toString(), title: name),
+      ]);
+      await player.play();
+      await until(
+        (s) => s.status == PlaybackStatus.ended,
+        reason: 'warm-up with $name',
+      );
+    }
     await player.setQueue(const []);
   });
 

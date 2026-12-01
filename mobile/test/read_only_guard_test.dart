@@ -12,7 +12,7 @@
 //
 // - Dart: all of lib/ (lib/app and lib/ui can import dart:io too) and
 //   packages/*/lib;
-// - Kotlin: packages/*/android/src/main;
+// - Kotlin: packages/*/android/src/{main,debug,release};
 // - Swift: packages/*/ios;
 //
 // (Pigeon-generated `*.g.*` files are skipped: they hold only message codecs.
@@ -116,16 +116,6 @@ class _Allowed {
 /// The app's own database and cache directories, and the one iCloud
 /// download request. Nothing else.
 const _allowed = <_Allowed>[
-  _Allowed(
-    'lib/data/playback/library_scan_marker.dart',
-    'await file.parent.create(recursive: true);',
-    "the library database's own folder in the app's data directory, never a music folder",
-  ),
-  _Allowed(
-    'lib/data/playback/library_scan_marker.dart',
-    "await file.writeAsString('1', flush: true);",
-    'the library_scanned mark beside the library database, never a music file',
-  ),
   _Allowed(
     'lib/data/playback/file_resume_store.dart',
     'if (await file.exists()) await file.delete();',
@@ -305,6 +295,20 @@ const _allowed = <_Allowed>[
     'removeRoot RELEASES a write grant the user might hold; the picker '
         'asks only for read (takePersistableUriPermission uses READ)',
   ),
+  _Allowed(
+    'packages/neupod_audio/android/src/debug/kotlin/net/stuartfraser/'
+        'neupod/neupod_audio/PcmCapture.kt',
+    'val stream = BufferedOutputStream(java.io.FileOutputStream(file), 1 shl 16)',
+    'the debug-only PCM capture (decision 0014) writes a WAV a test asks '
+        "for; NeupodAudioPlugin refuses any path outside the app's own data "
+        'folder, and this debug source set is not in a release build',
+  ),
+  _Allowed(
+    'packages/neupod_audio/android/src/debug/kotlin/net/stuartfraser/'
+        'neupod/neupod_audio/PcmCapture.kt',
+    'RandomAccessFile(file, "rw").use { it.write(header()) }',
+    "the same capture file's WAV header, in the app's own data folder",
+  ),
 ];
 
 final _lineComment = RegExp(r'(?<!:)//.*$', multiLine: true);
@@ -350,7 +354,9 @@ Map<String, _Lang> _sources() {
   walk('lib', '.dart', _Lang.dart);
   for (final p in Directory('packages').listSync().whereType<Directory>()) {
     walk('${p.path}/lib', '.dart', _Lang.dart);
-    walk('${p.path}/android/src/main', '.kt', _Lang.kotlin);
+    for (final set in ['main', 'debug', 'release']) {
+      walk('${p.path}/android/src/$set', '.kt', _Lang.kotlin);
+    }
     walk('${p.path}/ios', '.swift', _Lang.swift);
   }
   return out;
