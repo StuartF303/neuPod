@@ -231,13 +231,17 @@ final class QueueController {
       if (await player.adoptQueue()) {
         await _adopt();
         settled = true;
-      } else if (await player.queueEndedWhileAway()) {
-        // Next on the last song ended the queue with no Dart running, and
-        // the process died before it could say so: the record is of that
-        // queue. End it now (`rs_queue_clear`), rather than bring it back.
+      } else if (await player.queueEndedWhileAway() case final ended?) {
+        final (saved, _) = await resume.load();
+        if (saved?.engineQueueId == ended) {
+          // Next on the last song ended the saved queue with no Dart
+          // running, and the process died before it could say so: end it
+          // now (`rs_queue_clear`), rather than bring it back.
+          await resume.clear();
+          settled = true;
+        }
+        // Either way the engine forgets the id (another queue's is stale).
         await player.clear();
-        await resume.clear();
-        settled = true;
       }
     });
     if (settled || _disposed) return;
@@ -268,7 +272,11 @@ final class QueueController {
     await _serial(() async {
       if (_busy) return; // something was played meanwhile
       switch (verdict) {
-        case _Found():
+        case _Found(:final saved):
+          // Still the record looked at: launch, or an end of the queue, may
+          // have cleared it while the library was looked in.
+          final (now, _) = await resume.load();
+          if (now?.generation != saved.generation) return;
           await _restore(verdict);
         case _Drop(:final generation):
           // Only the record that was looked at: a queue played meanwhile
@@ -759,8 +767,9 @@ final class QueueController {
 
   Future<void> _endOfQueue() async {
     _forget();
-    await player.clear();
+    // The record first: if the process dies in between, nothing comes back.
     await resume.clear();
+    await player.clear();
   }
 
   void _forget() {
@@ -787,6 +796,7 @@ final class QueueController {
         trackIds: [for (final i in _items) i.id],
         uris: [for (final i in _items) i.uri],
         state: q.export(),
+        engineQueueId: player.queueId,
       ),
     );
   }

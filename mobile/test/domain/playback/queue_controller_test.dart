@@ -378,6 +378,13 @@ void main() {
       await expectNothingPlaying();
     });
 
+    test('the record keeps the id the engine knows the queue by', () async {
+      use(_Rig());
+      await c.play(_items(2), 0);
+      expect(engine.queueId, isNotNull);
+      expect(rig.resume.queue!.engineQueueId, engine.queueId);
+    });
+
     test('after a remote Next ended the queue, a new queue plays', () async {
       use(_Rig());
       await c.play(_items(2), 1);
@@ -773,7 +780,11 @@ void main() {
   });
 
   group('launch', () {
-    ResumeQueue savedQueue({bool shuffle = false, int gen = 4}) {
+    ResumeQueue savedQueue({
+      bool shuffle = false,
+      int gen = 4,
+      String? engineQueueId,
+    }) {
       final q = pq.PlayQueue()
         ..seed(99)
         ..prepare(
@@ -786,6 +797,7 @@ void main() {
         trackIds: [for (var i = 0; i < 5; i++) 't$i'],
         uris: [for (var i = 0; i < 5; i++) 'file:///t$i.flac'],
         state: q.export(),
+        engineQueueId: engineQueueId,
       );
     }
 
@@ -1176,22 +1188,64 @@ void main() {
         ),
       );
       rig.resume
-        ..queue = savedQueue()
+        ..queue = savedQueue(engineQueueId: 'e1')
         ..place = savedPlace();
-      engine.endedWhileAway = true;
+      engine.endedWhileAway = 'e1';
       await c.launch();
       await rig.settle();
       expect(looked, isFalse);
       expect(c.hasQueue, isFalse);
       expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
       expect(engine.calls, contains('clear'));
-      expect(engine.endedWhileAway, isFalse, reason: 'clear forgets it');
+      expect(engine.endedWhileAway, isNull, reason: 'clear forgets it');
       expect(rig.resume.queue, isNull);
       expect(rig.resume.place, isNull);
       // The scan's later call finds nothing to restore.
       await c.restoreSaved();
       expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
     });
+
+    test('an ended queue that is not the saved one: the record is restored, '
+        'the stale id dropped', () async {
+      use(_Rig(resolve: library()));
+      rig.resume
+        ..queue = savedQueue(engineQueueId: 'e2')
+        ..place = savedPlace();
+      engine.endedWhileAway = 'e1';
+      await c.launch();
+      await rig.settle();
+      expect(engine.calls, contains('clear'));
+      expect(engine.endedWhileAway, isNull);
+      expect(c.hasQueue, isTrue, reason: 'restored');
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), hasLength(1));
+      expect(rig.resume.queue, isNotNull);
+    });
+
+    test(
+      'a record cleared while the library was looked in is not restored',
+      () async {
+        final lookedUp = Completer<void>();
+        final answer = Completer<List<ResumeTrack?>?>();
+        use(
+          _Rig(
+            resolve: (ids) {
+              lookedUp.complete();
+              return answer.future;
+            },
+          ),
+        );
+        rig.resume
+          ..queue = savedQueue()
+          ..place = savedPlace();
+        final restoring = c.restoreSaved();
+        await lookedUp.future;
+        await rig.resume.clear(); // as launch's ended-queue branch does
+        answer.complete(await library()(savedQueue().entries));
+        await restoring;
+        expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+        expect(c.hasQueue, isFalse);
+      },
+    );
 
     test('an adopted queue that is the saved one keeps its state', () async {
       use(_Rig(resolve: library()));
@@ -1313,6 +1367,19 @@ void main() {
         expect(copy.entryAt(s), q.entryAt(s));
       }
       expect(copy.rngState, q.rngState);
+      expect(back.engineQueueId, isNull);
+      final withId = ResumeQueue(
+        generation: 2,
+        trackIds: rq.trackIds,
+        uris: rq.uris,
+        state: rq.state,
+        engineQueueId: 'q9',
+      );
+      expect(ResumeQueue.fromJson(withId.toJson())!.engineQueueId, 'q9');
+      expect(
+        ResumeQueue.fromJson(withId.toJson()..['engineQueueId'] = 3),
+        isNull,
+      );
       expect(ResumePlace.fromJson(place.toJson())!.position, place.position);
       expect(ResumeQueue.fromJson({'v': 3}), isNull);
       // A version 1 record (ids, no files) is no record.

@@ -126,13 +126,17 @@ start. `PlayerState.gapless` shows it, read back from the engine when a queue is
   app running, or the Android service alive with the app gone: `stopReason` is a state, so the controller sees it on the
   next event or, at launch, in the queue it adopts, and ends the queue; (2) the process killed between the Next and the
   next launch (Android: a Bluetooth Next with no Flutter engine, then the service and process gone): the engine writes
-  the ended queue's id to disk (`EngineQueue.endedQueueId`, SharedPreferences on Android, UserDefaults on iOS), and a
-  launch that finds no queue but that id clears the resume record instead of restoring it. The id is dropped by any new
-  queue, an insert into an empty queue, `clear`, or a start of that queue again. Next while already stopped by a plain
-  Stop does nothing and the reason stays `stop`, as on the device, where Stop has already cleared the queue. iOS now
-  offers the lock screen's Next on the last entry too, as Android already did, so a headset's or Bluetooth's Next there
-  reaches the rule. Android's session is also told the engine's own available commands, so a Media3 controller's Next on
-  the last entry is not refused.
+  the ended queue's id to disk (`EngineQueue.endedQueueId`, SharedPreferences on Android, UserDefaults on iOS), and the
+  resume record keeps the id the engine knew its queue by, and a launch that finds no queue but that id clears the
+  record (first, then the engine) only when the two ids match; another id is stale, and only the engine's copy is
+  dropped. The id is dropped by any new queue, an insert into an empty queue, `clear`, the removal of the current entry
+  (on both engines: on iOS that loads another entry or clears, and Android was aligned with it), or a start of that
+  queue again. Android writes it with `commit()`, so it is on disk before the process can be killed. After a plain Stop,
+  Next behaves exactly as when not stopped, on every path (the app, the lock screen, the notification, which Media3
+  keeps up after a Stop): it moves on, and on the last entry gives `nextAtEnd`. Whether Stop should clear the queue as
+  the device does is a question for the owner; until then Stop keeps it. iOS now offers the lock screen's Next on the
+  last entry too, as Android already did, so a headset's or Bluetooth's Next there reaches the rule. Android's session
+  is also told the engine's own available commands, so a Media3 controller's Next on the last entry is not refused.
 
 **PCM capture** (debug builds only) is `startPcmCapture(path, maxDurationMs)` and `stopPcmCapture() -> PcmCapture?`.
 It writes a WAV file of the engine's own rendered PCM (decoded, before the system mixer) to a path the test supplies.

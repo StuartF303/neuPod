@@ -441,20 +441,28 @@ void main() {
         gapless: true,
         endedQueueId: 'q7',
       );
-      expect(await player.queueEndedWhileAway(), isTrue);
+      expect(await player.queueEndedWhileAway(), 'q7');
       // A queue the engine still has is adopted instead (its own state says).
       audio.engineQueue = _engineQueue('q7', [('q7:0', _flac)])
         ..endedQueueId = 'q7';
-      expect(await player.queueEndedWhileAway(), isFalse);
+      expect(await player.queueEndedWhileAway(), isNull);
       audio.engineQueue = EngineQueue(
         items: [],
         round: 0,
         repeatMode: EngineRepeatMode.off,
         gapless: true,
       );
-      expect(await player.queueEndedWhileAway(), isFalse);
+      expect(await player.queueEndedWhileAway(), isNull);
     },
   );
+
+  test('queueId is the id given to the engine', () async {
+    expect(player.queueId, isNull);
+    await player.setQueue([_flac]);
+    expect(player.queueId, 'q1');
+    await player.clear();
+    expect(player.queueId, isNull);
+  });
 
   test('states starts with the current snapshot', () async {
     await player.setQueue([_flac]);

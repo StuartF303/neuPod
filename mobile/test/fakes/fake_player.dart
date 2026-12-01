@@ -21,7 +21,16 @@ class FakePlayer implements Player {
   PlayerState? engineQueue;
 
   /// What [queueEndedWhileAway] says; [clear] forgets it, as the engines do.
-  bool endedWhileAway = false;
+  String? endedWhileAway;
+
+  int _queues = 0;
+
+  /// What [queueId] gives: a new id for each [setQueue] (and an [insert]
+  /// into no queue), null after [clear]; [adoptQueue] keeps the engine's.
+  String? engineQueueId;
+
+  @override
+  String? get queueId => engineQueueId;
 
   @override
   PlayerState get state => _state;
@@ -50,7 +59,8 @@ class FakePlayer implements Player {
     Duration startPosition = Duration.zero,
   }) async {
     calls.add('setQueue(${items.map((i) => i.uri).join(', ')})');
-    endedWhileAway = false;
+    endedWhileAway = null;
+    engineQueueId = 'fq${++_queues}';
     state = _state.copyWith(
       queue: items,
       index: () => startIndex,
@@ -62,7 +72,10 @@ class FakePlayer implements Player {
   Future<void> insert(int index, List<QueueItem> items) async {
     calls.add('insert($index, ${items.map((i) => i.uri).join(', ')})');
     final wasEmpty = _state.current == null;
-    if (wasEmpty) endedWhileAway = false;
+    if (wasEmpty) {
+      endedWhileAway = null;
+      engineQueueId ??= 'fq${++_queues}';
+    }
     state = _state.copyWith(
       queue: insertedAt(_state.queue, index, items),
       index: () => indexAfterInsert(_state.index, index, items.length),
@@ -92,7 +105,8 @@ class FakePlayer implements Player {
   @override
   Future<void> clear() async {
     calls.add('clear');
-    endedWhileAway = false;
+    endedWhileAway = null;
+    engineQueueId = null;
     state = _state.copyWith(
       queue: const [],
       index: () => null,
@@ -125,12 +139,13 @@ class FakePlayer implements Player {
     calls.add('adoptQueue');
     final found = engineQueue;
     if (found == null || found.queue.isEmpty) return false;
+    engineQueueId ??= 'engine';
     state = found;
     return true;
   }
 
   @override
-  Future<bool> queueEndedWhileAway() async {
+  Future<String?> queueEndedWhileAway() async {
     calls.add('queueEndedWhileAway');
     return endedWhileAway;
   }

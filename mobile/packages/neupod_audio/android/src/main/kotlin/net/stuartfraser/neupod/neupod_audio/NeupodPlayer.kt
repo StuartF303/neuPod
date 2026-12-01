@@ -2,7 +2,6 @@
 
 package net.stuartfraser.neupod.neupod_audio
 
-import android.content.SharedPreferences
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -47,8 +46,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 @OptIn(UnstableApi::class)
 class NeupodPlayer(
     private val exo: ExoPlayer,
-    /** Where [endedQueueId] is kept across the process's death; null keeps it in memory only. */
-    private val prefs: SharedPreferences? = null,
+    /** Where [endedQueueId] is kept across the process's death ([EndedQueueMarker]). */
+    private val ended: EndedQueueMarker = EndedQueueMarker(null),
 ) : ForwardingPlayer(exo) {
     /** The repeat mode (a `Player.REPEAT_MODE_*`), from the app or any controller. */
     private var repeat = Player.REPEAT_MODE_OFF
@@ -100,15 +99,15 @@ class NeupodPlayer(
 
     /**
      * `EngineQueue.endedQueueId`: the queue Next on its last entry ended, until a new queue, an
-     * insert into an empty one, a clear or a start of it again. On disk ([prefs]), so a launch after
+     * insert into an empty one, a clear, a removal of the current entry (as on iOS, where that
+     * loads or clears) or a start of it again. On disk ([ended]), so a launch after
      * the process died (a Bluetooth Next with no Dart running, then the process killed) still learns
      * that the saved record's queue was ended.
      */
-    var endedQueueId: String? = prefs?.getString(ENDED_QUEUE_ID, null)
+    var endedQueueId: String?
+        get() = ended.id
         private set(id) {
-            if (field == id) return
-            field = id
-            prefs?.edit()?.apply { if (id == null) remove(ENDED_QUEUE_ID) else putString(ENDED_QUEUE_ID, id) }?.apply()
+            ended.id = id
         }
 
     /** Told of every start of an entry's audio, for the debug PCM capture's marks. */
@@ -219,7 +218,13 @@ class NeupodPlayer(
         nextRound = null
         // Removing the last entry empties the queue: keep its id, as iOS does.
         if (exo.mediaItemCount == 1) emptyQueueId = queueId
-        if (index == exo.currentMediaItemIndex) command()
+        if (index == exo.currentMediaItemIndex) {
+            command()
+            // As on iOS, where removing the current entry loads another or clears: not stopped
+            // any more, and not ended.
+            stoppedBy = null
+            endedQueueId = null
+        }
         exo.removeMediaItem(index)
     }
 
@@ -312,16 +317,12 @@ class NeupodPlayer(
      * default methods, and every `Player.Listener` method is one, so the session would hear nothing
      * else (no metadata, no state).
      */
-    private val commandsParameter = arrayOf<Class<*>>(Player.Commands::class.java)
-
     private fun commandsListener(inner: Player.Listener): Player.Listener {
         val type = Player.Listener::class.java
         return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
             val a = args ?: emptyArray()
             when {
-                // Told apart by its one parameter's type, not its name, which R8 may rename in a
-                // release build (consumer-rules.pro keeps the name as well).
-                method.declaringClass == type && method.parameterTypes.contentEquals(commandsParameter) ->
+                isAvailableCommandsCallback(method) ->
                     inner.onAvailableCommandsChanged(availableCommands)
                 // Identity, so ForwardingPlayer's removeListener finds the wrapper it was given.
                 method.declaringClass == Any::class.java -> when (method.name) {
@@ -447,9 +448,6 @@ class NeupodPlayer(
     private fun next() {
         val n = exo.mediaItemCount
         if (n == 0) return
-        // Stopped by a plain Stop: on the device the queue is gone after `player_stop`, so Next does
-        // nothing. The reason stays STOP (never NEXT_AT_END), and with it the saved place.
-        if (stopReason == EngineStopReason.STOP) return
         val index = exo.currentMediaItemIndex
         when {
             index < n - 1 -> moveTo(index + 1, 0)
@@ -700,9 +698,6 @@ class NeupodPlayer(
         const val QUEUE_ID = "net.stuartfraser.neupod.queueId"
         const val TRACK_ID = "net.stuartfraser.neupod.trackId"
 
-        /** The [SharedPreferences] file and key of [endedQueueId]. */
-        const val PREFS = "net.stuartfraser.neupod.neupod_audio"
-        private const val ENDED_QUEUE_ID = "endedQueueId"
     }
 }
 

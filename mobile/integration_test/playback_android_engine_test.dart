@@ -167,30 +167,48 @@ void main() {
     expect(idle.queueLength, 2);
   }, skip: skip != null);
 
-  testWidgets('Next after a plain Stop does nothing: the reason stays stop', (
+  testWidgets('Next after a plain Stop behaves as when not stopped', (
     tester,
   ) async {
-    const q = 'android-stop-then-next';
-    await audio.setQueue(q, items(q, 2), startIndex: 1);
+    // Mid-queue: a Bluetooth Next moves on to the next entry.
+    const mid = 'android-stop-next-mid';
+    await audio.setQueue(mid, items(mid, 3));
     await audio.play();
-    await reaches(q, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await reaches(mid, (e) => e.isPlaying && e.index == 0, reason: 'playing');
     await _hooks.invokeMethod<void>('transport', 'stop');
-    final stopped = await reaches(
-      q,
+    await reaches(
+      mid,
       (e) => e.stopReason == EngineStopReason.stop,
-      reason: 'stopped',
+      reason: 'stopped (mid-queue)',
     );
-    // A Bluetooth Next, then the app's (with no queue of Dart's own).
     await _hooks.invokeMethod<void>('transport', 'next');
-    await audio.skipToNext();
-    // Nothing should happen: give the media key time to arrive first.
-    await Future<void>.delayed(const Duration(seconds: 1));
-    final after = await audio.getState();
-    expect(after.stopReason, EngineStopReason.stop);
-    expect(after.status, EngineStatus.idle);
-    expect(after.index, 1);
-    expect(after.startCount, stopped.startCount);
-    expect((await audio.getQueue()).endedQueueId, isNull);
+    final moved = await reaches(
+      mid,
+      (e) => e.index == 1 && e.status != EngineStatus.idle,
+      reason: 'moved on after Stop',
+    );
+    expect(moved.stopReason, isNull);
+
+    // On the last entry: Next ends the queue, as when not stopped.
+    const last = 'android-stop-next-last';
+    await audio.setQueue(last, items(last, 2), startIndex: 1);
+    await audio.play();
+    await reaches(last, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await _hooks.invokeMethod<void>('transport', 'stop');
+    await reaches(
+      last,
+      (e) => e.stopReason == EngineStopReason.stop,
+      reason: 'stopped (last entry)',
+    );
+    await _hooks.invokeMethod<void>('transport', 'next');
+    final ended = await reaches(
+      last,
+      (e) => e.stopReason == EngineStopReason.nextAtEnd,
+      reason: 'nextAtEnd after Stop',
+    );
+    expect(ended.index, 1);
+    expect(ended.status, EngineStatus.idle);
+    expect((await audio.getQueue()).endedQueueId, last);
   }, skip: skip != null);
 
   testWidgets('a plain Stop keeps the queue and says stop, not nextAtEnd', (

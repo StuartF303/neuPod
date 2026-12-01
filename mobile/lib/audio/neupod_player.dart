@@ -312,9 +312,12 @@ class NeupodPlayer implements Player {
   }
 
   @override
-  Future<bool> queueEndedWhileAway() async {
+  String? get queueId => _queueId;
+
+  @override
+  Future<String?> queueEndedWhileAway() async {
     final q = await _audio.getQueue();
-    return q.items.isEmpty && q.endedQueueId != null;
+    return q.items.isEmpty ? q.endedQueueId : null;
   }
 
   @override

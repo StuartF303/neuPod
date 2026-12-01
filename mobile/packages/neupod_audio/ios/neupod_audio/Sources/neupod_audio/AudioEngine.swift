@@ -588,10 +588,6 @@ final class AudioEngine {
   func skipToNext() {
     settle()
     guard let index else { return }
-    // Stopped by a plain Stop: on the device the queue is gone after
-    // `player_stop`, so Next does nothing and the reason stays `.stop`. (No
-    // stop command reaches this engine today; kept as on Android.)
-    if stopReason == .stop { return }
     guard let follow = nextMove(from: index) else {
       stopAtEnd()
       return

@@ -62,7 +62,8 @@ class EngineFakePlayer extends FakePlayer {
   }) async {
     calls.add('setQueue($startIndex, ${startPosition.inMilliseconds})');
     if (failSetQueue) throw StateError('the engine refused the queue');
-    endedWhileAway = false;
+    endedWhileAway = null;
+    engineQueueId = 'fq${calls.length}';
     handed = null;
     state = state.copyWith(
       queue: List.unmodifiable(items),
