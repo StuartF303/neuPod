@@ -126,6 +126,7 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     nowMs: () => clock.elapsedMilliseconds,
     resolve: (entries) => ref.read(resumeResolverProvider)(entries),
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
+    log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());
   ref.onDispose(controller.dispose);

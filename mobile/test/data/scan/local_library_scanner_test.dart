@@ -566,6 +566,36 @@ void main() {
       expect((await marks())['m'], isNull);
     });
 
+    test('a folder away keeps its name: the row is only inserted while it '
+        'is away, never renamed to a fallback', () async {
+      put('a.flac', flac(['TITLE=A']));
+      LibraryFolder named(String name, {bool available = true}) =>
+          LibraryFolder(
+            id: 'm',
+            name: name,
+            kind: FolderKind.pickedFolder,
+            available: available,
+          );
+      final access = FakeFolderAccess([named('A')]);
+      final (_, _, scanner) = setUpScanner(access: access);
+      await scanner.scan().drain<void>();
+      Future<String> name() async =>
+          (await db.select(db.sources).getSingle()).displayName;
+      expect(await name(), 'A');
+
+      access.held
+        ..clear()
+        ..add(named('Music/A', available: false)); // Android's fallback
+      await scanner.scan().drain<void>();
+      expect(await name(), 'A');
+
+      access.held
+        ..clear()
+        ..add(named('A2'));
+      await scanner.scan().drain<void>();
+      expect(await name(), 'A2', reason: 'renamed when it is walked');
+    });
+
     test(
       'an unavailable folder gets its row, unmarked: its songs are not '
       'known yet, while a song missing under the marked folder is gone',

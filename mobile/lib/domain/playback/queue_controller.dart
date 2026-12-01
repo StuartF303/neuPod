@@ -75,7 +75,13 @@ final class QueueController {
     this.resolve,
     this.sizeOf,
     this.resumeEvery = resumePeriod,
-  });
+    void Function(String message)? log,
+  }) : _log = log ?? _noLog;
+
+  static void _noLog(String message) {}
+
+  /// Where failures that are not thrown are reported (the app's debug log).
+  final void Function(String message) _log;
 
   final Player player;
   final PlaybackSettingsStore settings;
@@ -235,7 +241,19 @@ final class QueueController {
   /// controller has a queue by then. The app calls it again once the
   /// library's first full scan is done, when launch found the library not
   /// ready to look in.
+  ///
+  /// Never throws: a restore that fails (the player refusing the queue, a
+  /// record that cannot be read) is logged and leaves nothing playing, the
+  /// record as it was.
   Future<void> restoreSaved() async {
+    try {
+      await _restoreSaved();
+    } on Object catch (e) {
+      _log('restore failed: $e');
+    }
+  }
+
+  Future<void> _restoreSaved() async {
     await start();
     if (_busy || _disposed) return;
     final verdict = await _lookUp();

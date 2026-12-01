@@ -1007,7 +1007,7 @@ void main() {
         ..queue = savedQueue()
         ..place = savedPlace();
       engine.failSetQueue = true;
-      await expectLater(c.launch(), throwsA(isA<StateError>()));
+      await c.launch(); // does not throw: logged
       expect(c.hasQueue, isFalse);
       expect(rig.resume.clears, 0);
     });

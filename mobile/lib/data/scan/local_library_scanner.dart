@@ -156,8 +156,10 @@ final class LocalLibraryScanner implements LibraryScanner {
     // a folder without a complete scan (`last_complete_scan` null) then
     // shows as such, even one never available or one a kill cut off before
     // its turn (resume does not take its songs for gone).
+    // Insert only: a name is updated when the folder is walked, never while
+    // it is away (an unavailable folder's name may be a fallback).
     for (final folder in folders) {
-      await _sourceFor(folder);
+      await _sourceFor(folder, rename: false);
     }
     var firstComplete = false;
     for (final folder in folders) {
@@ -353,12 +355,12 @@ final class LocalLibraryScanner implements LibraryScanner {
         !(UnreadableReason.fromCode(k.reasonCode)?.transient ?? false);
   }
 
-  Future<int> _sourceFor(LibraryFolder folder) async {
+  Future<int> _sourceFor(LibraryFolder folder, {bool rename = true}) async {
     final existing = await (_db.select(
       _db.sources,
     )..where((s) => s.uriOrBookmark.equals(folder.id))).getSingleOrNull();
     if (existing != null) {
-      if (existing.displayName != folder.name) {
+      if (rename && existing.displayName != folder.name) {
         await (_db.update(_db.sources)..where((s) => s.id.equals(existing.id)))
             .write(SourcesCompanion(displayName: Value(folder.name)));
       }
