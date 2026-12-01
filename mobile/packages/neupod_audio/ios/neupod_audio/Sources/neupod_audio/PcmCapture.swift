@@ -55,81 +55,6 @@
       let hostTime: UInt64
     }
 
-    /// CAPDIAG (temporary): node-to-player offsets sampled on the main thread.
-    private var offsetSamples: [(epoch: Int, nodeTime: AVAudioFramePosition, offset: AVAudioFramePosition)] = []
-    private var sampler: DispatchSourceTimer?
-
-    /// CAPDIAG (temporary). Main thread.
-    func sample(node: AVAudioPlayerNode) {
-      guard node.isPlaying, let nodeTime = node.lastRenderTime, nodeTime.isSampleTimeValid,
-        let playerTime = node.playerTime(forNodeTime: nodeTime)
-      else { return }
-      lock.lock()
-      defer { lock.unlock() }
-      let offset = nodeTime.sampleTime - playerTime.sampleTime
-      if let last = offsetSamples.last, last.epoch == epoch, last.offset == offset { return }
-      offsetSamples.append((epoch, nodeTime.sampleTime, offset))
-    }
-
-    /// CAPDIAG (temporary): logs node-time gaps between tap buffers and offset changes. Under [lock].
-    private func logTiming() {
-      var gaps: [String] = []
-      for i in 1..<max(written.count, 1) where written[i].epoch == written[i - 1].epoch {
-        let expected = written[i - 1].nodeTime + written[i - 1].nodeFrames
-        if written[i].nodeTime != expected {
-          let hostGap = Self.seconds(written[i].hostTime &- written[i - 1].hostTime)
-          gaps.append(
-            "file \(written[i].frame): node \(written[i].nodeTime - expected) frames "
-              + "(host step \(String(format: "%.4f", hostGap)) s for \(written[i - 1].nodeFrames) frames)")
-        }
-      }
-      NSLog(
-        "NEUPOD_CAPDIAG %@: %d buffers, %d node gaps: %@", (path as NSString).lastPathComponent,
-        written.count, gaps.count, gaps.prefix(20).joined(separator: "; "))
-      if let first = written.first, let last = written.last {
-        NSLog(
-          "NEUPOD_CAPDIAG %@: tap node %lld..%lld, file 0..%lld", (path as NSString).lastPathComponent,
-          first.nodeTime, last.nodeTime + last.nodeFrames, frames)
-      }
-      NSLog("NEUPOD_CAPDIAG %@: zero runs %@", (path as NSString).lastPathComponent, zeroRuns())
-      let changes = offsetSamples.map { "e\($0.epoch)@\($0.nodeTime):\($0.offset)" }
-      NSLog(
-        "NEUPOD_CAPDIAG %@: offsets %@", (path as NSString).lastPathComponent,
-        changes.prefix(40).joined(separator: " "))
-    }
-
-    /// CAPDIAG2 (temporary): interior runs of >= 32 exact-zero frames, with the node time of each.
-    private func zeroRuns() -> String {
-      guard let format, let data = FileManager.default.contents(atPath: path), data.count > 44 else { return "?" }
-      let ch = Int(format.channelCount)
-      let n = (data.count - 44) / (4 * ch)
-      var runs: [String] = []
-      data.withUnsafeBytes { raw in
-        let f = raw.baseAddress!.advanced(by: 44).assumingMemoryBound(to: Float32.self)
-        func silent(_ i: Int) -> Bool { (0..<ch).allSatisfy { f[i * ch + $0] == 0 } }
-        var first = 0
-        while first < n, silent(first) { first += 1 }
-        var last = n - 1
-        while last > first, silent(last) { last -= 1 }
-        var i = first
-        while i <= last {
-          if silent(i) {
-            var j = i
-            while j <= last, silent(j) { j += 1 }
-            if j - i >= 32 {
-              let w = written.last(where: { $0.frame <= Int64(i) })
-              let node = w.map { $0.nodeTime + AVAudioFramePosition(Int64(i) - $0.frame) } ?? -1
-              runs.append("file \(i) x\(j - i) (node \(node))")
-            }
-            i = j
-          } else {
-            i += 1
-          }
-        }
-      }
-      return runs.isEmpty ? "none" : runs.joined(separator: "; ")
-    }
-
     // All below under [lock].
     private var format: AVAudioFormat?
     private var converter: AVAudioConverter?
@@ -172,15 +97,6 @@
       initialMark = currentId.map { PcmCaptureMark(itemId: $0, frame: 0) }
       install(on: node)
       output = OutputBreaks(unit: node.engine?.outputNode.audioUnit)
-      // CAPDIAG (temporary)
-      let timer = DispatchSource.makeTimerSource(queue: .main)
-      timer.schedule(deadline: .now(), repeating: .milliseconds(10))
-      timer.setEventHandler { [weak self, weak node] in
-        guard let self, let node else { return }
-        MainActor.assumeIsolated { self.sample(node: node) }
-      }
-      timer.resume()
-      sampler = timer
     }
 
     /// A segment of entry [id] was scheduled at [timelineStart]. Main thread.
@@ -258,9 +174,6 @@
           usleep(10_000)
         }
       }
-      sampler?.cancel()
-      sampler = nil
-      let diag = output?.diag ?? "no output unit"  // CAPDIAG (temporary)
       let seen = output?.stop()
       output = nil
       if let node {
@@ -271,16 +184,6 @@
       defer { lock.unlock() }
       finished = true
       let dropouts = (seen?.breaks ?? []).map { frame(atHost: $0.before) }
-      // CAPDIAG (temporary)
-      NSLog(
-        "NEUPOD_CAPDIAG %@: output %@; %d breaks: %@", (path as NSString).lastPathComponent, diag,
-        seen?.count ?? 0,
-        (seen?.breaks ?? []).map {
-          String(
-            format: "skip %.0f frames, host step %.4f s, file ~%lld", $0.frames,
-            Self.seconds($0.after &- $0.before), frame(atHost: $0.before))
-        }.joined(separator: "; "))
-      logTiming()
       let rate = format?.sampleRate ?? 0
       let channels = Int(format?.channelCount ?? 0)
       handle.seek(toFileOffset: 0)
@@ -485,9 +388,6 @@
       var lastHost: UInt64 = 0
       var count = 0
       var breaks: UnsafeMutablePointer<Break>
-      /// CAPDIAG (temporary): cycles seen, and the first cycle's sample time.
-      var cycles = 0
-      var firstSample: Double = 0
     }
 
     /// Breaks kept (more are counted).
@@ -517,12 +417,6 @@
       let count = state.pointee.count
       return ((0..<min(count, Self.capacity)).map { breaks[$0] }, count)
     }
-
-    /// CAPDIAG (temporary).
-    var diag: String {
-      let s = state.pointee
-      return "\(s.cycles) cycles from \(Int(s.firstSample)) to \(Int(s.lastSample)), last \(s.lastFrames) frames"
-    }
   }
 
   /// The output unit rendered a cycle (IO thread): see [OutputBreaks].
@@ -540,11 +434,8 @@
         }
         s.pointee.count += 1
       }
-    } else if s.pointee.cycles == 0 {
-      s.pointee.firstSample = t.mSampleTime
     }
     s.pointee.seen = true
-    s.pointee.cycles += 1
     s.pointee.lastSample = t.mSampleTime
     s.pointee.lastFrames = frames
     s.pointee.lastHost = t.mHostTime
