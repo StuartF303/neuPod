@@ -33,7 +33,16 @@ class _View implements LibraryView {
 }
 
 class _Files implements TrackFiles {
-  _Files(this.files, {this.complete = true, this.roots = const []});
+  _Files(
+    this.files, {
+    this.complete = true,
+    this.roots = const [],
+    this.elsewhere = const {},
+  });
+
+  /// Saved files found again by where they were, by path.
+  final Map<String, MovedFile> elsewhere;
+  final movedCalls = <List<ResumeFile>>[];
 
   /// The roots of the sources listed in full.
   final List<String> roots;
@@ -59,7 +68,23 @@ class _Files implements TrackFiles {
 
   @override
   Future<int> sizeOf(String trackId) async => 0;
+
+  @override
+  Future<List<ResumeFile?>> filesOf(List<String> trackIds) async => [
+    for (final _ in trackIds) null,
+  ];
+
+  @override
+  Future<List<MovedFile>> moved(List<ResumeFile> files) async {
+    movedCalls.add(files);
+    return [
+      for (final f in files) elsewhere[f.path] ?? (file: null, pending: false),
+    ];
+  }
 }
+
+ResumeFile _at(String path) =>
+    ResumeFile(folder: 'old', kind: 'local_folder', name: 'Music', path: path);
 
 Song _song(String id, String uri, {String? reason}) => Song(
   id: id,
@@ -174,5 +199,41 @@ void main() {
     final now = (await c.read(resumeResolverProvider)(_entries))!;
     expect(now[1], isNull, reason: 'b.flac lies under a listed root');
     expect(now[2]!.known, isFalse, reason: 'c.flac does not');
+  });
+
+  test('a file not found by URI is looked for by where it was, in one '
+      'lookup, and is then the saved file under its new URI; one that may '
+      'still turn up is not known yet, even under a folder listed in full; '
+      'one with no place kept is as before', () async {
+    final view = _View([
+      _song('21', 'file:///new/a.flac'),
+      _song('22', 'file:///new/b.flac'),
+    ]);
+    final files = _Files(
+      {'file:///new/b.flac': (id: '22', size: 2)},
+      roots: ['file:///'],
+      elsewhere: {
+        'a.flac': (file: (id: '21', size: 7), pending: false),
+        'c.flac': (file: null, pending: true),
+      },
+    );
+    final c = _container(view, files);
+    final found = (await c.read(resumeResolverProvider)([
+      ResumeEntry('1', 'file:///old/a.flac', _at('a.flac')),
+      const ResumeEntry('2', 'file:///new/b.flac'),
+      ResumeEntry('3', 'file:///old/c.flac', _at('c.flac')),
+      const ResumeEntry('4', 'file:///old/d.flac'),
+    ]))!;
+    expect(found[0]!.item.uri, 'file:///new/a.flac');
+    expect(found[0]!.size, 7);
+    expect(found[0]!.savedAs, 'file:///old/a.flac');
+    expect(found[1]!.savedAs, isNull, reason: 'found by its own URI');
+    expect(found[2]!.known, isFalse);
+    expect(found[3], isNull, reason: 'no place kept: gone, as before');
+    expect(files.movedCalls, hasLength(1));
+    expect(
+      [for (final f in files.movedCalls.single) f.path],
+      ['a.flac', 'c.flac'],
+    );
   });
 }

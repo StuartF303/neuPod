@@ -163,6 +163,9 @@ where the app keeps more). The parts that depend on the library:
   an end: the queue is restored from the record. Emptied with the count kept (a Clear from other code), the record goes.
 - The record is cleared when the queue runs out, when every song in it is gone, or when its two parts do not match;
   never because the library could not be read.
+- A song not found by its file's URI is looked for by where it was (its folder and relative path), for a folder that
+  comes back under a new identity (removed and added again, picked again after a restore, an iOS container that
+  moved), only where exactly one file fits: [0017](0017-resume-fallback.md).
 
 ## Alternatives considered
 

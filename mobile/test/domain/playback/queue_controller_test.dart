@@ -1190,6 +1190,127 @@ void main() {
       );
     });
 
+    test('a file found again under a new folder identity is the saved song '
+        '(by the URI it was found for), at its place and position', () {
+      // The whole queue now under new URIs, each found for its saved one.
+      ResumeTrack moved(String id, {int size = 10}) => ResumeTrack(
+        QueueItem(id: 'n$id', uri: 'file:///new/$id'),
+        size: size,
+        savedAs: 'file:///$id',
+      );
+      expect(
+        resumePlan(place, [moved('a'), moved('b'), moved('c')]),
+        const ResumePlan(
+          ResumePlanKind.exact,
+          entry: 2,
+          position: Duration(seconds: 5),
+        ),
+      );
+      expect(
+        resumePlan(place, [moved('a'), moved('b'), moved('c', size: 3)]),
+        const ResumePlan(ResumePlanKind.changed, entry: 2),
+      );
+      // Found for another saved file: not the saved song.
+      expect(
+        resumePlan(place, [
+          moved('a'),
+          moved('b'),
+          ResumeTrack(
+            const QueueItem(id: 'x', uri: 'file:///c'),
+            savedAs: 'file:///z',
+          ),
+        ]).kind,
+        ResumePlanKind.gone,
+      );
+    });
+
+    test('where the files were survives JSON; a record without it, or with '
+        'a broken one, still loads and finds songs by URI', () {
+      const file = ResumeFile(
+        folder: 'bookmark-1',
+        kind: 'local_folder',
+        name: 'Music',
+        path: 'A/1.flac',
+        size: 1234,
+      );
+      final rq = ResumeQueue(
+        generation: 2,
+        trackIds: const ['a', 'b'],
+        uris: const ['u1', 'u2'],
+        state: (pq.PlayQueue()..buildList(2, 0)).export(),
+        files: const [file, null],
+      );
+      final json = rq.toJson();
+      expect(json['v'], 2, reason: 'additive: an older build reads it');
+      final back = ResumeQueue.fromJson(json)!;
+      expect(back.files, [file, null]);
+      expect(back.entries.first.file, file);
+      expect(back.entries.last.file, isNull);
+
+      final none = ResumeQueue.fromJson(json..remove('files'))!;
+      expect(none.files, isNull);
+      expect(none.entries.first.file, isNull);
+      expect(none.uris, ['u1', 'u2']);
+
+      for (final broken in [
+        [file.toJson()], // wrong length
+        [
+          {'folder': 1},
+          null,
+        ],
+        'x',
+      ]) {
+        final r = ResumeQueue.fromJson(rq.toJson()..['files'] = broken);
+        expect(r, isNotNull);
+        expect(r!.files, isNull);
+      }
+    });
+
+    test(
+      'a saved queue keeps where its files are, looked up once each',
+      () async {
+        final asked = <List<String>>[];
+        final rig = _Rig();
+        final c2 = QueueController(
+          player: rig.engine,
+          settings: SettingsPlaybackStore(rig.settings),
+          resume: rig.resume,
+          entropy: () => 1,
+          nowMs: () => 0,
+          filesOf: (items) async {
+            asked.add([for (final i in items) i.id]);
+            return [
+              for (final i in items)
+                i.id == 't1'
+                    ? null
+                    : ResumeFile(
+                        folder: 'f',
+                        kind: 'local_folder',
+                        name: 'Music',
+                        path: '${i.id}.flac',
+                      ),
+            ];
+          },
+        );
+        addTearDown(c2.dispose);
+        await c2.play(_items(3), 0);
+        await pumpEventQueue();
+        expect(
+          [for (final f in rig.resume.queue!.files!) f?.path],
+          ['t0.flac', null, 't2.flac'],
+        );
+        await c2.setShuffle(true);
+        await pumpEventQueue();
+        expect(rig.resume.queue!.files, hasLength(3));
+        expect(asked.first, ['t0', 't1', 't2']);
+        expect(
+          asked.skip(1).expand((a) => a),
+          everyElement('t1'),
+          reason: 'only the one not found is asked again',
+        );
+      },
+    );
+
     test('records survive JSON, and a broken one does not load', () {
       final q = pq.PlayQueue()
         ..seed(3)

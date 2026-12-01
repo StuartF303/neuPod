@@ -58,6 +58,10 @@ import 'package:neupod/domain/playback/resume.dart';
 /// The size of [item]'s file in bytes, 0 when unknown.
 typedef TrackSize = Future<int> Function(QueueItem item);
 
+/// Where [items]' files are in the library ([ResumeFile]), as [items], null
+/// for one not known.
+typedef TrackPlaces = Future<List<ResumeFile?>> Function(List<QueueItem> items);
+
 /// A change to the queue other than playing a new one: Play Next, Add to
 /// Queue, reorder, clear. Their semantics are open owner questions (the
 /// device has none of them yet), so none exists; see
@@ -74,6 +78,7 @@ final class QueueController {
     required this.nowMs,
     this.resolve,
     this.sizeOf,
+    this.filesOf,
     this.resumeEvery = resumePeriod,
     void Function(String message)? log,
   }) : _log = log ?? _noLog;
@@ -99,6 +104,11 @@ final class QueueController {
 
   /// Sizes for the resume record; without it the size is unknown (0).
   final TrackSize? sizeOf;
+
+  /// Where the queue's files are, for the resume record (decision 0017:
+  /// finding them again under a new folder identity); without it the
+  /// record finds songs by URI only.
+  final TrackPlaces? filesOf;
 
   /// While playing, the place is saved this often (`RESUME_PERIOD_MS`): the
   /// engines send no state for the position alone, so without it a phone
@@ -179,6 +189,9 @@ final class QueueController {
 
   /// File sizes by URI, so a track's is read once.
   final Map<String, int> _sizes = {};
+
+  /// Where files are ([filesOf]), by URI, as found.
+  final Map<String, ResumeFile> _places = {};
 
   /// The saved modes, as last set.
   PlaybackModes get modes => _modes;
@@ -770,14 +783,42 @@ final class QueueController {
   Future<void> _saveQueue() async {
     final q = _session.queue;
     if (q.isEmpty) return;
+    final items = _items;
+    final state = q.export();
+    final generation = _generation;
     await resume.saveQueue(
       ResumeQueue(
-        generation: _generation,
-        trackIds: [for (final i in _items) i.id],
-        uris: [for (final i in _items) i.uri],
-        state: q.export(),
+        generation: generation,
+        trackIds: [for (final i in items) i.id],
+        uris: [for (final i in items) i.uri],
+        state: state,
+        files: await _placesOf(items),
       ),
     );
+  }
+
+  /// Where [items]' files are, looked up once per file; null without
+  /// [filesOf]. A lookup that fails leaves those files unknown.
+  Future<List<ResumeFile?>?> _placesOf(List<QueueItem> items) async {
+    final find = filesOf;
+    if (find == null) return null;
+    final missing = [
+      for (final i in {for (final i in items) i.uri: i}.values)
+        if (!_places.containsKey(i.uri)) i,
+    ];
+    if (missing.isNotEmpty) {
+      try {
+        final found = await find(missing);
+        if (found.length == missing.length) {
+          for (final (k, f) in found.indexed) {
+            if (f != null) _places[missing[k].uri] = f;
+          }
+        }
+      } on Object catch (e) {
+        _log('where the files are not found for the resume record: $e');
+      }
+    }
+    return [for (final i in items) _places[i.uri]];
   }
 
   /// Stores the place: at once for an event (a track start, play or pause,

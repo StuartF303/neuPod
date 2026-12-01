@@ -44,6 +44,13 @@ abstract interface class TrackFiles {
   Future<TrackLookup> byUris(List<String> uris);
 
   Future<int> sizeOf(String trackId);
+
+  /// Where tracks' files are, for the resume record (decision 0017).
+  Future<List<ResumeFile?>> filesOf(List<String> trackIds);
+
+  /// Saved files not found by URI, found again by where they were
+  /// (decision 0017).
+  Future<List<MovedFile>> moved(List<ResumeFile> files);
 }
 
 class _DriftTrackFiles implements TrackFiles {
@@ -56,6 +63,13 @@ class _DriftTrackFiles implements TrackFiles {
 
   @override
   Future<int> sizeOf(String trackId) => _sizes.sizeOf(trackId);
+
+  @override
+  Future<List<ResumeFile?>> filesOf(List<String> trackIds) =>
+      _sizes.filesOf(trackIds);
+
+  @override
+  Future<List<MovedFile>> moved(List<ResumeFile> files) => _sizes.moved(files);
 }
 
 /// The library database's tracks, by file.
@@ -73,8 +87,11 @@ final trackFilesProvider = Provider<TrackFiles>(
 /// tracks share), or when every folder has been (a removed folder's songs
 /// then too); otherwise it may be in a folder not listed yet (the first
 /// scan after a phone restore, a folder never available), and it is given
-/// as not known yet. Null (nothing is gone) when the library could not be
-/// read or holds no songs.
+/// as not known yet. A song whose file is not found by URI is looked for
+/// by where it was (decision 0017: a folder removed and added again, picked
+/// again after a restore), only where exactly one file fits; while one may
+/// still turn up it is not known yet. Null (nothing is gone) when the
+/// library could not be read or holds no songs.
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
@@ -86,7 +103,25 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
         for (final e in entries) e.uri,
       ]);
       final files = lookup.files;
-      final found = <Song?>[for (final e in entries) songs[files[e.uri]?.id]];
+      // Not found by URI: by where the file was, when the record has it.
+      final lost = [
+        for (final (k, e) in entries.indexed)
+          if (files[e.uri] == null && e.file != null) k,
+      ];
+      final moved = <int, MovedFile>{};
+      if (lost.isNotEmpty) {
+        final answer = await ref.read(trackFilesProvider).moved([
+          for (final k in lost) entries[k].file!,
+        ]);
+        if (answer.length != lost.length) return null;
+        for (final (i, k) in lost.indexed) {
+          moved[k] = answer[i];
+        }
+      }
+      TrackFile? fileOf(int k) => files[entries[k].uri] ?? moved[k]?.file;
+      final found = <Song?>[
+        for (final (k, _) in entries.indexed) songs[fileOf(k)?.id],
+      ];
       final playable = [
         for (final s in found)
           if (s != null && s.playable) s,
@@ -97,13 +132,17 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       return [
         for (final (k, s) in found.indexed)
           s == null
-              ? (goneIfMissing(lookup, entries[k].uri)
+              ? (moved[k]?.pending != true &&
+                        goneIfMissing(lookup, entries[k].uri)
                     ? null
                     : ResumeTrack.unknown(entries[k]))
               : ResumeTrack(
                   byId[s.id] ?? QueueItem(id: s.id, uri: s.uri),
-                  size: files[entries[k].uri]?.size ?? 0,
+                  size: fileOf(k)?.size ?? 0,
                   playable: s.playable && byId.containsKey(s.id),
+                  savedAs: files[entries[k].uri] == null
+                      ? entries[k].uri
+                      : null,
                 ),
       ];
     } on Object catch (e) {
@@ -126,6 +165,8 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     nowMs: () => clock.elapsedMilliseconds,
     resolve: (entries) => ref.read(resumeResolverProvider)(entries),
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
+    filesOf: (items) =>
+        ref.read(trackFilesProvider).filesOf([for (final i in items) i.id]),
     log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());
