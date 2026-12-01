@@ -74,9 +74,15 @@ Android's session keeps the available commands it is told in `onAvailableCommand
 each listener in a proxy that gives the engine's own set (Next on the last entry included). The proxy finds that
 method by its parameter type, and `consumer-rules.pro` keeps its name in release builds.
 
+No controller is offered speed and pitch, the player's volume, or setting the device volume
+(`NeupodPlayer.NO_PROCESSING_COMMANDS`): the engine leaves them out of its set, the session's `onConnectAsync` takes
+them from every controller, and the engine's speed, pitch and volume setters do nothing. The volume keys still work:
+the session plays locally, so the platform adjusts the system's stream (owner decision 10).
+
 Tested in `playback_contract_test.dart` (both engines: the app's Next, the reason and `endedQueueId`),
 `playback_android_engine_test.dart` (a media key's Next and Stop, a controller's Next and stop, Next after Stop mid-queue
-and on the last entry) and `playback_ios_engine_test.dart` (the remote command's Next). The process dying is covered
+and on the last entry, the removal of the current entry after Next at the end, and a controller's and the platform
+session's speed and volume refused) and `playback_ios_engine_test.dart` (the remote command's Next). The process dying is covered
 by the queue controller's unit tests and `EndedQueueTest` (the marker read back from the same preferences), not by an
 integration test that kills the process.
 

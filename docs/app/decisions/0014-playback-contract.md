@@ -133,10 +133,21 @@ start. `PlayerState.gapless` shows it, read back from the engine when a queue is
   (on both engines: on iOS that loads another entry or clears, and Android was aligned with it), or a start of that
   queue again. Android writes it with `commit()`, so it is on disk before the process can be killed. After a plain Stop,
   Next behaves exactly as when not stopped, on every path (the app, the lock screen, the notification, which Media3
-  keeps up after a Stop): it moves on, and on the last entry gives `nextAtEnd`. Whether Stop should clear the queue as
-  the device does is a question for the owner; until then Stop keeps it. iOS now offers the lock screen's Next on the
-  last entry too, as Android already did, so a headset's or Bluetooth's Next there reaches the rule. Android's session
-  is also told the engine's own available commands, so a Media3 controller's Next on the last entry is not refused.
+  keeps up after a Stop): it moves on, and on the last entry gives `nextAtEnd`. It keeps the play intent the Stop
+  found (on Android a stop leaves Media3's `playWhenReady` alone): after a Stop while playing, a remote Next plays the
+  next entry; after a Stop while paused, it loads the next entry and stays paused. Whether Stop should clear the queue
+  as the device does is a question for the owner; until then Stop keeps it. iOS now offers the lock screen's Next on
+  the last entry too, as Android already did, so a headset's or Bluetooth's Next there reaches the rule. Android's
+  session is also told the engine's own available commands, so a Media3 controller's Next on the last entry is not
+  refused.
+
+  *Amended 2026-12-01 (later).* No controller may change the speed, the pitch or the player's volume, or set the
+  device volume through the session: Android's engine never offers `COMMAND_SET_SPEED_AND_PITCH`, `COMMAND_SET_VOLUME`
+  or the device-volume set and adjust commands, the session takes them from every controller, and the engine's setters
+  for speed, pitch and volume do nothing. A speed would time-stretch the samples (by Sonic, or, with float output,
+  which bypasses Sonic, by the AudioTrack's playback params) and a volume would be a track gain in the mixer, against
+  the constitution's no-processing rule. The system volume stays the system's (owner decision 10): the session plays
+  locally, so the volume keys and the device's volume bar adjust the stream without the player.
 
 **PCM capture** (debug builds only) is `startPcmCapture(path, maxDurationMs)` and `stopPcmCapture() -> PcmCapture?`.
 It writes a WAV file of the engine's own rendered PCM (decoded, before the system mixer) to a path the test supplies.
