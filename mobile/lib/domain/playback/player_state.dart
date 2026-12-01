@@ -5,8 +5,8 @@ import 'package:neupod/domain/playback/queue_item.dart';
 /// What the engine is doing, independent of whether the user asked to play.
 enum PlaybackStatus {
   /// Nothing loaded, stopped after an error ([PlayerState.error]), or
-  /// stopped by a command at the end of the queue (Next on the last entry
-  /// with repeat off; the queue is kept).
+  /// stopped by a command with the queue kept: a plain Stop, or Next on the
+  /// last entry with repeat off ([PlayerState.stopReason] says which).
   idle,
 
   /// Opening or buffering the current item.
@@ -19,6 +19,19 @@ enum PlaybackStatus {
   /// (repeat off): the firmware's `PLAYER_ENDED`. The queue and the index
   /// are kept, on the last entry at its end. Never the result of a command.
   ended,
+}
+
+/// Why a command stopped the player with the queue kept
+/// ([PlayerState.stopReason]).
+enum StopReason {
+  /// A plain Stop (Bluetooth, a car, a watch, the notification): the queue
+  /// stays, as the firmware's `player_stop` keeps the place to resume.
+  stop,
+
+  /// Next on the last entry with repeat off or one, from the lock screen, a
+  /// headset, Bluetooth or a car: the firmware's `player_next` at `PQ_END`
+  /// ends the queue, and so does the queue controller.
+  nextAtEnd,
 }
 
 /// Repeat, as on the device (`pq_repeat_t`, app/include/play_queue.h).
@@ -160,6 +173,7 @@ final class PlayerState {
     this.round = 0,
     this.gapless = true,
     this.output = AudioOutput.unknown,
+    this.stopReason,
   });
 
   static const empty = PlayerState();
@@ -212,6 +226,10 @@ final class PlayerState {
   /// Where the sound goes, and at what rate and depth.
   final AudioOutput output;
 
+  /// Why a command stopped the player, while [status] is idle with the
+  /// queue kept and no [error]; null otherwise.
+  final StopReason? stopReason;
+
   QueueItem? get current {
     final i = index;
     return i != null && i >= 0 && i < queue.length ? queue[i] : null;
@@ -238,6 +256,7 @@ final class PlayerState {
     int? round,
     bool? gapless,
     AudioOutput? output,
+    StopReason? Function()? stopReason,
   }) => PlayerState(
     status: status ?? this.status,
     playWhenReady: playWhenReady ?? this.playWhenReady,
@@ -253,6 +272,7 @@ final class PlayerState {
     round: round ?? this.round,
     gapless: gapless ?? this.gapless,
     output: output ?? this.output,
+    stopReason: stopReason != null ? stopReason() : this.stopReason,
   );
 
   @override
@@ -271,7 +291,8 @@ final class PlayerState {
       other.startCount == startCount &&
       other.round == round &&
       other.gapless == gapless &&
-      other.output == output;
+      other.output == output &&
+      other.stopReason == stopReason;
 
   @override
   int get hashCode => Object.hash(
@@ -289,6 +310,7 @@ final class PlayerState {
     round,
     gapless,
     output,
+    stopReason,
   );
 
   @override
@@ -297,7 +319,7 @@ final class PlayerState {
       '${suppressed ? 'suppressed, ' : ''}'
       'index: $index/${queue.length}, position: $position, '
       'duration: $duration, start: $startCount, repeat: ${repeatMode.name}, '
-      'error: $error)';
+      'error: $error${stopReason == null ? '' : ', ${stopReason!.name}'})';
 }
 
 /// What the system media session shows on the lock screen and in the

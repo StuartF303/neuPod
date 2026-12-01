@@ -390,6 +390,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
             startCount = e.startCount,
             round = e.round,
             repeatMode = repeatOf(e.repeatMode),
+            stopReason = e.stopReason,
             output = PlaybackService.current?.output ?: EngineOutput(route = EngineRoute.UNKNOWN),
         )
     }

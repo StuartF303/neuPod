@@ -111,8 +111,21 @@ start. `PlayerState.gapless` shows it, read back from the engine when a queue is
   external-speaker icon for wireless outputs.
 - **Ended versus idle:** `ended` means the last entry played out by itself, with repeat off. The queue and the index
   are kept, so play counting sees the firmware's `PLAYER_ENDED` and the UI can offer Play again. `idle` with the queue
-  kept and no error means a command stopped playback at the end, which is the firmware's Next on the last track. The
-  engine never empties a queue on its own. Dart decides when Now Playing goes idle.
+  kept and no error means a command stopped playback, and `EngineEvent.stopReason` says which: `nextAtEnd` for Next on
+  the last entry with repeat off or one (the firmware's `player_next` at `PQ_END`), `stop` for a plain Stop (Android's
+  session `stop`: Bluetooth, a car, a watch). The reason is null at every other time, and any start, play, new queue
+  or `clear` drops it. The engine never empties a queue on its own. Dart decides when Now Playing goes idle: on
+  `nextAtEnd` it ends the queue as the device does, on `stop` it keeps it.
+
+  *Amended 2026-12-01.* The first version had no `stopReason`: `idle` with the queue kept was taken to mean Next at the
+  end. But a plain Stop from a Bluetooth device, a car or a watch reaches Android's session as `stop` and looks the
+  same, and the firmware does different things with the two. Next at the end clears the resume record and goes idle
+  (`app/runtime/player.c:654-660`, `rs_queue_clear` and `go_idle`); Stop keeps the place for the next boot
+  (`player.c:827-840`, which also goes idle but saves the place with `playing` false). The queue controller could not
+  tell them apart, so it left the queue alone in both cases (PROGRESS.md, 2026-12-01 Notes). The field is a state on the
+  event rather than a one-off event because Android's service can stop with no Flutter engine listening. A launch that
+  adopts that queue still reads the reason and ends the queue. iOS now offers the lock screen's Next on the last entry
+  too, as Android already did, so a headset's or Bluetooth's Next there reaches the rule.
 
 **PCM capture** (debug builds only) is `startPcmCapture(path, maxDurationMs)` and `stopPcmCapture() -> PcmCapture?`.
 It writes a WAV file of the engine's own rendered PCM (decoded, before the system mixer) to a path the test supplies.
@@ -179,8 +192,13 @@ where the app keeps more). The parts that depend on the library:
   engine needs the whole order, because the lock screen's Next must work at once.
 - **Entry ids as indexes, or as track ids.** Indexes change with every edit, and the same track can be queued twice.
   Kept `<queueId>:<n>`, now with n never reused.
-- **A separate "stop reason" field for ended versus idle.** Rejected as redundant: the status, the kept queue and the
-  error together say it. The rule is now written down on the enum.
+- **A separate "stop reason" field for ended versus idle.** Rejected at first (2026-11-30) as redundant: the status,
+  the kept queue and the error seemed to say it all. Taken up on 2026-12-01 as `EngineEvent.stopReason`, for idle
+  only: `ended` still needs no reason, but idle covers both Next at the end and a plain Stop, which the firmware
+  handles differently (see "Ended versus idle").
+- **A one-off "queue ended" event instead of a state field.** Rejected: with no Flutter engine listening (Android's
+  service lives on) the event would be lost, and the app at its next launch would bring back a queue the user had
+  ended. A field on the state is read again by `getState` and `adoptQueue`.
 - **PCM capture by recording the device's output (a loopback).** Rejected: not possible on iOS, and on Android it would
   record the system mixer's resampled output, not the engine's.
 
@@ -188,7 +206,7 @@ where the app keeps more). The parts that depend on the library:
 
 - Firmware (read only): `app/runtime/play_queue.c` (`pq_next`, `pq_auto_next`, `pq_prev`, `pq_peek_auto`, `pq_commit`,
   `wrap`, `pick_wrap_first`), `app/include/play_queue.h`, `app/runtime/player.c` (`player_gapless_enabled`,
-  `begin_track`, `apply_next`, `track_over`, `player_next`, `go_idle`).
+  `begin_track`, `apply_next`, `track_over`, `player_next`, `player_stop`, `go_idle`, `rs_queue_clear`).
 - Media3 1.11.1: `DefaultRenderersFactory.buildAudioRenderers` and `buildAudioSink` (checked against the 1.11.1
   artefact); `Player.EVENT_MEDIA_ITEM_TRANSITION`.
 - Apple: `AVAudioPlayerNode.scheduleSegment` and `scheduleBuffer`; `AVAudioSession.Port`.

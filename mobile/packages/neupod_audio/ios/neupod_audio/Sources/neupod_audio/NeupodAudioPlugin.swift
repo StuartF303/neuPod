@@ -66,6 +66,7 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       startCount: Int64(engine.startCount),
       round: Int64(engine.round),
       repeatMode: engine.repeatMode,
+      stopReason: engine.stopReason,
       output: engine.output)
   }
 
@@ -167,6 +168,11 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
 
     @MainActor
     func debugEngine(action: String) async throws -> String {
+      // `remote:<command>`: the lock screen's, a headset's or Bluetooth's
+      // command, through the handler NowPlaying registered.
+      if action.hasPrefix("remote:") {
+        return nowPlaying.debugRemote(String(action.dropFirst("remote:".count)))
+      }
       do {
         return try engine.debugEngine(action)
       } catch {

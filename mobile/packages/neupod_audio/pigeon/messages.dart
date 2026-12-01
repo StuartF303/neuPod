@@ -33,10 +33,10 @@ import 'package:pigeon/pigeon.dart';
 )
 /// What the engine is doing, independent of whether the user asked to play.
 enum EngineStatus {
-  /// Nothing loaded, stopped after an error, or stopped by a command at the
-  /// end of the queue (Next on the last entry with repeat off, as the
-  /// firmware's `player_next` stops: the queue is kept, and there is no
-  /// [EngineEvent.errorMessage]).
+  /// Nothing loaded, stopped after an error, or stopped by a command with
+  /// the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
+  /// on the last entry with repeat off ([EngineEvent.stopReason] says
+  /// which).
   idle,
 
   /// Opening or buffering the current item.
@@ -50,6 +50,22 @@ enum EngineStatus {
   /// entry at its end: the engine never empties a queue on its own. Only an
   /// entry that played out ends this way, never a command.
   ended,
+}
+
+/// Why a command stopped the engine with the queue kept
+/// ([EngineEvent.stopReason]).
+enum EngineStopReason {
+  /// A plain Stop: a Bluetooth device's, a car's, a watch's or the
+  /// notification's (on Android, the session's `stop`). The firmware's
+  /// `player_stop` keeps the place to resume: the queue stays.
+  stop,
+
+  /// Next on the last entry with repeat off or one, from any path (the app,
+  /// the lock screen, the notification, a headset, Bluetooth, a car): the
+  /// firmware's `player_next` at `PQ_END`, which ends the queue
+  /// (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
+  /// the Dart side ends it.
+  nextAtEnd,
 }
 
 /// Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h).
@@ -249,6 +265,14 @@ class EngineEvent {
   int round;
 
   EngineRepeatMode repeatMode;
+
+  /// Why the engine stopped, while it is [EngineStatus.idle] with a queue
+  /// and no [errorMessage] because a command stopped it; null at every
+  /// other time (a start, a play, a new queue or [AudioHostApi.clear]
+  /// drops it). A state rather than a one-off event, so a Dart side that
+  /// was not listening when it happened (Android's service lives on
+  /// without one) still reads it.
+  EngineStopReason? stopReason;
 
   /// Where the sound goes, and at what rate and depth.
   EngineOutput output;

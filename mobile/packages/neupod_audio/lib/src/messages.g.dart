@@ -114,10 +114,10 @@ int _deepHash(Object? value) {
 
 /// What the engine is doing, independent of whether the user asked to play.
 enum EngineStatus {
-  /// Nothing loaded, stopped after an error, or stopped by a command at the
-  /// end of the queue (Next on the last entry with repeat off, as the
-  /// firmware's `player_next` stops: the queue is kept, and there is no
-  /// [EngineEvent.errorMessage]).
+  /// Nothing loaded, stopped after an error, or stopped by a command with
+  /// the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
+  /// on the last entry with repeat off ([EngineEvent.stopReason] says
+  /// which).
   idle,
 
   /// Opening or buffering the current item.
@@ -131,6 +131,22 @@ enum EngineStatus {
   /// entry at its end: the engine never empties a queue on its own. Only an
   /// entry that played out ends this way, never a command.
   ended,
+}
+
+/// Why a command stopped the engine with the queue kept
+/// ([EngineEvent.stopReason]).
+enum EngineStopReason {
+  /// A plain Stop: a Bluetooth device's, a car's, a watch's or the
+  /// notification's (on Android, the session's `stop`). The firmware's
+  /// `player_stop` keeps the place to resume: the queue stays.
+  stop,
+
+  /// Next on the last entry with repeat off or one, from any path (the app,
+  /// the lock screen, the notification, a headset, Bluetooth, a car): the
+  /// firmware's `player_next` at `PQ_END`, which ends the queue
+  /// (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
+  /// the Dart side ends it.
+  nextAtEnd,
 }
 
 /// Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h).
@@ -437,6 +453,7 @@ class EngineEvent {
     required this.startCount,
     required this.round,
     required this.repeatMode,
+    this.stopReason,
     required this.output,
   });
 
@@ -513,6 +530,14 @@ class EngineEvent {
 
   EngineRepeatMode repeatMode;
 
+  /// Why the engine stopped, while it is [EngineStatus.idle] with a queue
+  /// and no [errorMessage] because a command stopped it; null at every
+  /// other time (a start, a play, a new queue or [AudioHostApi.clear]
+  /// drops it). A state rather than a one-off event, so a Dart side that
+  /// was not listening when it happened (Android's service lives on
+  /// without one) still reads it.
+  EngineStopReason? stopReason;
+
   /// Where the sound goes, and at what rate and depth.
   EngineOutput output;
 
@@ -533,6 +558,7 @@ class EngineEvent {
       startCount,
       round,
       repeatMode,
+      stopReason,
       output,
     ];
   }
@@ -559,7 +585,8 @@ class EngineEvent {
       startCount: result[12]! as int,
       round: result[13]! as int,
       repeatMode: result[14]! as EngineRepeatMode,
-      output: result[15]! as EngineOutput,
+      stopReason: result[15] as EngineStopReason?,
+      output: result[16]! as EngineOutput,
     );
   }
 
@@ -587,6 +614,7 @@ class EngineEvent {
         _deepEquals(startCount, other.startCount) &&
         _deepEquals(round, other.round) &&
         _deepEquals(repeatMode, other.repeatMode) &&
+        _deepEquals(stopReason, other.stopReason) &&
         _deepEquals(output, other.output);
   }
 
@@ -596,7 +624,7 @@ class EngineEvent {
 
   @override
   String toString() {
-    return 'EngineEvent(queueId: $queueId, status: $status, playWhenReady: $playWhenReady, isPlaying: $isPlaying, index: $index, itemId: $itemId, positionMs: $positionMs, durationMs: $durationMs, queueLength: $queueLength, format: $format, errorMessage: $errorMessage, skipsUnplayable: $skipsUnplayable, startCount: $startCount, round: $round, repeatMode: $repeatMode, output: $output)';
+    return 'EngineEvent(queueId: $queueId, status: $status, playWhenReady: $playWhenReady, isPlaying: $isPlaying, index: $index, itemId: $itemId, positionMs: $positionMs, durationMs: $durationMs, queueLength: $queueLength, format: $format, errorMessage: $errorMessage, skipsUnplayable: $skipsUnplayable, startCount: $startCount, round: $round, repeatMode: $repeatMode, stopReason: $stopReason, output: $output)';
   }
 }
 
@@ -909,35 +937,38 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is EngineStatus) {
       buffer.putUint8(129);
       writeValue(buffer, value.index);
-    } else if (value is EngineRepeatMode) {
+    } else if (value is EngineStopReason) {
       buffer.putUint8(130);
       writeValue(buffer, value.index);
-    } else if (value is EngineRoute) {
+    } else if (value is EngineRepeatMode) {
       buffer.putUint8(131);
       writeValue(buffer, value.index);
-    } else if (value is EngineOutput) {
+    } else if (value is EngineRoute) {
       buffer.putUint8(132);
-      writeValue(buffer, value.encode());
-    } else if (value is EngineItem) {
+      writeValue(buffer, value.index);
+    } else if (value is EngineOutput) {
       buffer.putUint8(133);
       writeValue(buffer, value.encode());
-    } else if (value is EngineFormat) {
+    } else if (value is EngineItem) {
       buffer.putUint8(134);
       writeValue(buffer, value.encode());
-    } else if (value is EngineEvent) {
+    } else if (value is EngineFormat) {
       buffer.putUint8(135);
       writeValue(buffer, value.encode());
-    } else if (value is EngineQueue) {
+    } else if (value is EngineEvent) {
       buffer.putUint8(136);
       writeValue(buffer, value.encode());
-    } else if (value is PcmCaptureMark) {
+    } else if (value is EngineQueue) {
       buffer.putUint8(137);
       writeValue(buffer, value.encode());
-    } else if (value is PcmCapture) {
+    } else if (value is PcmCaptureMark) {
       buffer.putUint8(138);
       writeValue(buffer, value.encode());
-    } else if (value is SessionInfo) {
+    } else if (value is PcmCapture) {
       buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    } else if (value is SessionInfo) {
+      buffer.putUint8(140);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -952,25 +983,28 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : EngineStatus.values[value];
       case 130:
         final value = readValue(buffer) as int?;
-        return value == null ? null : EngineRepeatMode.values[value];
+        return value == null ? null : EngineStopReason.values[value];
       case 131:
         final value = readValue(buffer) as int?;
-        return value == null ? null : EngineRoute.values[value];
+        return value == null ? null : EngineRepeatMode.values[value];
       case 132:
-        return EngineOutput.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : EngineRoute.values[value];
       case 133:
-        return EngineItem.decode(readValue(buffer)!);
+        return EngineOutput.decode(readValue(buffer)!);
       case 134:
-        return EngineFormat.decode(readValue(buffer)!);
+        return EngineItem.decode(readValue(buffer)!);
       case 135:
-        return EngineEvent.decode(readValue(buffer)!);
+        return EngineFormat.decode(readValue(buffer)!);
       case 136:
-        return EngineQueue.decode(readValue(buffer)!);
+        return EngineEvent.decode(readValue(buffer)!);
       case 137:
-        return PcmCaptureMark.decode(readValue(buffer)!);
+        return EngineQueue.decode(readValue(buffer)!);
       case 138:
-        return PcmCapture.decode(readValue(buffer)!);
+        return PcmCaptureMark.decode(readValue(buffer)!);
       case 139:
+        return PcmCapture.decode(readValue(buffer)!);
+      case 140:
         return SessionInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);

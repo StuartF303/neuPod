@@ -28,7 +28,8 @@ below leaves to the engine packages.
 ## Phase 4 contract
 
 Decision [0014](../../../docs/app/decisions/0014-playback-contract.md) set the whole contract at once, so the engine
-packages fill it in without touching `pigeon/messages.dart` or the generated files. The rules for each call and field
+packages fill it in without touching `pigeon/messages.dart` or the generated files. One field has been added since:
+`EngineEvent.stopReason` (2026-12-01, below). The rules for each call and field
 are in the contract's doc comments. Firmware references are `app/runtime/play_queue.c` and `app/runtime/player.c`.
 
 ### Done
@@ -51,6 +52,16 @@ The contract PR, and on iOS the engine package (items 1 to 7, 9 and 10 below).
 | `startPcmCapture`, `stopPcmCapture` | `unimplemented` in a debuggable app, `unavailable` otherwise; stop returns null | the capture under `#if DEBUG` (item 7), `unavailable` otherwise |
 | Seam | `NeupodRenderersFactory.kt` builds the service's renderers (Media3's defaults today) | `TrackSource` protocol, `AVAudioFileSource`, `TrackSources.open` |
 
+### The stop reason (2026-12-01)
+
+`EngineEvent.stopReason` says why the engine is `idle` with a queue and no error: `nextAtEnd` (Next on the last entry,
+repeat off or one, from any path) or `stop` (a plain Stop, Android only). It is null at every other time, and any
+start, play, new queue or `clear` drops it. It is a state, not a one-off event, so a Dart side that starts later
+(Android's service lives on without one) still reads it. The queue controller ends the queue on `nextAtEnd`, as the
+firmware's `player_next` does at `PQ_END`, and keeps it on `stop` (decision 0014, "Ended versus idle"). Tested in
+`playback_contract_test.dart` (both engines, the app's Next), `playback_android_engine_test.dart` (a media key's Next
+and Stop, a controller's Next and stop) and `playback_ios_engine_test.dart` (the remote command's Next).
+
 ### Android engine: what it does now (#191)
 
 The rules live in `NeupodPlayer.kt`, a `ForwardingPlayer` the session wraps, so the app, the lock screen, the
@@ -62,7 +73,8 @@ calls the engine directly.
 | --- | --- |
 | Modes and counters | repeat, gapless, the next round, `round` and `startCount` in the service; the plugin keeps none |
 | Repeat one / all | Media3's own repeat modes. A next round: while the last entry plays, the ExoPlayer's shuffle order (`RoundShuffleOrder`) makes the round's first entry follow it, so the wrap is gapless; the queue is reordered and `round` counted at the transition, never before. A round that arrives after the player moved on is dropped (the wrap keeps the queue's order) |
-| Next on the last entry | wraps (repeat all) or stops `idle`, queue and index kept; Next is offered whenever there is a queue |
+| Next on the last entry | wraps (repeat all) or stops `idle`, queue and index kept, `stopReason: nextAtEnd`; Next is offered whenever there is a queue |
+| Stop | the session's `stop` (a Stop key, a car's or a watch's controller) stops `idle`, queue and index kept, `stopReason: stop` |
 | Previous | 3999 ms boundary; the first entry restarts, never wraps, from any controller |
 | Gapless off | pause at each end, then seek on and play |
 | `startCount` | every media item transition (REPEAT too), the app's restarts (`skipTo` the current entry, Previous's restart from any controller, Play after the end or an error); another controller's seek to 0 is a seek |
@@ -93,10 +105,12 @@ do.
    still move.
 2. **Repeat all** (built). At the end of the last entry the queue wraps. If there is a `nextRound`, `items` are
    reordered to it and the round is used up. Then `round` goes up by one, index 0 plays and a start is counted. The
-   wrap's first entry is pre-scheduled, so the wrap is gapless. Next on the last entry wraps too. `NowPlaying` enables
-   `nextTrackCommand` on the last entry under repeat all.
-3. **Next on the last entry with repeat off** (built) stops, as the firmware's `player_next` does: status `idle`, the
-   queue and the index kept, no error, the play intent dropped. Play then starts the last entry again.
+   wrap's first entry is pre-scheduled, so the wrap is gapless. Next on the last entry wraps too.
+3. **Next on the last entry with repeat off or one** (built) stops, as the firmware's `player_next` does: status
+   `idle`, the queue and the index kept, no error, the play intent dropped, `stopReason: nextAtEnd`. Play then starts
+   the last entry again. `NowPlaying` enables `nextTrackCommand` whenever there is a queue, on the last entry too, so
+   the lock screen's, a headset's and Bluetooth's Next reach this. iOS registers no stop command, so `stopReason: stop`
+   never occurs on iOS.
 4. **Gapless off** (built). Nothing is pre-scheduled. The next entry is loaded when the current one finishes (an
    ordinary stop and start).
 5. **Output route** (built, `RouteMonitor.swift`). The first of `AVAudioSession.currentRoute.outputs` maps to
@@ -132,7 +146,9 @@ do.
      API stops a node's time while it says it plays), then does the same; `failNextStart` makes the next start of
      the output throw (cleared by `clear`); `mediaServicesReset` posts that notification; `ioBuffer:<seconds>` sets
      the session's IO buffer (0.093 is what iOS uses locked in the background) and says what was preferred before.
-     Tested in `engine_interrupt_ios_test.dart` (decision 0015).
+     Tested in `engine_interrupt_ios_test.dart` (decision 0015). `remote:<command>` (`next`, `previous`, `play`,
+     `pause`, `togglePlayPause`) runs the handler `NowPlaying` registered with `MPRemoteCommandCenter`, only while the
+     command is enabled, as the system would.
 8. **Ogg** (built, owner decision 5, decision 0015): `OggTrackSource.swift` decodes with vorbisfile and opusfile
    (vendored under `Sources/Xiph*` by `scripts/app/vendor_xiph.sh`) into a ring of buffers scheduled with
    `scheduleBuffer`, refilled as each is played. `TrackSources.open` chooses it by content (`OggS` and the codec

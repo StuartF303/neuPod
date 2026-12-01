@@ -368,18 +368,53 @@ void main() {
       await expectNothingPlaying();
     });
 
-    test('the engine stopping on the last song (Next from the lock screen, '
-        'or a Stop) keeps the queue and the record', () async {
+    test('Next on the last song from the lock screen, a headset or '
+        'Bluetooth ends the queue (the engine says nextAtEnd)', () async {
       use(_Rig());
       await c.play(_items(2), 1);
       await rig.settle();
+      expect(rig.resume.queue, isNotNull);
       engine.stopAtEnd();
+      await expectNothingPlaying();
+    });
+
+    test('the same Next with repeat one and shuffle on ends it too', () async {
+      use(_Rig(settings: {'playback.repeat': 'one', 'playback.shuffle': true}));
+      await c.play(_items(3), 0);
+      await rig.settle();
+      // To the last slot of the shuffled order.
+      await c.next();
+      await c.next();
+      await rig.settle();
+      expect(rig.queue.position, 2);
+      engine.stopAtEnd();
+      await expectNothingPlaying();
+    });
+
+    test('a plain Stop on the last song (Bluetooth, a car, a watch, the '
+        'notification) keeps the queue and the record', () async {
+      use(_Rig());
+      await c.play(_items(2), 1);
+      await rig.settle();
+      engine.stopAtEnd(StopReason.stop);
       await rig.settle();
       expect(engine.calls, isNot(contains('clear')));
       expect(c.hasQueue, isTrue);
       expect(rig.resume.clears, 0);
       expect(rig.resume.queue, isNotNull);
       expect(rig.resume.place!.playing, isFalse);
+    });
+
+    test('a plain Stop on an earlier song keeps the queue too', () async {
+      use(_Rig());
+      await c.play(_items(3), 0);
+      await rig.settle();
+      engine.stopAtEnd(StopReason.stop);
+      await rig.settle();
+      expect(engine.calls, isNot(contains('clear')));
+      expect(c.hasQueue, isTrue);
+      expect(rig.queue.position, 0);
+      expect(rig.resume.queue, isNotNull);
     });
 
     test(
@@ -1086,6 +1121,27 @@ void main() {
       expect(rig.queue.position, 1);
       await c.next();
       expect(engine.calls.last, 'skipTo(2)');
+    });
+
+    test('a queue the engine ended with Next while the app was gone is '
+        'ended, not adopted or restored', () async {
+      use(_Rig(resolve: library()));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      engine.engineQueue = PlayerState(
+        queue: _items(4),
+        index: 3,
+        startCount: 9,
+        stopReason: StopReason.nextAtEnd,
+      );
+      await c.launch();
+      await rig.settle();
+      expect(c.hasQueue, isFalse);
+      expect(engine.calls, contains('clear'));
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(rig.resume.queue, isNull);
+      expect(rig.resume.place, isNull);
     });
 
     test('an adopted queue that is the saved one keeps its state', () async {

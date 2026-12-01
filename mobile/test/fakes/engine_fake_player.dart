@@ -126,8 +126,14 @@ class EngineFakePlayer extends FakePlayer {
     position: state.duration,
   );
 
-  /// Next on the last entry from the lock screen: the engine stops, the
-  /// queue kept.
-  void stopAtEnd() =>
-      state = state.copyWith(status: PlaybackStatus.idle, playWhenReady: false);
+  /// The engine stops on its own command, the queue kept: Next on the last
+  /// entry from the lock screen, a headset or Bluetooth
+  /// ([StopReason.nextAtEnd], the default), or a plain Stop
+  /// ([StopReason.stop]).
+  void stopAtEnd([StopReason reason = StopReason.nextAtEnd]) =>
+      state = state.copyWith(
+        status: PlaybackStatus.idle,
+        playWhenReady: false,
+        stopReason: () => reason,
+      );
 }

@@ -47,10 +47,11 @@ final class NowPlaying {
     }
     if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
     center.nowPlayingInfo = info
-    // On the last entry Next wraps under repeat all (and would only stop
-    // otherwise, which the lock screen does not offer).
-    commands.nextTrackCommand.isEnabled =
-      index + 1 < engine.items.count || engine.repeatMode == .all
+    // Next is offered whenever there is a queue, as on Android: on the last
+    // entry it wraps under repeat all and otherwise ends the queue, as the
+    // device's Next does (`player_next`), so a headset's or Bluetooth's
+    // Next must reach the engine there too.
+    commands.nextTrackCommand.isEnabled = true
     commands.previousTrackCommand.isEnabled = true
     commands.changePlaybackPositionCommand.isEnabled = engine.durationMs != nil
   }
@@ -87,11 +88,31 @@ final class NowPlaying {
       commands: commands)
   }
 
+  #if DEBUG
+    /// The handlers by name (`next`, `previous`, `play`, `pause`,
+    /// `togglePlayPause`), for [debugRemote].
+    private var debugHandlers: [String: (MPRemoteCommand, @MainActor (AudioEngine) -> Void)] = [:]
+
+    /// Debug builds only: runs the handler a remote command reaches, as the
+    /// system would deliver it (only while the command is enabled), and
+    /// says what was done. The test hook behind `debugEngine("remote:…")`.
+    func debugRemote(_ name: String) -> String {
+      guard let (command, action) = debugHandlers[name] else { return "no such command: \(name)" }
+      guard command.isEnabled else { return "\(name) is disabled" }
+      action(engine)
+      return "\(name) sent"
+    }
+  #endif
+
   private func registerCommands() {
     let c = MPRemoteCommandCenter.shared()
     func handle(
-      _ command: MPRemoteCommand, _ action: @escaping @MainActor (AudioEngine) -> Void
+      _ name: String, _ command: MPRemoteCommand,
+      _ action: @escaping @MainActor (AudioEngine) -> Void
     ) {
+      #if DEBUG
+        debugHandlers[name] = (command, action)
+      #endif
       command.isEnabled = true
       let target = command.addTarget { [weak self] _ in
         MainActor.assumeIsolated {
@@ -102,12 +123,12 @@ final class NowPlaying {
       }
       targets.append((command, target))
     }
-    handle(c.playCommand) { $0.play() }
-    handle(c.pauseCommand) { $0.pause() }
+    handle("play", c.playCommand) { $0.play() }
+    handle("pause", c.pauseCommand) { $0.pause() }
     // The headset's single press.
-    handle(c.togglePlayPauseCommand) { $0.isPlaying ? $0.pause() : $0.play() }
-    handle(c.nextTrackCommand) { $0.skipToNext() }
-    handle(c.previousTrackCommand) { $0.skipToPrevious() }
+    handle("togglePlayPause", c.togglePlayPauseCommand) { $0.isPlaying ? $0.pause() : $0.play() }
+    handle("next", c.nextTrackCommand) { $0.skipToNext() }
+    handle("previous", c.previousTrackCommand) { $0.skipToPrevious() }
     // Lock-screen scrubbing.
     c.changePlaybackPositionCommand.isEnabled = true
     let seekTarget = c.changePlaybackPositionCommand.addTarget { [weak self] event in

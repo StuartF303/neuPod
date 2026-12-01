@@ -40,6 +40,17 @@ final class AudioEngine {
   private(set) var errorMessage: String?
   private(set) var currentSource: TrackSource?
 
+  /// Set by the command that stopped the engine with the queue kept
+  /// ([stopAtEnd]: Next on the last entry), dropped by anything that loads
+  /// or clears. Reported only while idle ([stopReason]).
+  private var stoppedBy: EngineStopReason?
+
+  /// EngineEvent.stopReason: why a command stopped the engine, while it is
+  /// idle with a queue and no error; nil otherwise.
+  var stopReason: EngineStopReason? {
+    status == .idle && index != nil && errorMessage == nil ? stoppedBy : nil
+  }
+
   /// Repeat (EngineRepeatMode), the firmware's rules: repeat one restarts
   /// only an entry that ended by itself; repeat all wraps at the end.
   private(set) var repeatMode: EngineRepeatMode = .off
@@ -646,10 +657,11 @@ final class AudioEngine {
     }
   }
 
-  /// Next on the last entry with repeat off: the firmware's `go_idle`,
-  /// except that the engine keeps the queue and the index (Dart decides
-  /// what Now Playing shows).
+  /// Next on the last entry with repeat off (or one): the firmware's
+  /// `go_idle`, except that the engine keeps the queue and the index and
+  /// says why ([stopReason] `nextAtEnd`); the Dart side ends the queue.
   private func stopAtEnd() {
+    stoppedBy = .nextAtEnd
     flush()
     engine.stop()
     deactivateSession()
@@ -683,6 +695,7 @@ final class AudioEngine {
       self.automatic = automatic
       if !automatic { skips = 0 }
     }
+    stoppedBy = nil
     var index = index
     var positionMs = positionMs
     var opened: TrackSource?
@@ -1071,6 +1084,7 @@ final class AudioEngine {
   }
 
   private func clearPlayback(status: EngineStatus) {
+    stoppedBy = nil
     flush()
     engine.stop()
     deactivateSession()
