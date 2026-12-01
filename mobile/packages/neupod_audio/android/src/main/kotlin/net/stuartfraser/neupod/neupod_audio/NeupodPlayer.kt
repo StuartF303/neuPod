@@ -221,10 +221,10 @@ class NeupodPlayer(
         if (exo.mediaItemCount == 1) emptyQueueId = queueId
         if (index == exo.currentMediaItemIndex) {
             command()
-            // Media3 makes the entry that followed (or, for the last, the one before) current and
-            // keeps the player's state: idle stays idle and nothing is loaded. The stop reason and
-            // the ended mark go all the same, so both engines report alike: iOS loads another entry
-            // or clears here, which drops them there.
+            // Media3 makes the next entry by its order current (with none after it, the first)
+            // and, when idle, stays idle: nothing is loaded. The stop reason and the ended mark go
+            // all the same, so both engines report alike: iOS loads another entry or clears here,
+            // which drops them there.
             stoppedBy = null
             endedQueueId = null
         }
@@ -287,8 +287,9 @@ class NeupodPlayer(
      * device's Next must reach the rule.
      *
      * Speed and pitch and the player's own volume are never offered ([NO_PROCESSING_COMMANDS]):
-     * either would process the samples (Sonic's time-stretch, a gain in the sink), against the
-     * constitution's no-processing rule. Nor is setting the device volume through the player: the
+     * either would process the samples, against the constitution's no-processing rule. A speed
+     * would be time-stretched (by Sonic, or with float output, which bypasses Sonic, by the
+     * AudioTrack's playback params); a volume would be a track gain in the mixer. Nor is setting the device volume through the player: the
      * system volume is the system's (owner decision 10). The volume keys and the device's volume
      * bar do not need it: the session plays locally, so the platform adjusts the stream itself.
      */

@@ -244,7 +244,9 @@ void main() {
     // MediaController, volume 0.5: refused, so the samples are not processed.
     const q = 'android-no-processing';
     await audio.setQueue(q, items(q, 1));
-    for (final path in ['controller', 'platform']) {
+    // 'engine' calls the engine's setters directly, past both command
+    // checks: only its no-op setters (the second guard) keep the levels at 1.
+    for (final path in ['controller', 'platform', 'engine']) {
       await audio.seekTo(0);
       await _hooks.invokeMethod<void>('tryProcessing', path);
       // Each path's seek to 3 s follows its requests: once it shows, they

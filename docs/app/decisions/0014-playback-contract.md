@@ -144,7 +144,8 @@ start. `PlayerState.gapless` shows it, read back from the engine when a queue is
   *Amended 2026-12-01 (later).* No controller may change the speed, the pitch or the player's volume, or set the
   device volume through the session: Android's engine never offers `COMMAND_SET_SPEED_AND_PITCH`, `COMMAND_SET_VOLUME`
   or the device-volume set and adjust commands, the session takes them from every controller, and the engine's setters
-  for speed, pitch and volume do nothing. Speed would time-stretch the samples and volume would scale them, against
+  for speed, pitch and volume do nothing. A speed would time-stretch the samples (by Sonic, or, with float output,
+  which bypasses Sonic, by the AudioTrack's playback params) and a volume would be a track gain in the mixer, against
   the constitution's no-processing rule. The system volume stays the system's (owner decision 10): the session plays
   locally, so the volume keys and the device's volume bar adjust the stream without the player.
 

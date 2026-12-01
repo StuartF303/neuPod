@@ -5,6 +5,7 @@ package net.stuartfraser.neupod.neupod_audio
 import android.content.Context
 import android.media.AudioManager
 import android.view.KeyEvent
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import io.flutter.plugin.common.MethodCall
@@ -25,10 +26,12 @@ import kotlinx.coroutines.launch
  *   path a car's (Android Auto) or a watch's controller takes.
  * - `reattach`: drops the plugin's controller and engine listener and connects again, as a new
  *   Flutter engine's plugin does.
- * - `tryProcessing` (`controller`, `platform`): asks for speed 2 and, through the MediaController,
- *   player volume 0.5, then a seek to 3 s by the same path. The seek comes after the requests on
- *   that path, so once it is seen, the requests were handled (or refused). `platform` is the
- *   platform session's transport controls, the system UI's and Bluetooth's path.
+ * - `tryProcessing` (`controller`, `platform`, `engine`): asks for speed 2 and, through the
+ *   MediaController or the engine, player volume 0.5, then a seek to 3 s by the same path. The
+ *   seek comes after the requests on that path, so once it is seen, the requests were handled
+ *   (or refused). `platform` is the platform session's transport controls, the system UI's and
+ *   Bluetooth's path; `engine` calls NeupodPlayer's setters directly (speed, parameters, volume,
+ *   mute), past both command checks, so only its no-op setters keep the levels at 1.
  * - `levels`: what the ExoPlayer itself runs at (`speed`, `pitch`, `volume`), whether the
  *   plugin's MediaController is offered speed or volume (`controllerSpeed`, `controllerVolume`),
  *   and the platform session's playback type (`playbackType`: 1 local, where the volume keys
@@ -81,6 +84,14 @@ class EngineTestHooks(
                         }
                         "platform" -> platformController().transportControls.run {
                             setPlaybackSpeed(2f)
+                            seekTo(3000)
+                        }
+                        // Past both command checks, straight to the engine: its no-op setters.
+                        "engine" -> engine().run {
+                            setPlaybackSpeed(2f)
+                            setPlaybackParameters(PlaybackParameters(2f, 2f))
+                            volume = 0.5f
+                            mute()
                             seekTo(3000)
                         }
                         else -> {
