@@ -64,6 +64,17 @@ class $SourcesTable extends Sources with TableInfo<$SourcesTable, SourceRow> {
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _awaySinceMeta = const VerificationMeta(
+    'awaySince',
+  );
+  @override
+  late final GeneratedColumn<int> awaySince = GeneratedColumn<int>(
+    'away_since',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -71,6 +82,7 @@ class $SourcesTable extends Sources with TableInfo<$SourcesTable, SourceRow> {
     uriOrBookmark,
     displayName,
     lastCompleteScan,
+    awaySince,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -126,6 +138,12 @@ class $SourcesTable extends Sources with TableInfo<$SourcesTable, SourceRow> {
         ),
       );
     }
+    if (data.containsKey('away_since')) {
+      context.handle(
+        _awaySinceMeta,
+        awaySince.isAcceptableOrUnknown(data['away_since']!, _awaySinceMeta),
+      );
+    }
     return context;
   }
 
@@ -155,6 +173,10 @@ class $SourcesTable extends Sources with TableInfo<$SourcesTable, SourceRow> {
         DriftSqlType.int,
         data['${effectivePrefix}last_complete_scan'],
       ),
+      awaySince: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}away_since'],
+      ),
     );
   }
 
@@ -179,12 +201,22 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
   /// then its tracks may be only the first batches of a scan, so a song not
   /// found under it is not known to be gone (resume, decision 0014).
   final int? lastCompleteScan;
+
+  /// When a scan last found this folder away (folder access reported it
+  /// unavailable: a bookmark that does not resolve, a drive unplugged, a
+  /// grant revoked, or access lost mid-walk), in milliseconds since the
+  /// epoch; null once a walk of it runs to its end without losing access.
+  /// A folder away with no songs and never listed in full is gone for resume
+  /// (decision 0017); one not walked yet, but not away, is only not listed
+  /// yet. Null in rows from before schema version 7.
+  final int? awaySince;
   const SourceRow({
     required this.id,
     required this.kind,
     required this.uriOrBookmark,
     required this.displayName,
     this.lastCompleteScan,
+    this.awaySince,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -195,6 +227,9 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
     map['display_name'] = Variable<String>(displayName);
     if (!nullToAbsent || lastCompleteScan != null) {
       map['last_complete_scan'] = Variable<int>(lastCompleteScan);
+    }
+    if (!nullToAbsent || awaySince != null) {
+      map['away_since'] = Variable<int>(awaySince);
     }
     return map;
   }
@@ -208,6 +243,9 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
       lastCompleteScan: lastCompleteScan == null && nullToAbsent
           ? const Value.absent()
           : Value(lastCompleteScan),
+      awaySince: awaySince == null && nullToAbsent
+          ? const Value.absent()
+          : Value(awaySince),
     );
   }
 
@@ -222,6 +260,7 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
       uriOrBookmark: serializer.fromJson<String>(json['uriOrBookmark']),
       displayName: serializer.fromJson<String>(json['displayName']),
       lastCompleteScan: serializer.fromJson<int?>(json['lastCompleteScan']),
+      awaySince: serializer.fromJson<int?>(json['awaySince']),
     );
   }
   @override
@@ -233,6 +272,7 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
       'uriOrBookmark': serializer.toJson<String>(uriOrBookmark),
       'displayName': serializer.toJson<String>(displayName),
       'lastCompleteScan': serializer.toJson<int?>(lastCompleteScan),
+      'awaySince': serializer.toJson<int?>(awaySince),
     };
   }
 
@@ -242,6 +282,7 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
     String? uriOrBookmark,
     String? displayName,
     Value<int?> lastCompleteScan = const Value.absent(),
+    Value<int?> awaySince = const Value.absent(),
   }) => SourceRow(
     id: id ?? this.id,
     kind: kind ?? this.kind,
@@ -250,6 +291,7 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
     lastCompleteScan: lastCompleteScan.present
         ? lastCompleteScan.value
         : this.lastCompleteScan,
+    awaySince: awaySince.present ? awaySince.value : this.awaySince,
   );
   SourceRow copyWithCompanion(SourcesCompanion data) {
     return SourceRow(
@@ -264,6 +306,7 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
       lastCompleteScan: data.lastCompleteScan.present
           ? data.lastCompleteScan.value
           : this.lastCompleteScan,
+      awaySince: data.awaySince.present ? data.awaySince.value : this.awaySince,
     );
   }
 
@@ -274,14 +317,21 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
           ..write('kind: $kind, ')
           ..write('uriOrBookmark: $uriOrBookmark, ')
           ..write('displayName: $displayName, ')
-          ..write('lastCompleteScan: $lastCompleteScan')
+          ..write('lastCompleteScan: $lastCompleteScan, ')
+          ..write('awaySince: $awaySince')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, kind, uriOrBookmark, displayName, lastCompleteScan);
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    uriOrBookmark,
+    displayName,
+    lastCompleteScan,
+    awaySince,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -290,7 +340,8 @@ class SourceRow extends DataClass implements Insertable<SourceRow> {
           other.kind == this.kind &&
           other.uriOrBookmark == this.uriOrBookmark &&
           other.displayName == this.displayName &&
-          other.lastCompleteScan == this.lastCompleteScan);
+          other.lastCompleteScan == this.lastCompleteScan &&
+          other.awaySince == this.awaySince);
 }
 
 class SourcesCompanion extends UpdateCompanion<SourceRow> {
@@ -299,12 +350,14 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
   final Value<String> uriOrBookmark;
   final Value<String> displayName;
   final Value<int?> lastCompleteScan;
+  final Value<int?> awaySince;
   const SourcesCompanion({
     this.id = const Value.absent(),
     this.kind = const Value.absent(),
     this.uriOrBookmark = const Value.absent(),
     this.displayName = const Value.absent(),
     this.lastCompleteScan = const Value.absent(),
+    this.awaySince = const Value.absent(),
   });
   SourcesCompanion.insert({
     this.id = const Value.absent(),
@@ -312,6 +365,7 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
     required String uriOrBookmark,
     required String displayName,
     this.lastCompleteScan = const Value.absent(),
+    this.awaySince = const Value.absent(),
   }) : kind = Value(kind),
        uriOrBookmark = Value(uriOrBookmark),
        displayName = Value(displayName);
@@ -321,6 +375,7 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
     Expression<String>? uriOrBookmark,
     Expression<String>? displayName,
     Expression<int>? lastCompleteScan,
+    Expression<int>? awaySince,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -328,6 +383,7 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
       if (uriOrBookmark != null) 'uri_or_bookmark': uriOrBookmark,
       if (displayName != null) 'display_name': displayName,
       if (lastCompleteScan != null) 'last_complete_scan': lastCompleteScan,
+      if (awaySince != null) 'away_since': awaySince,
     });
   }
 
@@ -337,6 +393,7 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
     Value<String>? uriOrBookmark,
     Value<String>? displayName,
     Value<int?>? lastCompleteScan,
+    Value<int?>? awaySince,
   }) {
     return SourcesCompanion(
       id: id ?? this.id,
@@ -344,6 +401,7 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
       uriOrBookmark: uriOrBookmark ?? this.uriOrBookmark,
       displayName: displayName ?? this.displayName,
       lastCompleteScan: lastCompleteScan ?? this.lastCompleteScan,
+      awaySince: awaySince ?? this.awaySince,
     );
   }
 
@@ -365,6 +423,9 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
     if (lastCompleteScan.present) {
       map['last_complete_scan'] = Variable<int>(lastCompleteScan.value);
     }
+    if (awaySince.present) {
+      map['away_since'] = Variable<int>(awaySince.value);
+    }
     return map;
   }
 
@@ -375,7 +436,8 @@ class SourcesCompanion extends UpdateCompanion<SourceRow> {
           ..write('kind: $kind, ')
           ..write('uriOrBookmark: $uriOrBookmark, ')
           ..write('displayName: $displayName, ')
-          ..write('lastCompleteScan: $lastCompleteScan')
+          ..write('lastCompleteScan: $lastCompleteScan, ')
+          ..write('awaySince: $awaySince')
           ..write(')'))
         .toString();
   }
@@ -2510,6 +2572,7 @@ typedef $$SourcesTableCreateCompanionBuilder = SourcesCompanion Function({
   required String uriOrBookmark,
   required String displayName,
   Value<int?> lastCompleteScan,
+  Value<int?> awaySince,
 });
 typedef $$SourcesTableUpdateCompanionBuilder = SourcesCompanion Function({
   Value<int> id,
@@ -2517,6 +2580,7 @@ typedef $$SourcesTableUpdateCompanionBuilder = SourcesCompanion Function({
   Value<String> uriOrBookmark,
   Value<String> displayName,
   Value<int?> lastCompleteScan,
+  Value<int?> awaySince,
 });
 
 final class $$SourcesTableReferences
@@ -2574,6 +2638,11 @@ class $$SourcesTableFilterComposer
 
   ColumnFilters<int> get lastCompleteScan => $composableBuilder(
     column: $table.lastCompleteScan,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get awaySince => $composableBuilder(
+    column: $table.awaySince,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2636,6 +2705,11 @@ class $$SourcesTableOrderingComposer
     column: $table.lastCompleteScan,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get awaySince => $composableBuilder(
+    column: $table.awaySince,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SourcesTableAnnotationComposer
@@ -2667,6 +2741,9 @@ class $$SourcesTableAnnotationComposer
     column: $table.lastCompleteScan,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get awaySince =>
+      $composableBuilder(column: $table.awaySince, builder: (column) => column);
 
   Expression<T> tracksRefs<T extends Object>(
     Expression<T> Function($$TracksTableAnnotationComposer a) f,
@@ -2727,12 +2804,14 @@ class $$SourcesTableTableManager
                 Value<String> uriOrBookmark = const Value.absent(),
                 Value<String> displayName = const Value.absent(),
                 Value<int?> lastCompleteScan = const Value.absent(),
+                Value<int?> awaySince = const Value.absent(),
               }) => SourcesCompanion(
                 id: id,
                 kind: kind,
                 uriOrBookmark: uriOrBookmark,
                 displayName: displayName,
                 lastCompleteScan: lastCompleteScan,
+                awaySince: awaySince,
               ),
           createCompanionCallback:
               ({
@@ -2741,12 +2820,14 @@ class $$SourcesTableTableManager
                 required String uriOrBookmark,
                 required String displayName,
                 Value<int?> lastCompleteScan = const Value.absent(),
+                Value<int?> awaySince = const Value.absent(),
               }) => SourcesCompanion.insert(
                 id: id,
                 kind: kind,
                 uriOrBookmark: uriOrBookmark,
                 displayName: displayName,
                 lastCompleteScan: lastCompleteScan,
+                awaySince: awaySince,
               ),
           withReferenceMapper: (p0) => p0
               .map(

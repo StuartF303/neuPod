@@ -1101,7 +1101,14 @@ protocol AudioHostApi {
   /// gapless join and decode checksum tests compare. A capture already
   /// running is replaced. In a release build it is compiled out (iOS) or
   /// inert (Android) and throws (code `unavailable`).
-  func startPcmCapture(path: String, maxDurationMs: Int64) async throws
+  ///
+  /// [holdAtEnd] (iOS): at the end of the queue the engine is left running
+  /// until the capture stops, so the last buffers reach the file; `ended`
+  /// is reported before the engine stops. False: a capture kept only for
+  /// its dropouts, with the engine's normal end path (stopped, session
+  /// deactivated, then `ended`), for a play timed by the clock. Android
+  /// ignores it.
+  func startPcmCapture(path: String, maxDurationMs: Int64, holdAtEnd: Bool) async throws
   /// Ends the capture and describes the file; null if none was running.
   func stopPcmCapture() async throws -> PcmCapture?
   /// Test hooks, debug builds only (iOS); returns what was done. [action]:
@@ -1475,15 +1482,23 @@ class AudioHostApiSetup {
     /// gapless join and decode checksum tests compare. A capture already
     /// running is replaced. In a release build it is compiled out (iOS) or
     /// inert (Android) and throws (code `unavailable`).
+    ///
+    /// [holdAtEnd] (iOS): at the end of the queue the engine is left running
+    /// until the capture stops, so the last buffers reach the file; `ended`
+    /// is reported before the engine stops. False: a capture kept only for
+    /// its dropouts, with the engine's normal end path (stopped, session
+    /// deactivated, then `ended`), for a play timed by the clock. Android
+    /// ignores it.
     let startPcmCaptureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.startPcmCapture\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       startPcmCaptureChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
         let pathArg = args[0] as! String
         let maxDurationMsArg = args[1] as! Int64
+        let holdAtEndArg = args[2] as! Bool
         Task { @MainActor in
           do {
-            try await api.startPcmCapture(path: pathArg, maxDurationMs: maxDurationMsArg)
+            try await api.startPcmCapture(path: pathArg, maxDurationMs: maxDurationMsArg, holdAtEnd: holdAtEndArg)
             reply(wrapResult(nil))
           } catch {
             reply(wrapError(error))

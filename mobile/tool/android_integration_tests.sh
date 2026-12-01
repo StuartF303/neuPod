@@ -53,6 +53,10 @@ system_log() {
   echo "::endgroup::"
 }
 
+# The per-app Java heap the device gives (run 46734082322's OutOfMemoryError reported a 16 MiB growth limit), for the
+# record: Media3's read-ahead lives there (PlaybackService.TARGET_BUFFER_BYTES).
+echo "java heap: growth limit $(dadb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'), max $(dadb shell getprop dalvik.vm.heapsize | tr -d '\r')" || true
+
 per_file_timeout="${PER_FILE_TIMEOUT:-8m}"
 for file in "${files[@]}"; do
   if [ "$file" = integration_test/folder_access_test.dart ]; then

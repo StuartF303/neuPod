@@ -1208,8 +1208,15 @@ interface AudioHostApi {
    * gapless join and decode checksum tests compare. A capture already
    * running is replaced. In a release build it is compiled out (iOS) or
    * inert (Android) and throws (code `unavailable`).
+   *
+   * [holdAtEnd] (iOS): at the end of the queue the engine is left running
+   * until the capture stops, so the last buffers reach the file; `ended`
+   * is reported before the engine stops. False: a capture kept only for
+   * its dropouts, with the engine's normal end path (stopped, session
+   * deactivated, then `ended`), for a play timed by the clock. Android
+   * ignores it.
    */
-  suspend fun startPcmCapture(path: String, maxDurationMs: Long)
+  suspend fun startPcmCapture(path: String, maxDurationMs: Long, holdAtEnd: Boolean)
   /** Ends the capture and describes the file; null if none was running. */
   suspend fun stopPcmCapture(): PcmCapture?
   /**
@@ -1581,9 +1588,10 @@ interface AudioHostApi {
             val args = message as List<Any?>
             val pathArg = args[0] as String
             val maxDurationMsArg = args[1] as Long
+            val holdAtEndArg = args[2] as Boolean
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.startPcmCapture(pathArg, maxDurationMsArg)
+                api.startPcmCapture(pathArg, maxDurationMsArg, holdAtEndArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)

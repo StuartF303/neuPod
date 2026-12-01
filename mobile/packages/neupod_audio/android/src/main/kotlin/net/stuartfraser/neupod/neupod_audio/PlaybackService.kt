@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
@@ -58,6 +59,8 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             // The skip-back rule: previous restarts the track from 4.0 s (SKIP_BACK_MAX_PREVIOUS_MS).
             .setMaxSeekToPreviousPositionMs(SKIP_BACK_MAX_PREVIOUS_MS)
+            // The read-ahead, in the Java heap: TARGET_BUFFER_BYTES, not Media3's 12.5 MiB.
+            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(TARGET_BUFFER_BYTES).build())
             .build()
         // The engine: the firmware's queue rules, the modes and the counters (NeupodPlayer.kt).
         val neupod = NeupodPlayer(player, EndedQueueMarker(getSharedPreferences(EndedQueueMarker.PREFS, MODE_PRIVATE)))
@@ -122,14 +125,19 @@ class PlaybackService : MediaSessionService() {
         /**
          * Other apps' controllers (the system UI, Bluetooth, Android Auto) may play, pause, seek,
          * skip and set repeat, but not edit the queue or shuffle it: the queue is the app's, and
-         * shuffle is a Dart rule (the engine reports shuffle off).
+         * shuffle is a Dart rule (the engine reports shuffle off). No controller, this app's
+         * included, may change the speed, the pitch or the player's volume (that would process
+         * the samples) or set the device volume through the session (the system volume is the
+         * system's): NeupodPlayer.NO_PROCESSING_COMMANDS.
          */
         override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.ConnectionResult> {
             val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-            val commands = base.availablePlayerCommands.buildUpon().remove(Player.COMMAND_SET_SHUFFLE_MODE)
+            val commands = base.availablePlayerCommands.buildUpon()
+                .remove(Player.COMMAND_SET_SHUFFLE_MODE)
+                .removeAll(*NeupodPlayer.NO_PROCESSING_COMMANDS)
             if (controller.packageName != packageName) {
                 commands.removeAll(Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SET_MEDIA_ITEM)
             }
@@ -172,6 +180,18 @@ class PlaybackService : MediaSessionService() {
          * restarts, never wrapping, whatever the repeat mode).
          */
         const val SKIP_BACK_MAX_PREVIOUS_MS = 3999L
+
+        /**
+         * How much of the files ahead Media3 holds, in byte arrays on the Java heap. Its default for
+         * audio is at least 12.5 MiB (`DefaultLoadControl.DEFAULT_MIN_BUFFER_SIZE`), reached by any
+         * file of 2 Mbit/s or more within its 50 s local read-ahead (24-bit WAV and FLAC, every
+         * hi-res file). CI's API 29 emulator gives the app a 16 MiB heap, which that read-ahead
+         * alone nearly fills: run 46734082322 died of OutOfMemoryError on the playback thread at a
+         * 192 kHz FLAC, after the loader had already run out at a 24-bit WAV. The files are local, so read-ahead buys nothing but cover for
+         * a slow read: 4 MiB is 5 s of 24/192 FLAC, 1.4 s of 32-bit 384 kHz WAV, and Media3 still
+         * loads at least 1 s whatever the size (local playback puts time first).
+         */
+        const val TARGET_BUFFER_BYTES = 4 * 1024 * 1024
 
         /** The running service (one per process), for the plugin; null when there is none. */
         @Volatile

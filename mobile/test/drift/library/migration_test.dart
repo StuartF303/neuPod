@@ -92,6 +92,20 @@ void main() {
     await db.close();
   });
 
+  test('6 to 7: sources keep their rows and their complete-scan mark, and '
+      'are not known to be away', () async {
+    final schema = await verifier.schemaAt(6);
+    final before = _fillEveryTable(schema.rawDatabase, 6);
+    final db = LibraryDatabase(schema.newConnection());
+    await verifier.migrateAndValidate(db, 7);
+    final source = (await db.select(db.sources).get()).single;
+    expect(source.uriOrBookmark, before['sources']!['uri_or_bookmark']);
+    expect(source.lastCompleteScan, before['sources']!['last_complete_scan']);
+    expect(source.awaySince, isNull);
+    expect(await db.select(db.tracks).get(), hasLength(1));
+    await db.close();
+  });
+
   test('1 to 2: tracks keep their rows and get no firmware text until a '
       'rescan', () async {
     final schema = await verifier.schemaAt(1);

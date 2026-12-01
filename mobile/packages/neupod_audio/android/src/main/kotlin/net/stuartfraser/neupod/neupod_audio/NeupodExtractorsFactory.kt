@@ -15,8 +15,9 @@ import androidx.media3.extractor.ogg.OggExtractor
  * The extractors [PlaybackService]'s media sources use: Media3's defaults, with two wrapped so
  * that lossy tracks start and end where the file declares (decision 0014, gapless):
  * - Ogg in [OggGaplessExtractor]: Vorbis and Opus end at their last granule;
- * - MP3 in [Mp3GaplessExtractor]: the LAME header's delay and padding, as Android's MP3 decoders
- *   (which remove their own 529-sample delay) need them.
+ * - MP3 in [Mp3GaplessExtractor]: the LAME header's own delay and padding attached to the Format,
+ *   which the renderer gives the sink when the MP3 decoder removes its own 529-sample delay
+ *   ([Mp3Decoders], decision 0018).
  */
 @OptIn(UnstableApi::class)
 class NeupodExtractorsFactory : ExtractorsFactory {

@@ -35,6 +35,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
+import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
+
 const _timeout = Duration(seconds: 30);
 const _fixtures = 'integration_test/assets/audio';
 
@@ -467,8 +469,8 @@ void main() {
       return double.parse(seconds!.group(1)!);
     }
 
-    /// Plays [names] to the end, timed from the first playing state.
-    Future<List<(Duration, EngineEvent)>> playToEnd(
+    /// Plays [names] to the end once, timed from the first playing state.
+    Future<List<(Duration, EngineEvent)>> playOnce(
       String q,
       List<String> names,
     ) async {
@@ -505,23 +507,86 @@ void main() {
       }
     }
 
+    /// Plays [names] to the end, timed from the first playing state, under
+    /// a PCM capture kept only for its dropouts (it does not hold the
+    /// engine at the end: the end path is the one without a capture). A
+    /// play the output dropped out of (an audio overload: one skipped 93 ms
+    /// cycle ends it that much early, and the 900 ms lower bound allows one)
+    /// is not measured, and is set up again, at most three times
+    /// (untilUndisturbed, support/engine_driver.dart). [everyAttempt]
+    /// checks what does not depend on the clock, on every attempt.
+    ///
+    /// The interruption cases above run without a capture. Their lower
+    /// bounds are the rest of the track less 150 ms ([_earlyByMs]); at the
+    /// default IO buffer a skipped cycle is about 11 to 16 ms, so it takes
+    /// ten or more overloads inside one short play to fail them, and the
+    /// upper bounds are a second and more over. A capture would also change
+    /// what they test: it cannot follow the engine a media services reset
+    /// replaces, and its render notify and tap would sit on the engine the
+    /// other cases stop and restart under the node.
+    Future<List<(Duration, EngineEvent)>> playToEnd(
+      String q,
+      List<String> names, {
+      required void Function(List<(Duration, EngineEvent)> events) everyAttempt,
+    }) => untilUndisturbed(q, () async {
+      final (events, cap) = await underCapture(
+        audio,
+        '${Directory.systemTemp.path}/neupod_interrupt_it/$q.wav',
+        () => playOnce(q, names),
+        max: const Duration(seconds: 5),
+      );
+      everyAttempt(events);
+      return (events, cap);
+    }, reset: audio.clear);
+
     testWidgets('a natural end is still an end, on time', (tester) async {
       const name = 'vorbis_44k_st.ogg';
-      final events = await playToEnd('big-buffer-end', [name]);
+      final events = await playToEnd(
+        'big-buffer-end',
+        [name],
+        everyAttempt: (events) {
+          final playing = events.firstWhere((t) => t.$2.isPlaying);
+          final ended = events.firstWhere(
+            (t) => t.$2.status == EngineStatus.ended,
+          );
+          expect(ended.$2.positionMs, durationMs(name));
+          expect(ended.$2.errorMessage, isNull);
+          expect(ended.$2.startCount, playing.$2.startCount);
+        },
+      );
       final playing = events.firstWhere((t) => t.$2.isPlaying);
       final ended = events.firstWhere((t) => t.$2.status == EngineStatus.ended);
       final took = (ended.$1 - playing.$1).inMilliseconds;
       debugPrint('93 ms buffer: played 1000 ms in $took ms');
       expect(took, inInclusiveRange(900, 1600));
-      expect(ended.$2.positionMs, durationMs(name));
-      expect(ended.$2.errorMessage, isNull);
-      expect(ended.$2.startCount, playing.$2.startCount);
     });
 
     testWidgets('a gapless join is still a join, on time', (tester) async {
       const a = 'gapless_vorbis_a.ogg';
       const b = 'gapless_vorbis_b.ogg';
-      final events = await playToEnd('big-buffer-join', [a, b]);
+      final events = await playToEnd(
+        'big-buffer-join',
+        [a, b],
+        everyAttempt: (events) {
+          final playing = events.firstWhere((t) => t.$2.isPlaying);
+          final joined = events.firstWhere((t) => t.$2.index == 1);
+          final ended = events.firstWhere(
+            (t) => t.$2.status == EngineStatus.ended,
+          );
+          // A join, not a reload: B counted once, the queue never left
+          // ready.
+          expect(joined.$2.startCount, playing.$2.startCount + 1);
+          for (final (_, e) in events.skipWhile((t) => !t.$2.isPlaying)) {
+            expect(
+              e.status == EngineStatus.ready || e.status == EngineStatus.ended,
+              isTrue,
+              reason: '$e',
+            );
+          }
+          expect(ended.$2.index, 1);
+          expect(ended.$2.positionMs, durationMs(b));
+        },
+      );
       final playing = events.firstWhere((t) => t.$2.isPlaying);
       final joined = events.firstWhere((t) => t.$2.index == 1);
       final ended = events.firstWhere((t) => t.$2.status == EngineStatus.ended);
@@ -530,17 +595,6 @@ void main() {
       debugPrint('93 ms buffer: join at $join ms (748), end at $total ms');
       expect(join, inInclusiveRange(650, 1250));
       expect(total, inInclusiveRange(1400, 2100));
-      // A join, not a reload: B counted once, the queue never left ready.
-      expect(joined.$2.startCount, playing.$2.startCount + 1);
-      for (final (_, e) in events.skipWhile((t) => !t.$2.isPlaying)) {
-        expect(
-          e.status == EngineStatus.ready || e.status == EngineStatus.ended,
-          isTrue,
-          reason: '$e',
-        );
-      }
-      expect(ended.$2.index, 1);
-      expect(ended.$2.positionMs, durationMs(b));
     });
   });
 }

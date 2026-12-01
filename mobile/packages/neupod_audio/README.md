@@ -74,9 +74,15 @@ Android's session keeps the available commands it is told in `onAvailableCommand
 each listener in a proxy that gives the engine's own set (Next on the last entry included). The proxy finds that
 method by its parameter type, and `consumer-rules.pro` keeps its name in release builds.
 
+No controller is offered speed and pitch, the player's volume, or setting the device volume
+(`NeupodPlayer.NO_PROCESSING_COMMANDS`): the engine leaves them out of its set, the session's `onConnectAsync` takes
+them from every controller, and the engine's speed, pitch and volume setters do nothing. The volume keys still work:
+the session plays locally, so the platform adjusts the system's stream (owner decision 10).
+
 Tested in `playback_contract_test.dart` (both engines: the app's Next, the reason and `endedQueueId`),
 `playback_android_engine_test.dart` (a media key's Next and Stop, a controller's Next and stop, Next after Stop mid-queue
-and on the last entry) and `playback_ios_engine_test.dart` (the remote command's Next). The process dying is covered
+and on the last entry, the removal of the current entry after Next at the end, and a controller's and the platform
+session's speed and volume refused) and `playback_ios_engine_test.dart` (the remote command's Next). The process dying is covered
 by the queue controller's unit tests and `EndedQueueTest` (the marker read back from the same preferences), not by an
 integration test that kills the process.
 
@@ -99,7 +105,7 @@ calls the engine directly.
 | Unplayable entries | the firmware's rule, `skipsUnplayable: true`; an entry Media3 failed to load ahead is reached at the current one's end; the lap count resets when sound starts, not on READY |
 | `output` | route: `getAudioDevicesForAttributes` on API 33+, inferred on 29-32 (newest external output, hearing aid before A2DP); rate and depth: the AudioTrack's |
 | Audio sink | float output on: 24-bit FLAC and ALAC reach the AudioTrack whole |
-| Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's head and tail before playing (the header pages and the first audio page; the last pages, from up to 1 MB before the end) and sets the Format's end padding (and, for Vorbis, a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` gives the sink the LAME header's own delay and padding, because Android's MP3 decoders remove their 529-sample decoder delay themselves and Media3 assumes they do not. AAC: Media3's iTunSMPB handling as it is |
+| Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's head and tail before playing (the header pages and the first audio page; the last pages, from up to 1 MB before the end) and sets the Format's end padding (and, for Vorbis, a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` attaches the LAME header's own delay and padding to the Format, and the renderer (`Mp3AwareAudioRenderer`) gives them to the sink when the decoder is `c2.android.mp3.decoder` or `OMX.google.mp3.decoder`, which remove their 529-sample decoder delay themselves (Media3 assumes a decoder does not); those two are preferred for MP3, and any other decoder gets Mp3Extractor's values (decision 0018). AAC: Media3's iTunSMPB handling as it is |
 | PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM, with the delay and padding the Format declares dropped by Media3's trimming rules (`DirectTrim`), as the sink drops them. `dropouts` is always empty: the capture is taken before the AudioTrack, where an underrun takes nothing out |
 
 Known limits:
@@ -112,9 +118,10 @@ Known limits:
   removed; the alignment window peaked at a false lag of -2 with correlation 0.93), Vorbis and Opus kept their end padding (44608 and 48648 frames for
   44100 and 48000), and the Vorbis join landed 355 frames late. With it, all four lossy formats decode to the source's
   exact length at lag 0, and every gapless join is at frame offset 0.
-- MP3 assumes the decoder removes its own 529-sample delay, as `c2.android.mp3.decoder` and `OMX.google.mp3.decoder`
-  do (the framework's contract; a debug build logs the decoder chosen). A phone whose MP3 decoder does not would play
-  529 frames late. Left as Mp3Extractor gives them, and so still 529 frames off on these decoders: MP3s whose gapless
+- MP3 is corrected only on `c2.android.mp3.decoder` and `OMX.google.mp3.decoder` (decision 0018; a debug build logs
+  the decoder chosen). On a phone without them, MP3 plays with Mp3Extractor's values: right for a decoder that keeps
+  its 529-sample delay, 529 frames off for one that strips it. Left as Mp3Extractor gives them, and so still 529
+  frames off on the software decoder: MP3s whose gapless
   values come from an iTunSMPB comment, a VBRI header, or a Xing header from another encoder than LAME or FFmpeg; and
   a file with junk before its first frame (the LAME header is looked for right after the ID3 tag).
 - Opus seeks (measured on the API 29 emulator, not yet fixed or covered by a test): Media3's Ogg seek turns the
@@ -171,12 +178,16 @@ do.
      holding the engine's lock, and `playerTime(forNodeTime:)` takes that lock.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
+     A capture started with `holdAtEnd: false` (kept only for its dropouts, under a play timed by the clock) does not
+     hold the engine: the end of the queue stops it and deactivates the session before `ended`, as without a capture.
+     Android ignores the flag.
    - Only into the app's temporary folder; any other path is refused.
    - Dropouts (`PcmCapture.dropouts`): a render notify on the output unit compares each cycle's sample time with the
-     end of the one before. A break is an overload that skipped a cycle (the simulator logs `IOWorkLoop: skipping
-     cycle due to overload`); the player's timeline moves on through it, so the tap holds silence where that stretch
-     should be. Placed in the file by host time. The unit's running state is watched, so a stop and start (a
-     reconnect for another format) is not a break.
+     end of the one before. A jump forward is an overload that skipped a cycle (the simulator logs `IOWorkLoop:
+     skipping cycle due to overload`); the player's timeline moves on through it, so the tap holds silence where that
+     stretch should be. Placed in the file by host time, at the end of the cycle before it. The unit's running state
+     is watched, so a stop and start (a reconnect for another format) is not a break, and a jump back (the output's
+     time starting again) is taken as a restart, not a dropout.
    - A second debug hook, `debugEngine(action)` (iOS only): `configurationChange` stops the engine under the node
      as a route or hardware-format change does, then posts the configuration change once the node's completions
      have reached the main thread; `stopOnly` stops it with no notification; `earlyCompletion` delivers the current

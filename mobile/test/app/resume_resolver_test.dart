@@ -33,7 +33,16 @@ class _View implements LibraryView {
 }
 
 class _Files implements TrackFiles {
-  _Files(this.files, {this.complete = true, this.roots = const []});
+  _Files(
+    this.files, {
+    this.complete = true,
+    this.roots = const [],
+    this.elsewhere = const {},
+  });
+
+  /// Saved files found again by where they were, by path.
+  final Map<String, MovedFile> elsewhere;
+  final movedCalls = <List<ResumeWhere>>[];
 
   /// The roots of the sources listed in full.
   final List<String> roots;
@@ -59,7 +68,21 @@ class _Files implements TrackFiles {
 
   @override
   Future<int> sizeOf(String trackId) async => 0;
+
+  @override
+  Future<ResumePlaces> placesOf(List<String> trackIds) async =>
+      ResumePlaces(const [], [for (final _ in trackIds) null]);
+
+  @override
+  Future<List<MovedFile>> moved(List<ResumeWhere> files) async {
+    movedCalls.add(files);
+    return [for (final f in files) elsewhere[f.path] ?? MovedFile.none];
+  }
 }
+
+const _old = ResumeFolder('old', 'local_folder', 'Music');
+
+ResumeWhere _at(String path) => ResumeWhere(_old, path, 0, const [_old]);
 
 Song _song(String id, String uri, {String? reason}) => Song(
   id: id,
@@ -71,9 +94,14 @@ Song _song(String id, String uri, {String? reason}) => Song(
   unplayableReason: reason,
 );
 
-ProviderContainer _container(LibraryView? view, _Files files) {
+ProviderContainer _container(
+  LibraryView? view,
+  _Files files, {
+  bool settled = false,
+}) {
   final c = ProviderContainer.test(
     overrides: [
+      resumeScanSettledProvider.overrideWith((ref) => settled),
       libraryViewProvider.overrideWith(
         (ref) async => view ?? (throw StateError('no library')),
       ),
@@ -174,5 +202,83 @@ void main() {
     final now = (await c.read(resumeResolverProvider)(_entries))!;
     expect(now[1], isNull, reason: 'b.flac lies under a listed root');
     expect(now[2]!.known, isFalse, reason: 'c.flac does not');
+  });
+
+  test('a file not found by URI is looked for by where it was, in one '
+      'lookup: found, it is the saved file under its new URI; known gone, '
+      'it is gone even where the URI rule would not know; not found this '
+      'way, the URI rule decides; with no place kept, as before', () async {
+    final view = _View([
+      _song('21', 'file:///new/a.flac'),
+      _song('22', 'file:///new/b.flac'),
+    ]);
+    final files = _Files(
+      {'file:///new/b.flac': (id: '22', size: 2)},
+      complete: false, // the URI rule alone would say "not known yet"
+      elsewhere: {
+        'a.flac': const MovedFile.found((id: '21', size: 7)),
+        'c.flac': MovedFile.gone,
+        'e.flac': MovedFile.none,
+      },
+    );
+    final c = _container(view, files);
+    final found = (await c.read(resumeResolverProvider)([
+      ResumeEntry('1', 'file:///old/a.flac', _at('a.flac')),
+      const ResumeEntry('2', 'file:///new/b.flac'),
+      ResumeEntry('3', 'file:///old/c.flac', _at('c.flac')),
+      const ResumeEntry('4', 'file:///old/d.flac'),
+      ResumeEntry('5', 'file:///old/e.flac', _at('e.flac')),
+    ]))!;
+    expect(found[0]!.item.uri, 'file:///new/a.flac');
+    expect(found[0]!.size, 7);
+    expect(found[0]!.savedAs, 'file:///old/a.flac');
+    expect(found[1]!.savedAs, isNull, reason: 'found by its own URI');
+    expect(found[2], isNull, reason: 'its folder, listed in full, lacks it');
+    expect(found[3]!.known, isFalse, reason: 'no place kept: the URI rule');
+    expect(found[4]!.known, isFalse, reason: 'none: the URI rule');
+    expect(files.movedCalls, hasLength(1));
+    expect(
+      [for (final f in files.movedCalls.single) f.path],
+      ['a.flac', 'c.flac', 'e.flac'],
+    );
+  });
+
+  test('a song that may still turn up where it was: no answer at all, so '
+      'the whole record is kept until a folder is listed in full', () async {
+    final view = _View([_song('22', 'file:///new/b.flac')]);
+    final c = _container(
+      view,
+      _Files(
+        {'file:///new/b.flac': (id: '22', size: 2)},
+        elsewhere: {'a.flac': MovedFile.pending},
+      ),
+    );
+    expect(
+      await c.read(resumeResolverProvider)([
+        ResumeEntry('1', 'file:///old/a.flac', _at('a.flac')),
+        const ResumeEntry('2', 'file:///new/b.flac'),
+      ]),
+      isNull,
+    );
+  });
+
+  test('once a scan has run to its end, a song still pending is not '
+      'waited for: the URI rule decides it', () async {
+    final view = _View([_song('22', 'file:///new/b.flac')]);
+    final c = _container(
+      view,
+      _Files(
+        {'file:///new/b.flac': (id: '22', size: 2)},
+        complete: false,
+        elsewhere: {'a.flac': MovedFile.pending},
+      ),
+      settled: true,
+    );
+    final found = (await c.read(resumeResolverProvider)([
+      ResumeEntry('1', 'file:///old/a.flac', _at('a.flac')),
+      const ResumeEntry('2', 'file:///new/b.flac'),
+    ]))!;
+    expect(found[0]!.known, isFalse, reason: 'not known yet: left out');
+    expect(found[1]!.item.id, '22');
   });
 }

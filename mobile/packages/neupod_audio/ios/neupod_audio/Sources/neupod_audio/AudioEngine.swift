@@ -1118,7 +1118,9 @@ final class AudioEngine {
         // tap delivers its buffers a little after they are rendered and
         // stopping the engine now would lose the last of them. The capture
         // stops it once it has drained (stopPcmCapture, stopEngineIfEnded).
-        if recorder != nil {
+        // A capture kept only for its dropouts (holdAtEnd false) takes the
+        // normal end path, so a test times the real stop.
+        if recorder?.holdAtEnd == true {
           notify()
           return
         }

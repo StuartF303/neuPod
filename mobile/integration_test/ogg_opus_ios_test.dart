@@ -8,6 +8,11 @@
 // file failing as unplayable. Fixtures and their expected values:
 // integration_test/assets/audio (README.md, manifest.json).
 //
+// The timed plays run under the engine's PCM capture, read for its dropouts:
+// a play the output dropped out of (an audio overload, which ends it early
+// by the clock; see untilUndisturbed in support/engine_driver.dart) is not
+// measured, and the case is set up again, at most three times.
+//
 // The playback tests are iOS only: Android plays Ogg through Media3, which
 // its own engine work checks. The unreadable-file test runs on both.
 
@@ -20,6 +25,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod_audio/neupod_audio.dart';
+
+import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
 
 const _timeout = Duration(seconds: 30);
 const _fixtures = 'integration_test/assets/audio';
@@ -135,8 +142,31 @@ void main() {
     await audio.clear();
   });
 
+  /// Where a timed play's capture goes (read only for its dropouts).
+  final capturePath = '${Directory.systemTemp.path}/neupod_ogg_it/timed.wav';
+
+  /// Runs [play] (a timed play, from setting the queue to its end) under a
+  /// capture kept only for its dropouts (the engine ends as it would
+  /// without one), and returns what it measured once a play had no
+  /// dropout. [everyAttempt] checks what does not depend on the clock, on
+  /// every attempt, disturbed or not.
+  Future<T> undisturbed<T>(
+    String what,
+    Future<T> Function() play, {
+    void Function(T measured)? everyAttempt,
+  }) => untilUndisturbed(what, () async {
+    final (measured, cap) = await underCapture(
+      audio,
+      capturePath,
+      play,
+      max: const Duration(seconds: 5),
+    );
+    everyAttempt?.call(measured);
+    return (measured, cap);
+  }, reset: audio.clear);
+
   /// Plays [names] as one queue from the top and returns the events, timed.
-  Future<List<(Duration, EngineEvent)>> playToEnd(
+  Future<List<(Duration, EngineEvent)>> playOnce(
     String q,
     List<String> names,
   ) async {
@@ -155,6 +185,14 @@ void main() {
     await rec.stop();
     return rec.events;
   }
+
+  /// [playOnce], set up again if the output dropped out; [everyAttempt]
+  /// as in [undisturbed].
+  Future<List<(Duration, EngineEvent)>> playToEnd(
+    String q,
+    List<String> names, {
+    void Function(List<(Duration, EngineEvent)> events)? everyAttempt,
+  }) => undisturbed(q, () => playOnce(q, names), everyAttempt: everyAttempt);
 
   /// When the engine first reported [test] true.
   Duration firstAt(
@@ -179,19 +217,24 @@ void main() {
   testWidgets('Ogg Vorbis: format, exact length, ends on time', (tester) async {
     const name = 'vorbis_44k_st.ogg';
     const q = 'ogg-vorbis';
-    final events = await playToEnd(q, [name]);
-    final playing = events.firstWhere((t) => t.$2.isPlaying).$2;
-    expectFormat(playing, codec: 'vorbis', rate: 44100, channels: 2);
-    // 44100 frames: exactly 1000 ms. A decoder that kept the codec's
-    // padding, or lost the last block, would be off by milliseconds.
-    expect(playing.durationMs, durationMs(name));
-    expect(playing.durationMs, 1000);
+    final events = await playToEnd(
+      q,
+      [name],
+      everyAttempt: (events) {
+        final playing = events.firstWhere((t) => t.$2.isPlaying).$2;
+        expectFormat(playing, codec: 'vorbis', rate: 44100, channels: 2);
+        // 44100 frames: exactly 1000 ms. A decoder that kept the codec's
+        // padding, or lost the last block, would be off by milliseconds.
+        expect(playing.durationMs, durationMs(name));
+        expect(playing.durationMs, 1000);
+        final ended = events.last.$2;
+        expect(ended.errorMessage, isNull);
+        expect(ended.positionMs, 1000);
+      },
+    );
 
     final start = firstAt(events, (e) => e.isPlaying);
     final end = firstAt(events, (e) => e.status == EngineStatus.ended);
-    final ended = events.last.$2;
-    expect(ended.errorMessage, isNull);
-    expect(ended.positionMs, 1000);
     final took = (end - start).inMilliseconds;
     debugPrint('vorbis: played 1000 ms in $took ms');
     expect(took, inInclusiveRange(900, 1600));
@@ -201,45 +244,52 @@ void main() {
       'ends on time', (tester) async {
     const name = 'opus_48k_st.opus';
     const q = 'ogg-opus';
-    final events = await playToEnd(q, [name]);
-    final playing = events.firstWhere((t) => t.$2.isPlaying).$2;
-    expectFormat(playing, codec: 'opus', rate: 48000, channels: 2);
-    // 48000 frames once the 312-frame pre-skip and the end padding are
-    // trimmed: 1000 ms, not 1006.
-    expect(playing.durationMs, durationMs(name));
-    expect(playing.durationMs, 1000);
+    final events = await playToEnd(
+      q,
+      [name],
+      everyAttempt: (events) {
+        final playing = events.firstWhere((t) => t.$2.isPlaying).$2;
+        expectFormat(playing, codec: 'opus', rate: 48000, channels: 2);
+        // 48000 frames once the 312-frame pre-skip and the end padding are
+        // trimmed: 1000 ms, not 1006.
+        expect(playing.durationMs, durationMs(name));
+        expect(playing.durationMs, 1000);
+        expect(events.last.$2.errorMessage, isNull);
+        expect(events.last.$2.positionMs, 1000);
+      },
+    );
 
     final start = firstAt(events, (e) => e.isPlaying);
     final end = firstAt(events, (e) => e.status == EngineStatus.ended);
     final took = (end - start).inMilliseconds;
     debugPrint('opus: played 1000 ms in $took ms');
     expect(took, inInclusiveRange(900, 1600));
-    expect(events.last.$2.errorMessage, isNull);
-    expect(events.last.$2.positionMs, 1000);
   }, skip: _notIos);
 
   testWidgets('a seek in an Opus file plays the rest and ends on time', (
     tester,
   ) async {
     const q = 'ogg-seek';
-    await audio.setQueue(q, [
-      EngineItem(id: '$q:0', uri: await fixture('opus_48k_st.opus')),
-    ]);
-    await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
-    await audio.seekTo(600);
-    final seeked = await reaches(
-      q,
-      (e) => e.positionMs == 600,
-      reason: 'seeked',
-    );
-    expect(seeked.errorMessage, isNull);
-    final rec = record(q);
-    await audio.play();
-    await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'ended');
-    await rec.stop();
+    final uri = await fixture('opus_48k_st.opus');
+    final events = await undisturbed(q, () async {
+      await audio.setQueue(q, [EngineItem(id: '$q:0', uri: uri)]);
+      await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
+      await audio.seekTo(600);
+      final seeked = await reaches(
+        q,
+        (e) => e.positionMs == 600,
+        reason: 'seeked',
+      );
+      expect(seeked.errorMessage, isNull);
+      final rec = record(q);
+      await audio.play();
+      await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'ended');
+      await rec.stop();
+      return rec.events;
+    });
     final took =
-        (firstAt(rec.events, (e) => e.status == EngineStatus.ended) -
-                firstAt(rec.events, (e) => e.isPlaying))
+        (firstAt(events, (e) => e.status == EngineStatus.ended) -
+                firstAt(events, (e) => e.isPlaying))
             .inMilliseconds;
     debugPrint('opus from 600 ms: played the last 400 ms in $took ms');
     expect(took, inInclusiveRange(300, 1000));
@@ -253,35 +303,44 @@ void main() {
     // The engine's own PCM capture (debug builds, decision 0014) measures
     // the join to the frame; the events show B starts without the queue
     // ever leaving ready, and the wall clock that it is on time.
-    await audio.startPcmCapture(
-      '${Directory.systemTemp.path}/neupod_ogg_it/join.wav',
-      maxDuration: const Duration(seconds: 3),
-    );
-    final events = await playToEnd(q, [a, b]);
-    final capture = await audio.stopPcmCapture();
+    // A play the output dropped out of is played again (see above). This
+    // capture holds the engine at the end (holdAtEnd), as it always has:
+    // the file must hold all of B, so `ended` comes before the engine stops
+    // and the end time below does not include the stop.
+    final (:events, :capture) = await untilUndisturbed(q, () async {
+      final (events, capture) = await underCapture(
+        audio,
+        '${Directory.systemTemp.path}/neupod_ogg_it/join.wav',
+        () => playOnce(q, [a, b]),
+        max: const Duration(seconds: 3),
+        holdAtEnd: true,
+      );
+      // What does not depend on the clock, on every attempt.
+      final first = events.firstWhere((t) => t.$2.isPlaying).$2;
+      expectFormat(first, codec: 'vorbis', rate: 44100, channels: 2);
+      expect(first.index, 0);
+      expect(first.durationMs, durationMs(a)); // 32989 frames: 748 ms
 
-    final first = events.firstWhere((t) => t.$2.isPlaying).$2;
-    expectFormat(first, codec: 'vorbis', rate: 44100, channels: 2);
-    expect(first.index, 0);
-    expect(first.durationMs, durationMs(a)); // 32989 frames: 748 ms
-
-    // Once playing, every event until the end is ready (or the final
-    // ended): no load, no error, at the join.
-    final start = events.indexWhere((t) => t.$2.isPlaying);
-    final run = events.sublist(start).map((t) => t.$2).toList();
-    expect(
-      run.every(
-        (e) =>
-            e.errorMessage == null &&
-            (e.status == EngineStatus.ready || e.status == EngineStatus.ended),
-      ),
-      isTrue,
-      reason: 'a gapless join never reloads: ${run.map((e) => e.status)}',
-    );
-    final second = run.firstWhere((e) => e.index == 1);
-    expect(second.durationMs, durationMs(b)); // 33161 frames: 751 ms
-    expect(second.startCount, first.startCount + 1);
-    expect(second.format?.codec, 'vorbis');
+      // Once playing, every event until the end is ready (or the final
+      // ended): no load, no error, at the join.
+      final start = events.indexWhere((t) => t.$2.isPlaying);
+      final run = events.sublist(start).map((t) => t.$2).toList();
+      expect(
+        run.every(
+          (e) =>
+              e.errorMessage == null &&
+              (e.status == EngineStatus.ready ||
+                  e.status == EngineStatus.ended),
+        ),
+        isTrue,
+        reason: 'a gapless join never reloads: ${run.map((e) => e.status)}',
+      );
+      final second = run.firstWhere((e) => e.index == 1);
+      expect(second.durationMs, durationMs(b)); // 33161 frames: 751 ms
+      expect(second.startCount, first.startCount + 1);
+      expect(second.format?.codec, 'vorbis');
+      return ((events: events, capture: capture), capture);
+    }, reset: audio.clear);
 
     final playedAt = firstAt(events, (e) => e.isPlaying);
     final joinAt = firstAt(events, (e) => e.index == 1);
@@ -295,8 +354,8 @@ void main() {
     expect(total, inInclusiveRange(1400, 2100));
 
     // 66150 frames in all, B's first exactly 32989 after A's.
-    expect(capture, isNotNull, reason: 'the iOS engine wrote no capture');
-    final marks = {for (final m in capture!.marks) m.itemId: m.frame};
+    // (underCapture fails the test if the iOS engine wrote no capture.)
+    final marks = {for (final m in capture.marks) m.itemId: m.frame};
     expect(marks['$q:1']! - marks['$q:0']!, 32989);
     expect(capture.frameCount - marks['$q:0']!, greaterThanOrEqualTo(66150));
   }, skip: _notIos);

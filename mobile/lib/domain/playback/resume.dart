@@ -35,6 +35,18 @@
 /// and the record is kept, and the app looks again when a folder's first
 /// complete scan lands. The record is dropped only when every song is gone,
 /// or the pair does not hold together.
+///
+/// A song whose file is not found may be the same file under a new folder
+/// identity (a folder removed and added again, picked again after a phone
+/// restore, an iOS app container that moved). The record also keeps where
+/// each file was ([ResumePlaces]: the library's folders when saved, and each
+/// file's folder, path and size), and the library finds it again by that
+/// only when exactly one file fits (decision 0017): by its path in the same
+/// folder, or, when that folder is gone, by its path in the one folder of
+/// that kind and name that is new since the record was saved. Never a guess
+/// between two candidates, never another copy that was there all along;
+/// while a folder that could hold it has not been listed in full, nothing
+/// is restored and the whole record is kept.
 library;
 
 import 'package:neupod/domain/playback/play_queue.dart';
@@ -52,6 +64,7 @@ final class ResumeQueue {
     required this.uris,
     required this.state,
     this.engineQueueId,
+    this.places,
   });
 
   /// Ties this to its [ResumePlace].
@@ -71,12 +84,18 @@ final class ResumeQueue {
   /// The id the engine knew this queue by ([Player.queueId]) when saved:
   /// tells whether an ended queue the engine remembers
   /// ([Player.queueEndedWhileAway]) is this one. Null in a record saved
-  /// before it was kept.
+  /// before it was kept, or when the saved value does not read.
   final String? engineQueueId;
+
+  /// Where the entries' files were, null when not known (a record saved
+  /// before these were kept, or before the library answered). Added to
+  /// version 2 (an older build ignores it).
+  final ResumePlaces? places;
 
   /// The entries, for a [ResumeResolver].
   List<ResumeEntry> get entries => [
-    for (var i = 0; i < trackIds.length; i++) ResumeEntry(trackIds[i], uris[i]),
+    for (var i = 0; i < trackIds.length; i++)
+      ResumeEntry(trackIds[i], uris[i], places?.whereIs(i)),
   ];
 
   Map<String, Object?> toJson() => {
@@ -86,6 +105,7 @@ final class ResumeQueue {
     'uris': uris,
     'state': state.toJson(),
     if (engineQueueId != null) 'engineQueueId': engineQueueId,
+    ...?places?.toJson(),
   };
 
   /// Null when [json] is not a record of this version (a version 1 record,
@@ -96,12 +116,7 @@ final class ResumeQueue {
     final ids = json['trackIds'];
     final uris = json['uris'];
     final state = PlayQueueState.fromJson(json['state']);
-    final engineQueueId = json['engineQueueId'];
-    if (gen is! int ||
-        ids is! List ||
-        uris is! List ||
-        state == null ||
-        (engineQueueId != null && engineQueueId is! String)) {
+    if (gen is! int || ids is! List || uris is! List || state == null) {
       return null;
     }
     if (ids.any((e) => e is! String) ||
@@ -110,22 +125,178 @@ final class ResumeQueue {
         uris.length != state.length) {
       return null;
     }
+    // The optional parts: one that does not read is left out, not the
+    // reason the record goes. Where the files were: the songs are then
+    // found by URI only. The engine's queue id: the record is then taken
+    // for none the engine remembers.
+    final places = ResumePlaces.fromJson(json, state.length);
+    final rawEngineId = json['engineQueueId'];
+    final engineQueueId = rawEngineId is String ? rawEngineId : null;
     return ResumeQueue(
       generation: gen,
       trackIds: List<String>.unmodifiable(ids),
       uris: List<String>.unmodifiable(uris),
       state: state,
-      engineQueueId: engineQueueId as String?,
+      engineQueueId: engineQueueId,
+      places: places,
     );
   }
 }
 
-/// A saved entry to look up: its library id and its file when saved.
+/// A folder of the library when a record was saved: its folder-access id
+/// (`sources.uri_or_bookmark`: an Android tree URI, an iOS bookmark id,
+/// `documents`, `mediastore:audio`), its kind (`sources.kind`) and its name
+/// as shown (`sources.display_name`).
+final class ResumeFolder {
+  const ResumeFolder(this.id, this.kind, this.name, {this.gone = false});
+
+  final String id;
+  final String kind;
+  final String name;
+
+  /// Already gone when the record was saved: away, with no songs, never
+  /// listed in full (a bookmark that no longer resolves). Not a twin of the
+  /// folder picked in its place ([ResumeWhere.hadTwin]), but still a folder
+  /// of the time, never "new since the save".
+  final bool gone;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ResumeFolder &&
+      other.id == id &&
+      other.kind == kind &&
+      other.name == name &&
+      other.gone == gone;
+
+  @override
+  int get hashCode => Object.hash(id, kind, name, gone);
+
+  @override
+  String toString() => 'ResumeFolder($kind $name [$id]${gone ? ', gone' : ''})';
+}
+
+/// Where one entry's file was: its folder (an index into
+/// [ResumePlaces.folders]), its path in the folder (`tracks.rel_path`) and
+/// its size (0 when unknown).
+final class ResumeFile {
+  const ResumeFile(this.folder, this.path, [this.size = 0]);
+
+  final int folder;
+  final String path;
+  final int size;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ResumeFile &&
+      other.folder == folder &&
+      other.path == path &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(folder, path, size);
+
+  @override
+  String toString() => 'ResumeFile($folder, $path, $size)';
+}
+
+/// Where a saved queue's files were (decision 0017): every folder the
+/// library had when it was saved, once, and each entry's [ResumeFile] (null
+/// for one the library did not hold).
+final class ResumePlaces {
+  ResumePlaces(List<ResumeFolder> folders, List<ResumeFile?> files)
+    : folders = List.unmodifiable(folders),
+      files = List.unmodifiable(files);
+
+  final List<ResumeFolder> folders;
+  final List<ResumeFile?> files;
+
+  /// Entry [i]'s file, with its folder and the folders of the time.
+  ResumeWhere? whereIs(int i) {
+    final f = i < files.length ? files[i] : null;
+    if (f == null) return null;
+    return ResumeWhere(folders[f.folder], f.path, f.size, folders);
+  }
+
+  /// The record's `folders` and `files` keys: `folders` as `[id, kind,
+  /// name]`, with a fourth element `true` for one [ResumeFolder.gone],
+  /// `files` as `[folder, path, size]` or null.
+  Map<String, Object?> toJson() => {
+    'folders': [
+      for (final f in folders) [f.id, f.kind, f.name, if (f.gone) true],
+    ],
+    'files': [
+      for (final f in files) f == null ? null : [f.folder, f.path, f.size],
+    ],
+  };
+
+  /// From a record's `folders` and `files`, for a queue of [length]; null
+  /// when they are missing or do not read.
+  static ResumePlaces? fromJson(Map<dynamic, dynamic> json, int length) {
+    final rawFolders = json['folders'], rawFiles = json['files'];
+    if (rawFolders is! List || rawFiles is! List || rawFiles.length != length) {
+      return null;
+    }
+    final folders = <ResumeFolder>[];
+    for (final f in rawFolders) {
+      if (f is! List || f.length < 3 || f.length > 4) return null;
+      final id = f[0], kind = f[1], name = f[2];
+      final gone = f.length == 4 ? f[3] : false;
+      if (id is! String || kind is! String || name is! String) return null;
+      if (gone is! bool) return null;
+      folders.add(ResumeFolder(id, kind, name, gone: gone));
+    }
+    final files = <ResumeFile?>[];
+    for (final f in rawFiles) {
+      if (f == null) {
+        files.add(null);
+        continue;
+      }
+      if (f is! List || f.length != 3) return null;
+      final [folder, path, size] = f;
+      if (folder is! int ||
+          folder < 0 ||
+          folder >= folders.length ||
+          path is! String ||
+          size is! int) {
+        return null;
+      }
+      files.add(ResumeFile(folder, path, size));
+    }
+    return ResumePlaces(folders, files);
+  }
+}
+
+/// Where a saved entry's file was, as the library is asked about it: its
+/// [folder], [path] and [size], and every folder the library had when the
+/// record was saved ([then]).
+final class ResumeWhere {
+  const ResumeWhere(this.folder, this.path, this.size, this.then);
+
+  final ResumeFolder folder;
+  final String path;
+  final int size;
+  final List<ResumeFolder> then;
+
+  /// Another folder of the same kind and name was there when saved, and
+  /// not already gone ([ResumeFolder.gone]): the file is then never looked
+  /// for in another folder (which one it was is not told by its name).
+  bool get hadTwin => then.any(
+    (f) =>
+        !f.gone &&
+        f.id != folder.id &&
+        f.kind == folder.kind &&
+        f.name == folder.name,
+  );
+}
+
+/// A saved entry to look up: its library id and its file when saved, and
+/// where that file was ([where], null when not kept).
 final class ResumeEntry {
-  const ResumeEntry(this.trackId, this.uri);
+  const ResumeEntry(this.trackId, this.uri, [this.where]);
 
   final String trackId;
   final String uri;
+  final ResumeWhere? where;
 }
 
 /// Looks the saved [entries] up in the library now, by file: each is the
@@ -225,8 +396,12 @@ abstract interface class ResumeStore {
 /// A saved entry as the library has it now, with its file's size (0 when
 /// unknown).
 final class ResumeTrack {
-  const ResumeTrack(this.item, {this.size = 0, this.playable = true})
-    : known = true;
+  const ResumeTrack(
+    this.item, {
+    this.size = 0,
+    this.playable = true,
+    this.savedAs,
+  }) : known = true;
 
   /// An entry not found in a library some of whose folders have never been
   /// listed in full: it may be in one of them, so it is neither there nor
@@ -236,10 +411,16 @@ final class ResumeTrack {
     : item = QueueItem(id: entry.trackId, uri: entry.uri),
       size = 0,
       playable = false,
+      savedAs = null,
       known = false;
 
   final QueueItem item;
   final int size;
+
+  /// The saved URI this file was found for, when it was found by where it
+  /// was ([ResumeWhere]) under a URI of its own; null when found by that
+  /// URI. The saved song is matched by it.
+  final String? savedAs;
 
   /// Found in the library, or known to be gone; false for [unknown].
   final bool known;
@@ -297,7 +478,8 @@ final class ResumePlan {
 /// (the device's folder listing, with the files that are not audio left
 /// out; songs that cannot be played now are given as null here). The saved
 /// song is the one at [ResumePlace.entry] when it is the same file
-/// ([ResumePlace.uri]); a saved size of 0 is not compared.
+/// ([ResumePlace.uri], or [ResumeTrack.savedAs] for a file found again
+/// under a new folder identity); a saved size of 0 is not compared.
 /// Otherwise the song now at the saved place among those left (or the last
 /// of them), from its beginning.
 ResumePlan resumePlan(ResumePlace place, List<ResumeTrack?> now) {
@@ -309,7 +491,7 @@ ResumePlan resumePlan(ResumePlace place, List<ResumeTrack?> now) {
   final at = place.entry;
   final saved = at < now.length ? now[at] : null;
   // The same file (found by it; its library id may have changed).
-  if (saved != null && saved.item.uri == place.uri) {
+  if (saved != null && (saved.savedAs ?? saved.item.uri) == place.uri) {
     var entry = 0;
     for (var i = 0; i < at; i++) {
       if (now[i] != null) entry++;

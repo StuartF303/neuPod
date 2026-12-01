@@ -211,7 +211,14 @@ void main() {
       maxDuration: const Duration(seconds: 2),
     );
     final capture = await audio.stopPcmCapture();
-    expect(start.single, ['/tmp/x.wav', 2000]);
+    expect(start.single, ['/tmp/x.wav', 2000, true]);
+    // A capture kept only for its dropouts lets the engine end as usual.
+    await audio.startPcmCapture(
+      '/tmp/y.wav',
+      maxDuration: const Duration(seconds: 1),
+      holdAtEnd: false,
+    );
+    expect(start.last, ['/tmp/y.wav', 1000, false]);
     expect(capture!.frameCount, 88200);
     expect(capture.isFloat, isTrue);
     expect(capture.marks.map((m) => (m.itemId, m.frame)), [

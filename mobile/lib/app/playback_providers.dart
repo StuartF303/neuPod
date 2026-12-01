@@ -44,6 +44,14 @@ abstract interface class TrackFiles {
   Future<TrackLookup> byUris(List<String> uris);
 
   Future<int> sizeOf(String trackId);
+
+  /// Where tracks' files are, with the library's folders, for the resume
+  /// record (decision 0017).
+  Future<ResumePlaces> placesOf(List<String> trackIds);
+
+  /// Saved files not found by URI, looked for by where they were
+  /// (decision 0017).
+  Future<List<MovedFile>> moved(List<ResumeWhere> files);
 }
 
 class _DriftTrackFiles implements TrackFiles {
@@ -56,12 +64,31 @@ class _DriftTrackFiles implements TrackFiles {
 
   @override
   Future<int> sizeOf(String trackId) => _sizes.sizeOf(trackId);
+
+  @override
+  Future<ResumePlaces> placesOf(List<String> trackIds) =>
+      _sizes.placesOf(trackIds);
+
+  @override
+  Future<List<MovedFile>> moved(List<ResumeWhere> files) => _sizes.moved(files);
 }
 
 /// The library database's tracks, by file.
 final trackFilesProvider = Provider<TrackFiles>(
   (ref) =>
       _DriftTrackFiles(DriftTrackSizes(ref.watch(libraryDatabaseProvider))),
+);
+
+/// A scan has run to its end since the app started (not cancelled): a song
+/// that might still turn up in a folder that has not been listed in full
+/// is no longer waited for (decision 0017), since that folder may never be
+/// (an unreadable subfolder, access lost).
+final resumeScanSettledProvider = Provider<bool>(
+  (ref) => ref.watch(
+    libraryScanProvider.select(
+      (s) => s != null && s.done && s.error != scanCancelled,
+    ),
+  ),
 );
 
 /// Looks a saved queue's songs up in the library now, by file (the library
@@ -73,8 +100,15 @@ final trackFilesProvider = Provider<TrackFiles>(
 /// tracks share), or when every folder has been (a removed folder's songs
 /// then too); otherwise it may be in a folder not listed yet (the first
 /// scan after a phone restore, a folder never available), and it is given
-/// as not known yet. Null (nothing is gone) when the library could not be
-/// read or holds no songs.
+/// as not known yet. A song whose file is not found by URI is looked for
+/// by where it was (decision 0017: a folder removed and added again, picked
+/// again after a restore), only where exactly one file fits. Null (nothing
+/// is gone, the whole record is kept and looked at again when the next
+/// scan ends) when the library could not be read or
+/// holds no songs, and when a song looked for by where it was may still
+/// turn up in a folder not listed in full yet: restoring the songs found so
+/// far would save a queue without it, for good. That wait ends once a scan
+/// has run to its end ([resumeScanSettledProvider]).
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
@@ -86,7 +120,32 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
         for (final e in entries) e.uri,
       ]);
       final files = lookup.files;
-      final found = <Song?>[for (final e in entries) songs[files[e.uri]?.id]];
+      // Not found by URI: by where the file was, when the record has it.
+      final lost = [
+        for (final (k, e) in entries.indexed)
+          if (files[e.uri] == null && e.where != null) k,
+      ];
+      final moved = <int, MovedFile>{};
+      if (lost.isNotEmpty) {
+        final answer = await ref.read(trackFilesProvider).moved([
+          for (final k in lost) entries[k].where!,
+        ]);
+        if (answer.length != lost.length) return null;
+        for (final (i, k) in lost.indexed) {
+          moved[k] = answer[i];
+        }
+        // Not known yet: the whole record waits (see above), until a scan
+        // has run to its end this session; then a folder that did not
+        // complete is not waited for, and #193's URI rule decides.
+        if (answer.any((m) => m.state == MovedState.pending) &&
+            !ref.read(resumeScanSettledProvider)) {
+          return null;
+        }
+      }
+      TrackFile? fileOf(int k) => files[entries[k].uri] ?? moved[k]?.file;
+      final found = <Song?>[
+        for (final (k, _) in entries.indexed) songs[fileOf(k)?.id],
+      ];
       final playable = [
         for (final s in found)
           if (s != null && s.playable) s,
@@ -97,13 +156,17 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       return [
         for (final (k, s) in found.indexed)
           s == null
-              ? (goneIfMissing(lookup, entries[k].uri)
+              ? (moved[k]?.state == MovedState.gone ||
+                        goneIfMissing(lookup, entries[k].uri)
                     ? null
                     : ResumeTrack.unknown(entries[k]))
               : ResumeTrack(
                   byId[s.id] ?? QueueItem(id: s.id, uri: s.uri),
-                  size: files[entries[k].uri]?.size ?? 0,
+                  size: fileOf(k)?.size ?? 0,
                   playable: s.playable && byId.containsKey(s.id),
+                  savedAs: files[entries[k].uri] == null
+                      ? entries[k].uri
+                      : null,
                 ),
       ];
     } on Object catch (e) {
@@ -126,6 +189,8 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     nowMs: () => clock.elapsedMilliseconds,
     resolve: (entries) => ref.read(resumeResolverProvider)(entries),
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
+    placesOf: (items) =>
+        ref.read(trackFilesProvider).placesOf([for (final i in items) i.id]),
     log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());
@@ -157,16 +222,12 @@ final playbackLaunchProvider = FutureProvider<void>((ref) async {
     onDetach: () => unawaited(controller.saveNow()),
   );
   ref.onDispose(lifecycle.dispose);
-  // A folder's first complete scan landed: songs launch could not know
-  // about may be found now. Restore if nothing plays (not after every scan).
+  // A scan ended: songs launch could not know about may be found now (a
+  // folder's first complete scan), or a song waited for is no longer waited
+  // for (decision 0017). Restore if nothing plays and a record is left.
   ref.listen(libraryScanProvider, (was, now) {
-    final landed =
-        was != null &&
-        !was.done &&
-        now != null &&
-        now.done &&
-        now.firstComplete;
-    if (landed) unawaited(controller.restoreSaved());
+    final ended = was != null && !was.done && now != null && now.done;
+    if (ended) unawaited(controller.restoreSaved());
   });
   await controller.launch();
 });
