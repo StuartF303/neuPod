@@ -1,0 +1,125 @@
+# 0015: Ogg Vorbis and Ogg Opus on iOS
+
+Status: Accepted (2026-11-30) · Owner: Audio engineer · Carries out owner decision 5 (spec, 21 November 2026) and the
+iOS side of [0001](0001-audio-engine.md); fills the `TrackSource` seam of [0014](0014-playback-contract.md)
+
+## Context
+
+- The spec's formats include Opus and Ogg Vorbis. Owner decision 5: on iOS they are played through bundled Xiph
+  decoders (libogg, libvorbis, libopus, BSD-3), because iOS has no decoder for them that apps can use.
+- Playback rules: gapless between consecutive tracks of the same format, no resampling or processing in the app
+  (spec, Playback; constitution V). The fixtures' manifest requires the exact length for lossy files: the Vorbis
+  granule and the Opus pre-skip and end granule trimmed, with no allowance.
+- The app's minimum is iOS 18 (decision 0001). The engine is one `AVAudioPlayerNode`; the current track and the next
+  are scheduled back to back, each by its `TrackSource` (0014). A source must schedule its whole range at once,
+  because the engine schedules the next track's range straight after it.
+- Team rules: packages chosen from current release history, no network fetch at build time beyond what SwiftPM
+  already resolves, licences kept current.
+
+### Does AVAudioFile decode Ogg now?
+
+Checked 2026-11-30 with the fixtures `vorbis_44k_st.ogg` (44100 frames) and `opus_48k_st.opus` (48000 frames):
+
+| System | Ogg Vorbis | Ogg Opus |
+|---|---|---|
+| macOS 27.2 (this Mac) | Opens, `length` 44100, but reading returns **43972** frames: 128 short, so not exact and not gapless | Opens and reads 48000 frames |
+| iOS 26.5 simulator (Xcode 26.5, the CI and Mac toolchain) | SIMULATOR_VORBIS | SIMULATOR_OPUS |
+| iOS 18 (the minimum) | No Apple document lists Ogg; decision 0001's sources found no Vorbis decoder for apps | Same |
+| iOS 27 on a real iPhone | Not checked: no iOS 27 SDK or simulator here | Not checked |
+
+So the system cannot be relied on for either format across iOS 18 to 27, and where it opens Vorbis it is not exact.
+The bundled decoders are used on every iOS version, and they are chosen by the file's content before AVAudioFile is
+tried, so a later iOS that opens Ogg itself does not change what plays.
+
+## Options considered
+
+All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
+
+| Option | Versions (date) | Licence | Build | Notes |
+|---|---|---|---|---|
+| **Vendored Xiph C sources as SwiftPM C targets** | libogg 1.3.6 (2025-06-16), libvorbis 1.3.7 (2020-07-04, still the latest; commits to Aug 2026), libopus 1.6.1 (the release the fixtures' `opusenc` used; commits to 27 Nov 2026), opusfile 0.12 (2020-06-27, still the latest; commits to Mar 2026) | BSD-3-Clause, all four | Compiled from source by Xcode with the plugin. Nothing fetched | We pin and update the sources ourselves (`scripts/app/vendor_xiph.sh`) |
+| sbooth `ogg-`, `vorbis-`, `opus-binary-xcframework` (SwiftPM binary targets) | ogg 0.1.3 (2025-11-30), vorbis 0.1.2 (2024-11-15), opus 0.3.0 (2026-02-13); no opusfile | BSD-3-Clause (opus repo: no SPDX id on GitHub) | Prebuilt xcframeworks downloaded by SwiftPM | One maintainer, 2 to 10 stars. Prebuilt binaries we cannot rebuild from the repo, a network fetch at resolution, and no opusfile, so Opus seeking, pre-skip and end trimming would be ours to write |
+| SFBAudioEngine 0.15.0 (2026-11-12) | | MIT, pulls the binary xcframeworks above and more | SwiftPM, many binary dependencies | A whole player engine (its own AVAudioEngine graph and decoders for many formats); we need two decoders for the engine we have |
+| alta/swift-opus 0.0.2 (2022-02-28) | | BSD-3-Clause | SwiftPM, vendors libopus | Opus packets only (no Ogg, no Vorbis), no release since 2022 |
+| AVAudioFile only | | | | See the table above: not on iOS 18, not exact for Vorbis where it opens |
+| FFmpeg (as media_kit) | | LGPL | | Rejected in 0001 (LGPL relinking in App Store builds, size) |
+
+## Decision
+
+**Vendor the four Xiph libraries as C targets of the `neupod_audio` Swift package**, and play Ogg through a new
+`OggTrackSource`:
+
+- **Sources.** `scripts/app/vendor_xiph.sh` downloads the four release tarballs from downloads.xiph.org, checks their
+  SHA-256 (libogg's and libvorbis's against the GitHub release assets, Opus's against Xiph's `SHA256SUMS.txt`), and
+  copies only the library C files the build uses into `ios/neupod_audio/Sources/XiphOgg`, `XiphVorbis`, `XiphOpus` and
+  `XiphOpusfile`, each with its `COPYING`. Files are unchanged; we write only the module maps and libogg's
+  `config_types.h` (configure's output for Apple platforms). `--check` rebuilds the tree and diffs it. Left out:
+  tests, docs, build systems, the Vorbis encoder (`vorbisenc.c` and its tables), Opus's x86/ARM/MIPS code and DNN
+  models, opusfile's `http.c` (no network code at all, `OP_DISABLE_HTTP`). libopus's own encoder files stay in (its
+  library is one unit); the linker drops what is not called.
+- **Build.** Portable C, configure's defaults for a float build (`OPUS_BUILD`, `USE_ALLOCA`, `HAVE_LRINT(F)`), no
+  assembly or intrinsics: decoding is far faster than real time without them. Xcode builds it with the plugin; no
+  CocoaPods path (the app uses Swift Package Manager only).
+- **Decoding.** vorbisfile and opusfile. Both give the exact length from the granule positions (`ov_pcm_total`,
+  `op_pcm_total`), trim the start (Opus pre-skip) and the end padding, and seek to the sample. PCM is 32-bit float at
+  the stream's own rate and channel count, in the same standard format AVAudioFile gives, so an Ogg track joins
+  gaplessly with the next whenever the engine's rule allows (same rate, channels and layout), Ogg or not. Opus
+  always decodes at 48 kHz, its coding rate; the header's "input rate" is informational and is not resampled to.
+  The Opus header's output gain is applied, as the Opus spec requires; no ReplayGain or R128 track gain. Channels
+  are mapped from the Vorbis order (Vorbis I 4.3.9, also Opus mapping family 1) to Core Audio layouts for 1 to 8
+  channels; Opus mapping family 255 and more than 8 channels are discrete, in file order. A chained file whose links
+  change rate or channel count is refused. The format line reads `VORBIS 44.1`, `OPUS 48` (codec `vorbis` or
+  `opus`, no bit depth).
+- **Scheduling.** The engine wants the whole range scheduled at once, ahead of the next track's. `OggTrackSource`
+  schedules every buffer of the range at once, but the buffers share a ring of 16 chunks of 32768 frames (about
+  11 s at 48 kHz, 4 MB for stereo). Buffer `k` points at slot `k % 16`. A background queue decodes chunk `k` once
+  the node has consumed chunk `k - 16`; the first two chunks are decoded before `schedule` returns, so the start
+  never waits. AVAudioPlayerNode reads a buffer's memory when it plays it, not when it is scheduled (checked by
+  offline rendering, below). Memory stays a few MB per track however long the track is, and the next track is
+  ready many seconds before the join. When the engine lets go of a source (a seek, a skip, a new queue), decoding
+  for it stops.
+- **Choosing.** `TrackSources.open` reads the file's first page: `OggS`, then a first packet of `\x01vorbis` or
+  `OpusHead`. That goes to `OggTrackSource`, whatever the file is called; anything else (Ogg FLAC and Speex
+  included) goes to AVAudioFile as before.
+- **Failures.** A file that does not open, has no readable length, or whose first audio does not decode throws from
+  `TrackSources.open`, so the engine reports the entry as unplayable like any other (`EngineEvent.errorMessage`).
+  Damage later in a file (a lost page) is skipped; what cannot be decoded plays as silence for the rest of the
+  scheduled range, never as old audio from the ring.
+
+## Verification
+
+- Host build of the vendored sources (every object linked explicitly, so no missing symbol hides in an archive):
+  all four fixtures decode to exactly the manifest's frame counts (44100, 48000, 32989, 33161), RMS within 0.02 dB of
+  the manifest's -11.07.
+- Offline rendering through `AVAudioEngine` (manual rendering mode) with `OggTrackSource` on an `AVAudioPlayerNode`,
+  compared with a straight decode: bit-identical for the single fixtures, the gapless Vorbis pair scheduled back to
+  back (66150 frames, the join included), a 30 s Vorbis and Opus (past the ring, so the slot reuse is exercised), the
+  30 s Vorbis twice in a row, and seeks a third of the way in (Vorbis bit-identical; Opus within 0.002 after 0.1 s,
+  as Opus's decoder state after a seek legitimately differs from a straight decode, with no shift). Six-channel Opus
+  maps to the same channels as Apple's own Opus decoder on macOS 27.
+- `integration_test/ogg_opus_ios_test.dart` on the iOS simulator: the reported format, the exact duration, playback
+  ending on time, a seek, the gapless Vorbis pair joining without a reload, a Vorbis file named `.m4a` played by
+  content, and a damaged Ogg failing as unplayable. The join is measured from the engine's PCM capture once the iOS
+  engine has it (0014); until then the test checks it by the engine's events.
+
+## Consequences and risks
+
+- **App size:** APP_SIZE.
+- **Updates are ours.** Security fixes in the Xiph libraries must be watched for and vendored with the script. libogg
+  and libopus release every year or two; libvorbis and opusfile have had no release since 2020 but are maintained.
+- **Only a real iPhone shows:** decoding speed and battery on an older phone (the ring gives 11 s of headroom at
+  48 kHz, 2.7 s at 192 kHz Vorbis), whether iOS 27 opens Ogg in AVAudioFile (it does not change what plays), and the
+  gapless join measured by ear and by capture on the device.
+- **Very long files** (hours) schedule one buffer per 0.7 s up front, about 5,000 per hour. Cheap, but measured only
+  on the simulator.
+- Opus's patent licences: libopus's `COPYING` points to the royalty-free licences of Xiph.Org, Microsoft and
+  Broadcom; nothing further is required to ship it.
+
+## Sources
+
+- Release history: `gh api repos/xiph/{ogg,vorbis,opus,opusfile}/releases` and `/tags`; downloads.xiph.org/releases;
+  `gh api repos/sbooth/{ogg,vorbis,opus}-binary-xcframework`, `sbooth/SFBAudioEngine`, `alta/swift-opus`.
+- vorbisfile API (`ov_fopen`, `ov_pcm_total`, `ov_pcm_seek`, `ov_read_float`), opusfile API (`op_open_file`,
+  `op_pcm_total`, `op_pcm_seek`, `op_read_float`) in the vendored headers. Vorbis I specification 4.3.9 (channel
+  order); RFC 7845 (Ogg Opus: pre-skip, end trimming, output gain, mapping families).
+- Apple: `AVAudioPCMBuffer(pcmFormat:bufferListNoCopy:deallocator:)`, `AVAudioPlayerNode.scheduleBuffer(_:completionCallbackType:completionHandler:)`.
