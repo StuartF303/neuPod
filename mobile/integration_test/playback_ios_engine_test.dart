@@ -5,7 +5,8 @@
 // engine pre-schedules (repeat one's restart, repeat all's wrap into the
 // next round) are sample-exact in the PCM capture, a mode change lets a
 // failed entry the queue reached be skipped (the firmware's service()
-// poll), and the output is reported with the achieved rate. The
+// poll), the lock screen's Next on the last entry gives its stop reason,
+// and the output is reported with the achieved rate. The
 // platform-neutral rules are in the other playback tests. Runs on iOS only.
 //
 // A capture the output dropped out of (an audio overload, see
@@ -302,6 +303,53 @@ void main() {
     );
     // One start: the skip into the next round, which opens on entry 0.
     expect(skipped.startCount, failed.startCount + 1);
+  });
+
+  testWidgets('the lock screen\'s Next on the last entry stops with '
+      'nextAtEnd, and wraps under repeat all', (tester) async {
+    final flac = await const TestMedia().flacItem();
+    List<EngineItem> items(String q) => [
+      EngineItem(id: '$q:0', uri: flac.uri),
+      EngineItem(id: '$q:1', uri: flac.uri),
+    ];
+    // Paused, so the short fixture does not end by itself meanwhile.
+    const q = 'ios-remote-next';
+    await audio.setQueue(q, items(q), startIndex: 1);
+    await reaches(
+      q,
+      (e) => e.status == EngineStatus.ready && e.index == 1,
+      reason: 'ready on the last entry',
+    );
+    // Offered on the last entry too, as the device's Next is.
+    expect((await audio.getSessionInfo()).commands, contains('next'));
+    // Through the handler MPRemoteCommandCenter calls (NowPlaying.swift):
+    // the lock screen's, a headset's and Bluetooth's Next.
+    expect(await audio.debugEngine('remote:next'), 'next sent');
+    final idle = await reaches(
+      q,
+      (e) => e.status == EngineStatus.idle,
+      reason: 'idle after the remote Next',
+    );
+    expect(idle.stopReason, EngineStopReason.nextAtEnd);
+    expect(idle.index, 1);
+    expect(idle.queueLength, 2);
+    expect(idle.errorMessage, isNull);
+
+    const all = 'ios-remote-next-all';
+    await audio.setRepeatMode(EngineRepeatMode.all);
+    await audio.setQueue(all, items(all), startIndex: 1);
+    await reaches(
+      all,
+      (e) => e.status == EngineStatus.ready && e.index == 1,
+      reason: 'ready on the last entry (repeat all)',
+    );
+    expect(await audio.debugEngine('remote:next'), 'next sent');
+    final wrapped = await reaches(
+      all,
+      (e) => e.round == 1 && e.index == 0,
+      reason: 'wrapped by the remote Next',
+    );
+    expect(wrapped.stopReason, isNull);
   });
 
   testWidgets('the output names the route and the achieved rate', (

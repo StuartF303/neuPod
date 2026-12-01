@@ -51,6 +51,7 @@ final class ResumeQueue {
     required this.trackIds,
     required this.uris,
     required this.state,
+    this.engineQueueId,
   });
 
   /// Ties this to its [ResumePlace].
@@ -67,6 +68,12 @@ final class ResumeQueue {
   /// The play queue: kind, play order, position, modes, generator.
   final PlayQueueState state;
 
+  /// The id the engine knew this queue by ([Player.queueId]) when saved:
+  /// tells whether an ended queue the engine remembers
+  /// ([Player.queueEndedWhileAway]) is this one. Null in a record saved
+  /// before it was kept.
+  final String? engineQueueId;
+
   /// The entries, for a [ResumeResolver].
   List<ResumeEntry> get entries => [
     for (var i = 0; i < trackIds.length; i++) ResumeEntry(trackIds[i], uris[i]),
@@ -78,6 +85,7 @@ final class ResumeQueue {
     'trackIds': trackIds,
     'uris': uris,
     'state': state.toJson(),
+    if (engineQueueId != null) 'engineQueueId': engineQueueId,
   };
 
   /// Null when [json] is not a record of this version (a version 1 record,
@@ -88,7 +96,12 @@ final class ResumeQueue {
     final ids = json['trackIds'];
     final uris = json['uris'];
     final state = PlayQueueState.fromJson(json['state']);
-    if (gen is! int || ids is! List || uris is! List || state == null) {
+    final engineQueueId = json['engineQueueId'];
+    if (gen is! int ||
+        ids is! List ||
+        uris is! List ||
+        state == null ||
+        (engineQueueId != null && engineQueueId is! String)) {
       return null;
     }
     if (ids.any((e) => e is! String) ||
@@ -102,6 +115,7 @@ final class ResumeQueue {
       trackIds: List<String>.unmodifiable(ids),
       uris: List<String>.unmodifiable(uris),
       state: state,
+      engineQueueId: engineQueueId as String?,
     );
   }
 }

@@ -4,7 +4,7 @@
 // the modes and the counters live in the playback service (so a new Flutter
 // engine's plugin reads them back), and that the lock screen's and
 // Bluetooth's path (the platform session's transport controls) follows the
-// firmware's rules too. Driven through NeupodAudio, plus the debug-only
+// firmware's rules too, and a Stop is told from Next at the end. Driven through NeupodAudio, plus the debug-only
 // test hooks of the Android plugin (EngineTestHooks.kt). Android only.
 
 import 'dart:async';
@@ -147,6 +147,99 @@ void main() {
     expect(idle.queueLength, 2);
     expect(idle.errorMessage, isNull);
     expect(idle.playWhenReady, isFalse);
+    expect(idle.stopReason, EngineStopReason.nextAtEnd);
+  }, skip: skip != null);
+
+  testWidgets('a controller\'s Next on the last entry (a car, a watch) '
+      'stops with nextAtEnd', (tester) async {
+    const q = 'android-controller-next';
+    await audio.setQueue(q, items(q, 2), startIndex: 1);
+    await audio.play();
+    await reaches(q, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await _hooks.invokeMethod<void>('controller', 'next');
+    final idle = await reaches(
+      q,
+      (e) => e.status == EngineStatus.idle,
+      reason: 'idle after the controller\'s Next',
+    );
+    expect(idle.stopReason, EngineStopReason.nextAtEnd);
+    expect(idle.index, 1);
+    expect(idle.queueLength, 2);
+  }, skip: skip != null);
+
+  testWidgets('Next after a plain Stop behaves as when not stopped', (
+    tester,
+  ) async {
+    // Mid-queue: a Bluetooth Next moves on to the next entry.
+    const mid = 'android-stop-next-mid';
+    await audio.setQueue(mid, items(mid, 3));
+    await audio.play();
+    await reaches(mid, (e) => e.isPlaying && e.index == 0, reason: 'playing');
+    await _hooks.invokeMethod<void>('transport', 'stop');
+    await reaches(
+      mid,
+      (e) => e.stopReason == EngineStopReason.stop,
+      reason: 'stopped (mid-queue)',
+    );
+    await _hooks.invokeMethod<void>('transport', 'next');
+    final moved = await reaches(
+      mid,
+      (e) => e.index == 1 && e.status != EngineStatus.idle,
+      reason: 'moved on after Stop',
+    );
+    expect(moved.stopReason, isNull);
+
+    // On the last entry: Next ends the queue, as when not stopped.
+    const last = 'android-stop-next-last';
+    await audio.setQueue(last, items(last, 2), startIndex: 1);
+    await audio.play();
+    await reaches(last, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await _hooks.invokeMethod<void>('transport', 'stop');
+    await reaches(
+      last,
+      (e) => e.stopReason == EngineStopReason.stop,
+      reason: 'stopped (last entry)',
+    );
+    await _hooks.invokeMethod<void>('transport', 'next');
+    final ended = await reaches(
+      last,
+      (e) => e.stopReason == EngineStopReason.nextAtEnd,
+      reason: 'nextAtEnd after Stop',
+    );
+    expect(ended.index, 1);
+    expect(ended.status, EngineStatus.idle);
+    expect((await audio.getQueue()).endedQueueId, last);
+  }, skip: skip != null);
+
+  testWidgets('a plain Stop keeps the queue and says stop, not nextAtEnd', (
+    tester,
+  ) async {
+    // A Bluetooth device's Stop key, then a controller's stop (a car, a
+    // watch), each on the last entry, where Next would end the queue.
+    for (final path in ['transport', 'controller']) {
+      final q = 'android-stop-$path';
+      await audio.setQueue(q, items(q, 2), startIndex: 1);
+      await audio.play();
+      await reaches(q, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+      await _hooks.invokeMethod<void>(path, 'stop');
+      final idle = await reaches(
+        q,
+        (e) => e.status == EngineStatus.idle,
+        reason: 'idle after $path stop',
+      );
+      expect(idle.stopReason, EngineStopReason.stop, reason: path);
+      expect(idle.index, 1);
+      expect(idle.queueLength, 2);
+      expect(idle.errorMessage, isNull);
+      // Play loads it again: the reason goes.
+      await audio.play();
+      final again = await reaches(
+        q,
+        (e) => e.isPlaying,
+        reason: 'playing again after $path stop',
+      );
+      expect(again.stopReason, isNull);
+    }
   }, skip: skip != null);
 
   testWidgets('a repeat mode set through the session is reported', (
