@@ -266,23 +266,40 @@ void main() {
         });
 
         // Queued before it was evicted: the engine checks before it opens a
-        // file and skips one that is not on the phone, as it skips an
-        // unplayable one (lead call under decisions 7 and 19). The next
-        // song plays; the placeholder is never read.
+        // file and treats one that is not on the phone as unplayable (owner
+        // decision 7), with decision 0014's rule for unplayable entries
+        // (which replaced the lead call under decisions 7 and 19): reached
+        // by itself, at the end of the song before it, it is skipped and the
+        // next song plays; chosen (the first entry of a new queue), it stays
+        // failed with the error. Either way the placeholder is never read
+        // (checked below).
         final player = NeupodPlayer(NeupodAudio());
         try {
+          await player.setQueue([
+            QueueItem(id: 'it:here', uri: here.uri.toString(), title: 'here'),
+            QueueItem(id: 'it:away', uri: away.uri, title: 'away'),
+            QueueItem(id: 'it:again', uri: here.uri.toString(), title: 'again'),
+          ]);
+          await player.play();
+          final ended = await player.states
+              .firstWhere(
+                (s) => s.status == PlaybackStatus.ended && s.index == 2,
+              )
+              .timeout(const Duration(seconds: 30));
+          expect(ended.queue[ended.index!].id, 'it:again');
+          expect(ended.error, isNull);
+
           await player.setQueue([
             QueueItem(id: 'it:away', uri: away.uri, title: 'away'),
             QueueItem(id: 'it:here', uri: here.uri.toString(), title: 'here'),
           ]);
           await player.play();
-          final ended = await player.states
-              .firstWhere(
-                (s) => s.status == PlaybackStatus.ended && s.index == 1,
-              )
+          final failed = await player.states
+              .firstWhere((s) => s.index == 0 && s.error != null)
               .timeout(const Duration(seconds: 30));
-          expect(ended.queue[ended.index!].id, 'it:here');
-          expect(ended.error, isNull);
+          expect(failed.queue[failed.index!].id, 'it:away');
+          expect(failed.error, contains('Not downloaded'));
+          expect(failed.isPlaying, isFalse);
         } finally {
           await player.dispose();
         }

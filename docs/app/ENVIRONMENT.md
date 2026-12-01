@@ -57,6 +57,20 @@ byte for byte the same. This is build time only; the app makes no network connec
 the cache key changes and the script fetches the new release's files. If `pubspec.yaml` ever gets a `hooks:` section,
 the script stops with an error: merge the `url_pattern` into it there.
 
+## Platform-only integration tests
+
+Most files in `mobile/integration_test/` run on both platforms: the `ios` job runs each one on an iPhone simulator, and
+`android-integration` runs each one on the emulator (`mobile/tool/android_integration_tests.sh`). A file that checks
+one engine's own behaviour carries the platform in its name:
+
+- `*_ios_*_test.dart` (for example `playback_ios_engine_test.dart`) runs only in the `ios` job;
+- `*_android_*_test.dart` (for example `playback_android_engine_test.dart`) runs only in `android-integration`.
+
+The other loop leaves the file out by name, so neither loop runs a file whose tests would all be skipped. The Android
+loop's "ran no tests (none reported, or all skipped)" check still holds for every file it does run. Inside such a file,
+keep the platform guard too (`if (!Platform.isIOS) ...`), so a local `flutter test` on the other platform skips it
+rather than failing.
+
 ## Goldens (screenshot tests)
 
 The golden PNGs under `mobile/test/ui/{components,screens,device}/goldens` are made and compared on one machine only:

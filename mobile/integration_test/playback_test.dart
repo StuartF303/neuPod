@@ -228,19 +228,38 @@ void main() {
       uri: '${mp3.uri}.missing',
       title: 'Not there',
     );
+    if (!(await audio.getState()).skipsUnplayable) {
+      // The Dart player's interim skip (an engine that does not apply the
+      // rule yet): the bad entry reports an error and the queue goes on.
+      await player.setQueue([missing, mp3]);
+      await player.play();
+      await until(
+        (s) => s.index == 1 && s.isPlaying,
+        reason: 'skipped to next',
+      );
+      await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
+      return;
+    }
+
+    // The engine applies the firmware's rule (decision 0014): an entry the
+    // queue reached by itself is skipped ...
+    await player.setQueue([mp3, missing, mp3]);
+    await player.play();
+    await until((s) => s.index == 2 && s.isPlaying, reason: 'skipped past');
+    await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
+
+    // ... but one the user chose (a new queue starting on it) is not: the
+    // error stays, and nothing crashes.
     await player.setQueue([missing, mp3]);
     await player.play();
-
-    // The bad entry reports an error. The user chose it (setQueue), so an
-    // engine that applies the firmware's unplayable-entry rule keeps the
-    // error there (decision 0014) and Next moves on; until an engine does,
-    // the Dart player's interim skip goes on to the MP3 by itself.
-    final failedOrSkipped = await until(
-      (s) => (s.index == 0 && s.error != null) || (s.index == 1 && s.isPlaying),
-      reason: 'the error on the missing entry, or the skip past it',
+    final failed = await until(
+      (s) => s.index == 0 && s.error != null,
+      reason: 'the error on the chosen entry',
     );
-    if (failedOrSkipped.index == 0) await player.skipToNext();
-    await until((s) => s.index == 1 && s.isPlaying, reason: 'playing the MP3');
-    await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
+    expect(failed.isPlaying, isFalse);
+    // And it stays failed: no skip comes later.
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(player.state.index, 0, reason: 'a chosen entry is not skipped');
+    expect(player.state.error, isNotNull, reason: 'the error stays');
   });
 }

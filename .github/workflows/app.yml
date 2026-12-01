@@ -495,13 +495,24 @@ jobs:
       # Xcode (no team). No retry: a Dart test failure fails XCTest, which fails xcodebuild, which fails the job; a hang
       # is caught by XCTest's time allowance, then by the step timeout. Each file takes about 3 min (5 files: 15 min
       # in run 45655153546); with 10 files (about 30 min) the limit leaves room for a slow runner.
+      #
+      # Platform-only files, by name: a file with `_android_` in its name holds checks of one engine and runs only in
+      # the Android loop (tool/android_integration_tests.sh, which in turn leaves out files with `_ios_`), so neither
+      # loop runs a file whose tests all skip on its platform, and the Android loop's "ran no tests" check still holds
+      # for every file it runs (docs/app/ENVIRONMENT.md, "Platform-only integration tests").
       - name: Integration tests
         timeout-minutes: 42
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
           shopt -s nullglob
-          files=(integration_test/*_test.dart)
+          files=()
+          for f in integration_test/*_test.dart; do
+            case "$(basename "$f")" in
+              *_android_*) echo "skipping $f: Android only (runs in android-integration)" ;;
+              *) files+=("$f") ;;
+            esac
+          done
           if [ ${#files[@]} -eq 0 ]; then
             echo "::error::no integration tests in mobile/integration_test"
             exit 1
