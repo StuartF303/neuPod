@@ -1143,9 +1143,15 @@ interface AudioHostApi {
    *   reload by itself.
    * - `earlyCompletion`: delivers the current segment's completion while
    *   the node is still playing it; the engine must not end or advance.
+   * - `freezeNode`: the engine's reading of the node's time is pinned (a
+   *   fake of a node whose time stops while the engine runs), then its
+   *   completion comes early; the engine must take the standing time for a
+   *   stop and reload.
+   * - `failNextStart`: the next start of the output throws.
    * - `mediaServicesReset`: posts the media services reset notification.
    * - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
-   *   (about 0.093 when iOS is locked in the background).
+   *   (about 0.093 when iOS is locked in the background); the reply says
+   *   what was preferred before.
    *
    * Throws (code `unavailable`) in a release build and on Android.
    */

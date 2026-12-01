@@ -122,11 +122,22 @@ class NeupodAudio {
   }
 
   /// Test hooks, debug builds only (iOS), for the engine's handling of the
-  /// system stopping it; returns what was done. [action] is one of
-  /// `configurationChange` (the engine stopped under the node, then the
-  /// configuration change, in the order that races), `stopOnly` (stopped
-  /// with no notification), `mediaServicesReset`, or `ioBuffer:<seconds>`
-  /// (the session's IO buffer, about 0.093 when locked in the background).
+  /// system stopping it; returns what was done. [action] is one of:
+  ///
+  /// - `configurationChange`: the engine stopped under the node, then the
+  ///   configuration change, in the order that races.
+  /// - `stopOnly`: the engine stopped with no notification.
+  /// - `earlyCompletion`: the current segment's completion delivered while
+  ///   the node still plays it.
+  /// - `freezeNode`: the engine's reading of the node's time pinned (a fake
+  ///   of a node whose time stops while it says it plays), then the
+  ///   completion delivered early.
+  /// - `failNextStart`: the next start of the output fails (cleared by
+  ///   [clear]).
+  /// - `mediaServicesReset`: the media services reset notification posted.
+  /// - `ioBuffer:<seconds>`: the session's IO buffer preference (about
+  ///   0.093 when locked in the background); the reply gives what the
+  ///   session gave and the preference before.
   Future<String> debugEngine(String action) {
     if (kReleaseMode) {
       return Future.error(UnsupportedError('A debug-only test hook'));
