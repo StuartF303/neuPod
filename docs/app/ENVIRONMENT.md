@@ -57,17 +57,38 @@ byte for byte the same. This is build time only; the app makes no network connec
 the cache key changes and the script fetches the new release's files. If `pubspec.yaml` ever gets a `hooks:` section,
 the script stops with an error: merge the `url_pattern` into it there.
 
+## iOS integration tests in CI
+
+The `ios` job of `.github/workflows/app.yml` is a matrix of shards, `ios (1/2)` and `ios (2/2)`. Each is its own
+`macos-26` runner: it boots its own iPhone 17 simulator, makes the first simulator build (about 7 min; everything before
+the tests takes about 11 min), then runs `mobile/tool/ios_integration_tests.sh SHARD COUNT`. The script sorts
+`mobile/integration_test/*_test.dart` (C locale), leaves out the `_android_` files, and gives file i (from 0) to shard
+(i mod COUNT) + 1. For each file it builds the app with that file as its entry point and runs it with `xcodebuild
+test-without-building`, one at a time, with no retry. To see which files a shard runs:
+`bash tool/ios_integration_tests.sh --list 1 2` (from `mobile/`).
+
+A shard fails when it has no files, and when a file passes no Dart test. XCTest sees one test per file, so the script
+counts the Dart tests from the flutter test reporter's lines in the app's output (`(setUpAll)` and `(tearDownAll)` are
+not counted) and writes a table per shard (file, passed, skipped, minutes) to the job's summary.
+
+Timing, from the runs before the split: a file takes 1.4 to 3.0 min, and a shard's first file 4.9 to 6.0 min because it
+pays the first native build. One job running everything took 30.4 min for 13 files (run 46601981618) and 41.2 min for
+16 (run 46676084312), against a 42 min limit. Two shards of 8 files take about 24 min each; the step limit is 50 min
+and the job limit 75 min. When a shard passes about 10 files, add a shard: one more number in the matrix's `shard`
+list. `app-gate` needs the job id `ios`, whose result is success only when every shard succeeded, so it needs no change.
+Branch protection on `main` requires only the firmware checks, not app job names.
+
 ## Platform-only integration tests
 
-Most files in `mobile/integration_test/` run on both platforms: the `ios` job runs each one on an iPhone simulator, and
+Most files in `mobile/integration_test/` run on both platforms: the `ios` shards run each one on an iPhone simulator, and
 `android-integration` runs each one on the emulator (`mobile/tool/android_integration_tests.sh`). A file that checks
 one engine's own behaviour carries the platform in its name:
 
 - `*_ios_*_test.dart` (for example `playback_ios_engine_test.dart`) runs only in the `ios` job;
 - `*_android_*_test.dart` (for example `playback_android_engine_test.dart`) runs only in `android-integration`.
 
-The other loop leaves the file out by name, so neither loop runs a file whose tests would all be skipped. The Android
-loop's "ran no tests (none reported, or all skipped)" check still holds for every file it does run. Inside such a file,
+The other loop leaves the file out by name, so neither loop runs a file whose tests would all be skipped. Each loop's
+"ran no tests (none reported, or all skipped)" check still holds for every file it does run. Inside such a file,
 keep the platform guard too (`if (!Platform.isIOS) ...`), so a local `flutter test` on the other platform skips it
 rather than failing.
 
