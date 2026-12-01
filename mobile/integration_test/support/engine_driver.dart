@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// How the phase 4 tests drive the engine through NeupodAudio: wait for a
+// state of one queue, keep a log of every event, capture PCM.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:neupod_audio/neupod_audio.dart';
+
+import 'wav.dart';
+
+const defaultTimeout = Duration(seconds: 30);
+
+/// Every event about [queueId] from creation on, in order.
+class EventLog {
+  EventLog(NeupodAudio audio, this.queueId) {
+    _sub = audio.events.listen((e) {
+      if (e.queueId == queueId) events.add(e);
+    });
+  }
+
+  final String queueId;
+  final List<EngineEvent> events = [];
+  late final StreamSubscription<EngineEvent> _sub;
+
+  Future<void> close() => _sub.cancel();
+
+  /// Indexes in the order the engine moved through them, repeats collapsed.
+  List<int> get indexes {
+    final out = <int>[];
+    for (final e in events) {
+      final i = e.index;
+      if (i != null && (out.isEmpty || out.last != i)) out.add(i);
+    }
+    return out;
+  }
+}
+
+class EngineDriver {
+  EngineDriver(this.audio);
+
+  final NeupodAudio audio;
+
+  /// Empty, paused, repeat off, gapless on: what each test starts from
+  /// (clear keeps repeat and gapless, so they are set back here).
+  Future<void> reset() async {
+    await audio.clear();
+    await audio.setRepeatMode(EngineRepeatMode.off);
+    await audio.setGapless(true);
+  }
+
+  /// The first engine state about [queueId] that passes [test], now or
+  /// later; throws a TimeoutException naming [reason] and the last state.
+  Future<EngineEvent> reaches(
+    String queueId,
+    bool Function(EngineEvent e) test, {
+    String? reason,
+    Duration timeout = defaultTimeout,
+  }) async {
+    final found = Completer<EngineEvent>();
+    EngineEvent? last;
+    void check(EngineEvent e) {
+      if (e.queueId != queueId) return;
+      last = e;
+      if (test(e) && !found.isCompleted) found.complete(e);
+    }
+
+    final sub = audio.events.listen(check);
+    try {
+      check(await audio.getState());
+      return await found.future.timeout(
+        timeout,
+        onTimeout: () => throw TimeoutException(
+          '${reason ?? 'state'} not reached; last: ${describe(last)}',
+        ),
+      );
+    } finally {
+      await sub.cancel();
+    }
+  }
+
+  /// That [test] stays false for [duration] (an engine that moves on late
+  /// fails it); returns the last state seen.
+  Future<EngineEvent> staysFor(
+    String queueId,
+    bool Function(EngineEvent e) test,
+    Duration duration, {
+    required String reason,
+  }) async {
+    EngineEvent? bad;
+    EngineEvent? last;
+    final sub = audio.events.listen((e) {
+      if (e.queueId != queueId) return;
+      last = e;
+      if (test(e)) bad ??= e;
+    });
+    try {
+      await Future<void>.delayed(duration);
+      final now = await audio.getState();
+      if (now.queueId == queueId && test(now)) bad ??= now;
+      if (bad != null) {
+        throw StateError('$reason, but saw ${describe(bad)}');
+      }
+      return last ?? now;
+    } finally {
+      await sub.cancel();
+    }
+  }
+
+  static String describe(EngineEvent? e) => e == null
+      ? 'no event'
+      : 'queue ${e.queueId}, index ${e.index}, status ${e.status.name}, '
+            'playWhenReady ${e.playWhenReady}, isPlaying ${e.isPlaying}, '
+            'position ${e.positionMs}, start ${e.startCount}, '
+            'round ${e.round}, repeat ${e.repeatMode.name}, '
+            'error ${e.errorMessage}';
+
+  /// Starts a capture to a new file, runs [run] (which starts playback),
+  /// and returns the parsed capture once [run] has returned. The capture is
+  /// stopped even if [run] throws.
+  Future<CapturedPcm> capture(
+    String name,
+    Future<void> Function() run, {
+    Duration max = const Duration(seconds: 20),
+  }) async {
+    final path = '${Directory.systemTemp.path}/neupod_capture/$name.wav';
+    await File(path).parent.create(recursive: true);
+    if (File(path).existsSync()) File(path).deleteSync();
+    await audio.startPcmCapture(path, maxDuration: max);
+    PcmCapture? info;
+    try {
+      await run();
+    } finally {
+      info = await audio.stopPcmCapture();
+    }
+    if (info == null) {
+      throw StateError('stopPcmCapture returned null: no capture was running');
+    }
+    return CapturedPcm(info, await WavPcm.read(info.path));
+  }
+}
+
+extension PlayCaptured on EngineDriver {
+  /// Sets [items] as queue [queueId] (repeat off), captures, plays to the end
+  /// ([EngineStatus.ended]) and returns the capture.
+  Future<CapturedPcm> playToEnd(
+    String queueId,
+    List<EngineItem> items, {
+    Duration timeout = defaultTimeout,
+  }) => capture(queueId, () async {
+    await audio.setRepeatMode(EngineRepeatMode.off);
+    await audio.setQueue(queueId, items);
+    await audio.play();
+    await reaches(
+      queueId,
+      (e) => e.status == EngineStatus.ended,
+      reason: 'the queue played to its end',
+      timeout: timeout,
+    );
+  });
+}
+
+class CapturedPcm {
+  CapturedPcm(this.info, this.wav);
+
+  /// What the engine says it wrote (rate, frames, marks).
+  final PcmCapture info;
+
+  /// What the file holds.
+  final WavPcm wav;
+
+  /// Frame of the capture where entry [itemId] starts, or null.
+  int? markOf(String itemId) {
+    for (final m in info.marks) {
+      if (m.itemId == itemId) return m.frame;
+    }
+    return null;
+  }
+}
