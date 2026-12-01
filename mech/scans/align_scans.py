@@ -4,7 +4,11 @@
 
 Writes mech/scans/aligned/<name>.stl in the datum frame (origin midway between the
 locating pins, +X right seen from the front, +Y toward the LCD, +Z toward the glass,
-Z = 0 at the board's rear face), using the current mech/params.py.
+Z = 0 at the board's rear face = rib-web front face), using the current mech/params.py.
+
+The two frame halves are not re-levelled here: they come from the registered pair in
+mech/frame/parametric/ (front/rear registered to each other, see its README) and are only
+placed on the datum.
 
 Steps per scan: keep the largest connected piece → principal axes → fit the dominant
 plane (robust SVD) and level it → square the outline to X/Y (min-area rectangle) →
@@ -12,8 +16,8 @@ a fixed per-scan placement (flips/rotations found by inspection, see PLACEMENT) 
 translate onto the datum features → decimate.
 
 Raw files (6 Nov 2026, Stuart's OneDrive neuPod folder):
-    frame-new1-btm_mesh.stl        frame, FRONT face (board side)
-    1106_03frame_top_new_mesh.stl  frame, REAR face
+    1106_03frame_top_new_mesh.stl  frame, FRONT face (crossbar side; touches the front panel)
+    frame-new1-btm_mesh.stl        frame, REAR face
     pcb_top_mesh.stl               logic board, WHEEL face (holes filled by processing)
     back_in_mesh.stl               back shell inside (polished floor did not scan; rim, walls, jack, insert did)
     back-out_mesh.stl              back shell outside (standing on four feet; feet removed)
@@ -30,9 +34,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from mech import params as p  # noqa: E402
 
+REGISTERED = {   # frame halves: already levelled + registered, in the parametric model's scan frame
+    "frame_front": HERE.parent / "frame" / "parametric" / "scan_front_registered.stl",
+    "frame_rear": HERE.parent / "frame" / "parametric" / "scan_rear_registered.stl",
+}
 RAW = {
-    "frame_front": "frame-new1-btm_mesh.stl",
-    "frame_rear": "1106_03frame_top_new_mesh.stl",
     "pcb_wheel_face": "pcb_top_mesh.stl",
     "back_shell_in": "back_in_mesh.stl",
     "back_shell_out": "back-out_mesh.stl",
@@ -92,10 +98,8 @@ def rot(axis, deg):
 # Scan Z values quoted are in the levelled scan frame.
 def placement(name):
     fy = p.FRAME_CY
-    if name == "frame_front":      # rib front face at z −1.5 → RIB_Z_TOP
-        return [], (0.0, fy, p.RIB_Z_TOP + 1.5)
-    if name == "frame_rear":       # seen from behind: flip about Y; rib rear face then at z −1.5 → RIB_Z_BACK
-        return [rot([0, 1, 0], 180)], (0.0, fy, p.RIB_Z_BACK + 1.5)
+    if name in REGISTERED:         # scan frame: centred on the outer walls, z 0 = rib-web front face
+        return [], (0.0, fy, p.RIB_Z_TOP)
     if name == "pcb_wheel_face":   # long side is X; wheel nearer the TOP edge; centre switch (+0.53, +5.24 from the
         # levelled scan centre after the two rotations) → (WHEEL_CX, WHEEL_CY); board plane z 0 → BOARD_FRONT_Z
         return [rot([0, 0, 1], 90), rot([0, 0, 1], 180)], (p.WHEEL_CX - 0.53, p.WHEEL_CY - 5.24, p.BOARD_FRONT_Z)
@@ -109,13 +113,15 @@ def placement(name):
 def main(raw_dir, faces=12000):
     out = HERE / "aligned"
     out.mkdir(exist_ok=True)
-    for name, fn in RAW.items():
-        f = Path(raw_dir) / fn
+    for name, fn in list(REGISTERED.items()) + list(RAW.items()):
+        f = fn if name in REGISTERED else Path(raw_dir) / fn
         if not f.exists():
             print("missing", f)
             continue
         m = largest(trimesh.load(f))
-        if name == "back_shell_out":                  # drop the four feet it stood on
+        if name in REGISTERED:
+            pass
+        elif name == "back_shell_out":                  # drop the four feet it stood on
             m = level(principal(m), keep=0.4)
             m.update_faces(m.triangles_center[:, 2] > -3.5)
             m.remove_unreferenced_vertices()

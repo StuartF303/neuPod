@@ -4,9 +4,18 @@ Parametric CadQuery model of the iPod Classic 6G (A1238, thin) interior for comp
 space-allocation study that compares candidate board layouts. Licence: CERN-OHL-S v2
 ([LICENSE-CERN-OHL-S-2.0](../LICENSE-CERN-OHL-S-2.0)).
 
-**Frame of reference:** units mm; origin at the midpoint of the two mid-frame locating pins; +X across the
-device (right, viewed from the front), +Y toward the LCD / headphone end, +Z toward the glass; Z = 0 is the
-donor logic board's rear (component) face — the face that looks at the ribs.
+**Frames of reference** (units mm; +X right viewed from the front, +Y toward the LCD / headphone end, +Z toward
+the glass):
+- **world**, used for every exported STEP/STL: X/Y centred on the case, Z = 0 on the back shell's outer back
+  face. The device sits flat on the XY plane, face up, top at +Y. Key heights: shell rim 8.30, rib-web front
+  face (where the board sits) 7.56, crossbar top = inside of the front panel = display top 9.01, glass 10.5.
+- **datum**, used inside the Python: origin at the midpoint of the two locating pins, Z = 0 at the logic
+  board's rear face, which sits directly on the rib-web front face. `params.to_world()` converts
+  (`WORLD_SHIFT`).
+
+The mid-frame's crossbar side faces the front panel (Stuart, 30 Nov 2026). The frame part, the shell part,
+the stack in `params.py` and the aligned scans were all turned the right way round then. The frame and the
+back shell are now the parametric scan models in `frame/parametric/` and `case/`.
 
 ```
 mech/
