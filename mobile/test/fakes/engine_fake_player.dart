@@ -30,6 +30,9 @@ class EngineFakePlayer extends FakePlayer {
   /// States sent so far.
   int stateChanges = 0;
 
+  /// [setQueue] throws (an engine that refuses the queue).
+  bool failSetQueue = false;
+
   @override
   set state(PlayerState next) {
     stateChanges++;
@@ -57,6 +60,7 @@ class EngineFakePlayer extends FakePlayer {
     Duration startPosition = Duration.zero,
   }) async {
     calls.add('setQueue($startIndex, ${startPosition.inMilliseconds})');
+    if (failSetQueue) throw StateError('the engine refused the queue');
     handed = null;
     state = state.copyWith(
       queue: List.unmodifiable(items),

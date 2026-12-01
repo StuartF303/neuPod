@@ -152,6 +152,16 @@ final class LocalLibraryScanner implements LibraryScanner {
       _db.sources,
     )..where((s) => s.kind.isIn(_kinds) & s.uriOrBookmark.isNotIn(held))).go();
 
+    // A row for every folder held, available or not, before any is walked:
+    // a folder without a complete scan (`last_complete_scan` null) then
+    // shows as such, even one never available or one a kill cut off before
+    // its turn (resume does not take its songs for gone).
+    // Insert only: a name is updated when the folder is walked, never while
+    // it is away (an unavailable folder's name may be a fallback).
+    for (final folder in folders) {
+      await _sourceFor(folder, rename: false);
+    }
+    var firstComplete = false;
     for (final folder in folders) {
       if (!folder.available) continue; // its tracks stay until it is removed
       final sourceId = await _sourceFor(folder);
@@ -202,6 +212,11 @@ final class LocalLibraryScanner implements LibraryScanner {
       await _storeCovers(sourceId, covers, complete: complete);
 
       if (complete) {
+        // Listed in full: its tracks are now the whole folder.
+        final before = await (_db.select(
+          _db.sources,
+        )..where((s) => s.id.equals(sourceId))).getSingle();
+        if (before.lastCompleteScan == null) firstComplete = true;
         final gone = known.keys.where((p) => !seen.contains(p)).toList();
         for (final p in gone) {
           moves.gone(known[p]!);
@@ -214,6 +229,14 @@ final class LocalLibraryScanner implements LibraryScanner {
               ))
               .go();
         }
+        // Marked once its gone tracks are gone too.
+        await (_db.update(
+          _db.sources,
+        )..where((s) => s.id.equals(sourceId))).write(
+          SourcesCompanion(
+            lastCompleteScan: Value(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
       }
       yield ScanProgress(filesFound: found, filesRead: read);
     }
@@ -233,7 +256,12 @@ final class LocalLibraryScanner implements LibraryScanner {
         // itself worked.
       }
     }
-    yield ScanProgress(filesFound: found, filesRead: read, done: true);
+    yield ScanProgress(
+      filesFound: found,
+      filesRead: read,
+      done: true,
+      firstComplete: firstComplete,
+    );
   }
 
   /// Notes each track's folder cover file (`art_folder_pick` over the
@@ -327,12 +355,12 @@ final class LocalLibraryScanner implements LibraryScanner {
         !(UnreadableReason.fromCode(k.reasonCode)?.transient ?? false);
   }
 
-  Future<int> _sourceFor(LibraryFolder folder) async {
+  Future<int> _sourceFor(LibraryFolder folder, {bool rename = true}) async {
     final existing = await (_db.select(
       _db.sources,
     )..where((s) => s.uriOrBookmark.equals(folder.id))).getSingleOrNull();
     if (existing != null) {
-      if (existing.displayName != folder.name) {
+      if (rename && existing.displayName != folder.name) {
         await (_db.update(_db.sources)..where((s) => s.id.equals(existing.id)))
             .write(SourcesCompanion(displayName: Value(folder.name)));
       }

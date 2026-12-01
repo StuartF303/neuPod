@@ -79,6 +79,19 @@ void main() {
     });
   });
 
+  test('5 to 6: sources keep their rows, never completed (resume waits '
+      'for their next complete scan)', () async {
+    final schema = await verifier.schemaAt(5);
+    final before = _fillEveryTable(schema.rawDatabase, 5);
+    final db = LibraryDatabase(schema.newConnection());
+    await verifier.migrateAndValidate(db, 6);
+    final source = (await db.select(db.sources).get()).single;
+    expect(source.uriOrBookmark, before['sources']!['uri_or_bookmark']);
+    expect(source.lastCompleteScan, isNull);
+    expect(await db.select(db.tracks).get(), hasLength(1));
+    await db.close();
+  });
+
   test('1 to 2: tracks keep their rows and get no firmware text until a '
       'rescan', () async {
     final schema = await verifier.schemaAt(1);
