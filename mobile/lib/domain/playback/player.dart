@@ -77,6 +77,17 @@ abstract interface class Player {
   /// player's queue. False, and nothing changes, when the engine has none.
   Future<bool> adoptQueue();
 
+  /// The id the engine knows the current queue by, null for none: saved
+  /// with the resume record, to match [queueEndedWhileAway] against it.
+  String? get queueId;
+
+  /// The id of the queue Next on its last entry ended
+  /// ([StopReason.nextAtEnd]), when the engine has no queue now and nothing
+  /// replaced or played that queue since: the process died in between (a
+  /// Bluetooth Next with no Dart running, then the process killed). Null
+  /// otherwise. [clear] forgets it.
+  Future<String?> queueEndedWhileAway();
+
   Future<void> play();
 
   Future<void> pause();

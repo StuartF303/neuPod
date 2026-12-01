@@ -191,10 +191,10 @@ private func nilOrValue<T>(_ value: Any?) -> T? {
 
 /// What the engine is doing, independent of whether the user asked to play.
 enum EngineStatus: Int, CaseIterable {
-  /// Nothing loaded, stopped after an error, or stopped by a command at the
-  /// end of the queue (Next on the last entry with repeat off, as the
-  /// firmware's `player_next` stops: the queue is kept, and there is no
-  /// [EngineEvent.errorMessage]).
+  /// Nothing loaded, stopped after an error, or stopped by a command with
+  /// the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
+  /// on the last entry with repeat off or one ([EngineEvent.stopReason] says
+  /// which).
   case idle = 0
   /// Opening or buffering the current item.
   case loading = 1
@@ -205,6 +205,22 @@ enum EngineStatus: Int, CaseIterable {
   /// entry at its end: the engine never empties a queue on its own. Only an
   /// entry that played out ends this way, never a command.
   case ended = 3
+}
+
+/// Why a command stopped the engine with the queue kept
+/// ([EngineEvent.stopReason]).
+enum EngineStopReason: Int, CaseIterable {
+  /// A plain Stop: a Bluetooth device's, a car's, a watch's or the
+  /// notification's (on Android, the session's `stop`). The firmware's
+  /// `player_stop` keeps the place to resume: the queue stays.
+  case stop = 0
+  /// Next on the last entry with repeat off or one, from any path (the app,
+  /// the lock screen, the notification, a headset, Bluetooth, a car): the
+  /// firmware's `player_next` at `PQ_END`, which ends the queue
+  /// (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
+  /// the Dart side ends it. After a plain [stop], Next behaves as when not
+  /// stopped: it moves on, and on the last entry gives this reason.
+  case nextAtEnd = 1
 }
 
 /// Repeat, as the firmware's `pq_repeat_t` (app/include/play_queue.h).
@@ -510,6 +526,13 @@ struct EngineEvent: Hashable, CustomStringConvertible {
   /// into the round given with [AudioHostApi.setNextRound].
   var round: Int64
   var repeatMode: EngineRepeatMode
+  /// Why the engine stopped, while it is [EngineStatus.idle] with a queue
+  /// and no [errorMessage] because a command stopped it; null at every
+  /// other time (a start, a play, a new queue or [AudioHostApi.clear]
+  /// drops it). A state rather than a one-off event, so a Dart side that
+  /// was not listening when it happened (Android's service lives on
+  /// without one) still reads it.
+  var stopReason: EngineStopReason? = nil
   /// Where the sound goes, and at what rate and depth.
   var output: EngineOutput
 
@@ -531,7 +554,8 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     let startCount = pigeonVar_list[12] as! Int64
     let round = pigeonVar_list[13] as! Int64
     let repeatMode = pigeonVar_list[14] as! EngineRepeatMode
-    let output = pigeonVar_list[15] as! EngineOutput
+    let stopReason: EngineStopReason? = nilOrValue(pigeonVar_list[15])
+    let output = pigeonVar_list[16] as! EngineOutput
 
     return EngineEvent(
       queueId: queueId,
@@ -549,6 +573,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
       startCount: startCount,
       round: round,
       repeatMode: repeatMode,
+      stopReason: stopReason,
       output: output
     )
   }
@@ -569,6 +594,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
       startCount,
       round,
       repeatMode,
+      stopReason,
       output,
     ]
   }
@@ -576,7 +602,7 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.status, rhs.status) && MessagesPigeonInternal.deepEquals(lhs.playWhenReady, rhs.playWhenReady) && MessagesPigeonInternal.deepEquals(lhs.isPlaying, rhs.isPlaying) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.positionMs, rhs.positionMs) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs) && MessagesPigeonInternal.deepEquals(lhs.queueLength, rhs.queueLength) && MessagesPigeonInternal.deepEquals(lhs.format, rhs.format) && MessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage) && MessagesPigeonInternal.deepEquals(lhs.skipsUnplayable, rhs.skipsUnplayable) && MessagesPigeonInternal.deepEquals(lhs.startCount, rhs.startCount) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.output, rhs.output)
+    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.status, rhs.status) && MessagesPigeonInternal.deepEquals(lhs.playWhenReady, rhs.playWhenReady) && MessagesPigeonInternal.deepEquals(lhs.isPlaying, rhs.isPlaying) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.itemId, rhs.itemId) && MessagesPigeonInternal.deepEquals(lhs.positionMs, rhs.positionMs) && MessagesPigeonInternal.deepEquals(lhs.durationMs, rhs.durationMs) && MessagesPigeonInternal.deepEquals(lhs.queueLength, rhs.queueLength) && MessagesPigeonInternal.deepEquals(lhs.format, rhs.format) && MessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage) && MessagesPigeonInternal.deepEquals(lhs.skipsUnplayable, rhs.skipsUnplayable) && MessagesPigeonInternal.deepEquals(lhs.startCount, rhs.startCount) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.stopReason, rhs.stopReason) && MessagesPigeonInternal.deepEquals(lhs.output, rhs.output)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -596,11 +622,12 @@ struct EngineEvent: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: startCount, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: round, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: repeatMode, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: stopReason, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: output, hasher: &hasher)
   }
 
   public var description: String {
-    return "EngineEvent(queueId: \(String(describing: queueId)), status: \(String(describing: status)), playWhenReady: \(String(describing: playWhenReady)), isPlaying: \(String(describing: isPlaying)), index: \(String(describing: index)), itemId: \(String(describing: itemId)), positionMs: \(String(describing: positionMs)), durationMs: \(String(describing: durationMs)), queueLength: \(String(describing: queueLength)), format: \(String(describing: format)), errorMessage: \(String(describing: errorMessage)), skipsUnplayable: \(String(describing: skipsUnplayable)), startCount: \(String(describing: startCount)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), output: \(String(describing: output)))"
+    return "EngineEvent(queueId: \(String(describing: queueId)), status: \(String(describing: status)), playWhenReady: \(String(describing: playWhenReady)), isPlaying: \(String(describing: isPlaying)), index: \(String(describing: index)), itemId: \(String(describing: itemId)), positionMs: \(String(describing: positionMs)), durationMs: \(String(describing: durationMs)), queueLength: \(String(describing: queueLength)), format: \(String(describing: format)), errorMessage: \(String(describing: errorMessage)), skipsUnplayable: \(String(describing: skipsUnplayable)), startCount: \(String(describing: startCount)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), stopReason: \(String(describing: stopReason)), output: \(String(describing: output)))"
   }
 }
 
@@ -616,6 +643,16 @@ struct EngineQueue: Hashable, CustomStringConvertible {
   var round: Int64
   var repeatMode: EngineRepeatMode
   var gapless: Bool
+  /// The id of a queue that Next on its last entry ended
+  /// ([EngineStopReason.nextAtEnd]) and that nothing has replaced or played
+  /// since, kept on disk, so it outlives the process: when the engine has
+  /// no queue at launch (the process died after a Bluetooth Next with no
+  /// Dart running), it says the queue the saved record describes was ended.
+  /// Null otherwise. Any new queue, insert into an empty queue, [clear],
+  /// removal of the current entry, or start of that queue again drops it.
+  /// The Dart side matches it against the id its saved record was made
+  /// with, and clears only that record.
+  var endedQueueId: String? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -626,6 +663,7 @@ struct EngineQueue: Hashable, CustomStringConvertible {
     let round = pigeonVar_list[3] as! Int64
     let repeatMode = pigeonVar_list[4] as! EngineRepeatMode
     let gapless = pigeonVar_list[5] as! Bool
+    let endedQueueId: String? = nilOrValue(pigeonVar_list[6])
 
     return EngineQueue(
       queueId: queueId,
@@ -633,7 +671,8 @@ struct EngineQueue: Hashable, CustomStringConvertible {
       index: index,
       round: round,
       repeatMode: repeatMode,
-      gapless: gapless
+      gapless: gapless,
+      endedQueueId: endedQueueId
     )
   }
   func toList() -> [Any?] {
@@ -644,13 +683,14 @@ struct EngineQueue: Hashable, CustomStringConvertible {
       round,
       repeatMode,
       gapless,
+      endedQueueId,
     ]
   }
   static func == (lhs: EngineQueue, rhs: EngineQueue) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.items, rhs.items) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.gapless, rhs.gapless)
+    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.items, rhs.items) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.gapless, rhs.gapless) && MessagesPigeonInternal.deepEquals(lhs.endedQueueId, rhs.endedQueueId)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -661,10 +701,11 @@ struct EngineQueue: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: round, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: repeatMode, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: gapless, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: endedQueueId, hasher: &hasher)
   }
 
   public var description: String {
-    return "EngineQueue(queueId: \(String(describing: queueId)), items: \(String(describing: items)), index: \(String(describing: index)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), gapless: \(String(describing: gapless)))"
+    return "EngineQueue(queueId: \(String(describing: queueId)), items: \(String(describing: items)), index: \(String(describing: index)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), gapless: \(String(describing: gapless)), endedQueueId: \(String(describing: endedQueueId)))"
   }
 }
 
@@ -884,30 +925,36 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
     case 130:
       let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
       if let enumResultAsInt = enumResultAsInt {
-        return EngineRepeatMode(rawValue: enumResultAsInt)
+        return EngineStopReason(rawValue: enumResultAsInt)
       }
       return nil
     case 131:
       let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
       if let enumResultAsInt = enumResultAsInt {
-        return EngineRoute(rawValue: enumResultAsInt)
+        return EngineRepeatMode(rawValue: enumResultAsInt)
       }
       return nil
     case 132:
-      return EngineOutput.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return EngineRoute(rawValue: enumResultAsInt)
+      }
+      return nil
     case 133:
-      return EngineItem.fromList(self.readValue() as! [Any?])
+      return EngineOutput.fromList(self.readValue() as! [Any?])
     case 134:
-      return EngineFormat.fromList(self.readValue() as! [Any?])
+      return EngineItem.fromList(self.readValue() as! [Any?])
     case 135:
-      return EngineEvent.fromList(self.readValue() as! [Any?])
+      return EngineFormat.fromList(self.readValue() as! [Any?])
     case 136:
-      return EngineQueue.fromList(self.readValue() as! [Any?])
+      return EngineEvent.fromList(self.readValue() as! [Any?])
     case 137:
-      return PcmCaptureMark.fromList(self.readValue() as! [Any?])
+      return EngineQueue.fromList(self.readValue() as! [Any?])
     case 138:
-      return PcmCapture.fromList(self.readValue() as! [Any?])
+      return PcmCaptureMark.fromList(self.readValue() as! [Any?])
     case 139:
+      return PcmCapture.fromList(self.readValue() as! [Any?])
+    case 140:
       return SessionInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -920,35 +967,38 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     if let value = value as? EngineStatus {
       super.writeByte(129)
       super.writeValue(value.rawValue)
-    } else if let value = value as? EngineRepeatMode {
+    } else if let value = value as? EngineStopReason {
       super.writeByte(130)
       super.writeValue(value.rawValue)
-    } else if let value = value as? EngineRoute {
+    } else if let value = value as? EngineRepeatMode {
       super.writeByte(131)
       super.writeValue(value.rawValue)
-    } else if let value = value as? EngineOutput {
+    } else if let value = value as? EngineRoute {
       super.writeByte(132)
-      super.writeValue(value.toList())
-    } else if let value = value as? EngineItem {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? EngineOutput {
       super.writeByte(133)
       super.writeValue(value.toList())
-    } else if let value = value as? EngineFormat {
+    } else if let value = value as? EngineItem {
       super.writeByte(134)
       super.writeValue(value.toList())
-    } else if let value = value as? EngineEvent {
+    } else if let value = value as? EngineFormat {
       super.writeByte(135)
       super.writeValue(value.toList())
-    } else if let value = value as? EngineQueue {
+    } else if let value = value as? EngineEvent {
       super.writeByte(136)
       super.writeValue(value.toList())
-    } else if let value = value as? PcmCaptureMark {
+    } else if let value = value as? EngineQueue {
       super.writeByte(137)
       super.writeValue(value.toList())
-    } else if let value = value as? PcmCapture {
+    } else if let value = value as? PcmCaptureMark {
       super.writeByte(138)
       super.writeValue(value.toList())
-    } else if let value = value as? SessionInfo {
+    } else if let value = value as? PcmCapture {
       super.writeByte(139)
+      super.writeValue(value.toList())
+    } else if let value = value as? SessionInfo {
+      super.writeByte(140)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)

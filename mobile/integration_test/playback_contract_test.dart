@@ -3,8 +3,9 @@
 // The phase 4 playback contract (decision 0014) on the real engines, on an
 // Android emulator and an iOS simulator: the queue read back through the
 // Android session, entry ids through edits, the start count on restarts,
-// the skip-back rule's 4.0 s boundary, and the next round's checks. Driven
-// through NeupodAudio with queue ids of its own.
+// the skip-back rule's 4.0 s boundary, the next round's checks, and the
+// stop reason of Next on the last entry. Driven through NeupodAudio with
+// queue ids of its own.
 
 import 'dart:async';
 import 'dart:io';
@@ -233,6 +234,88 @@ void main() {
       reason: 'restarted',
     );
     expect(restarted.index, 1);
+  });
+
+  testWidgets('Next on the last entry stops with the reason nextAtEnd', (
+    tester,
+  ) async {
+    final wav = await _toneWav('six_seconds', const Duration(seconds: 6));
+    List<EngineItem> items(String q) => [
+      EngineItem(id: '$q:0', uri: wav),
+      EngineItem(id: '$q:1', uri: wav),
+    ];
+    addTearDown(() => audio.setRepeatMode(EngineRepeatMode.off));
+
+    // Repeat off, then one: Next ignores repeat one (`pq_next`), so both
+    // stop at the end of the queue, the queue and the index kept.
+    for (final mode in [EngineRepeatMode.off, EngineRepeatMode.one]) {
+      final q = 'it-next-end-${mode.name}';
+      await audio.setRepeatMode(mode);
+      await audio.setQueue(q, items(q), startIndex: 1);
+      await audio.play();
+      final playing = await reaches(
+        q,
+        (e) => e.isPlaying && e.index == 1,
+        reason: 'playing the last entry ($mode)',
+      );
+      expect(playing.stopReason, isNull);
+      await audio.skipToNext();
+      final idle = await reaches(
+        q,
+        (e) => e.status == EngineStatus.idle,
+        reason: 'idle after Next ($mode)',
+      );
+      expect(idle.stopReason, EngineStopReason.nextAtEnd, reason: '$mode');
+      expect(idle.index, 1);
+      expect(idle.queueLength, 2);
+      expect(idle.errorMessage, isNull);
+      expect(idle.playWhenReady, isFalse);
+      // Remembered on disk for a launch after the process died.
+      expect((await audio.getQueue()).endedQueueId, q, reason: '$mode');
+
+      // A start drops the reason, and the ended queue is not ended any more.
+      await audio.play();
+      final again = await reaches(
+        q,
+        (e) => e.status != EngineStatus.idle,
+        reason: 'loading again after play ($mode)',
+      );
+      expect(again.stopReason, isNull);
+      expect((await audio.getQueue()).endedQueueId, isNull, reason: '$mode');
+      await audio.pause();
+    }
+
+    // A new queue drops the ended one.
+    const next = 'it-next-end-new';
+    await audio.setRepeatMode(EngineRepeatMode.off);
+    await audio.setQueue(next, items(next), startIndex: 1);
+    await reaches(next, (e) => e.status == EngineStatus.ready, reason: 'ready');
+    await audio.skipToNext();
+    await reaches(next, (e) => e.status == EngineStatus.idle, reason: 'ended');
+    expect((await audio.getQueue()).endedQueueId, next);
+    const fresh = 'it-next-end-fresh';
+    await audio.setQueue(fresh, items(fresh));
+    expect((await audio.getQueue()).endedQueueId, isNull);
+    await audio.skipTo(1);
+    await audio.skipToNext();
+    await reaches(fresh, (e) => e.status == EngineStatus.idle, reason: 'ended');
+    await audio.clear();
+    expect((await audio.getQueue()).endedQueueId, isNull, reason: 'clear');
+
+    // Repeat all: Next on the last entry wraps; no stop, no reason.
+    const all = 'it-next-end-all';
+    await audio.setRepeatMode(EngineRepeatMode.all);
+    await audio.setQueue(all, items(all), startIndex: 1);
+    await audio.play();
+    await reaches(all, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await audio.skipToNext();
+    final wrapped = await reaches(
+      all,
+      (e) => e.round == 1 && e.index == 0,
+      reason: 'wrapped',
+    );
+    expect(wrapped.status, isNot(EngineStatus.idle));
+    expect(wrapped.stopReason, isNull);
   });
 
   testWidgets('a wrong next round is refused', (tester) async {

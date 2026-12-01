@@ -174,6 +174,7 @@ EngineEvent _event({
   int round = 0,
   EngineRepeatMode repeatMode = EngineRepeatMode.off,
   EngineOutput? output,
+  EngineStopReason? stopReason,
 }) => EngineEvent(
   skipsUnplayable: skipsUnplayable,
   startCount: startCount,
@@ -192,6 +193,7 @@ EngineEvent _event({
   queueLength: queueLength,
   errorMessage: error,
   format: format,
+  stopReason: stopReason,
 );
 
 /// The engine's queue [queueId] holding [entries] (entry id, track).
@@ -372,6 +374,94 @@ void main() {
     await pumpEventQueue();
     expect(states.last, s);
     await sub.cancel();
+  });
+
+  test('the engine\'s stop reason reaches the state, and a new queue drops '
+      'it', () async {
+    await player.setQueue([_flac, _mp3]);
+    expect(player.state.stopReason, isNull);
+    for (final (engine, domain) in [
+      (EngineStopReason.nextAtEnd, StopReason.nextAtEnd),
+      (EngineStopReason.stop, StopReason.stop),
+    ]) {
+      audio.emit(
+        _event(
+          queueId: 'q1',
+          index: 1,
+          status: EngineStatus.idle,
+          playWhenReady: false,
+          stopReason: engine,
+        ),
+      );
+      expect(player.state.status, PlaybackStatus.idle);
+      expect(player.state.stopReason, domain);
+      expect(player.state.queue, hasLength(2), reason: 'the queue is kept');
+    }
+    audio.emit(_event(queueId: 'q1', index: 1));
+    expect(player.state.stopReason, isNull);
+
+    audio.emit(
+      _event(
+        queueId: 'q1',
+        status: EngineStatus.idle,
+        playWhenReady: false,
+        stopReason: EngineStopReason.nextAtEnd,
+      ),
+    );
+    await player.setQueue([_flac]);
+    expect(player.state.stopReason, isNull);
+  });
+
+  test(
+    'an earlier queue\'s nextAtEnd arriving after setQueue is ignored',
+    () async {
+      await player.setQueue([_flac, _mp3]);
+      await player.setQueue([_mp3]);
+      audio.emit(
+        _event(
+          queueId: 'q1',
+          index: 1,
+          status: EngineStatus.idle,
+          playWhenReady: false,
+          stopReason: EngineStopReason.nextAtEnd,
+        ),
+      );
+      expect(player.state.stopReason, isNull);
+      expect(player.state.queue, [_mp3]);
+    },
+  );
+
+  test(
+    'queueEndedWhileAway: an empty engine that remembers an ended queue',
+    () async {
+      audio.engineQueue = EngineQueue(
+        items: [],
+        round: 0,
+        repeatMode: EngineRepeatMode.off,
+        gapless: true,
+        endedQueueId: 'q7',
+      );
+      expect(await player.queueEndedWhileAway(), 'q7');
+      // A queue the engine still has is adopted instead (its own state says).
+      audio.engineQueue = _engineQueue('q7', [('q7:0', _flac)])
+        ..endedQueueId = 'q7';
+      expect(await player.queueEndedWhileAway(), isNull);
+      audio.engineQueue = EngineQueue(
+        items: [],
+        round: 0,
+        repeatMode: EngineRepeatMode.off,
+        gapless: true,
+      );
+      expect(await player.queueEndedWhileAway(), isNull);
+    },
+  );
+
+  test('queueId is the id given to the engine', () async {
+    expect(player.queueId, isNull);
+    await player.setQueue([_flac]);
+    expect(player.queueId, 'q1');
+    await player.clear();
+    expect(player.queueId, isNull);
   });
 
   test('states starts with the current snapshot', () async {
