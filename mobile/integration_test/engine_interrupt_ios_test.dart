@@ -208,6 +208,8 @@ void main() {
     String q,
     List<String> names, {
     String action = 'configurationChange',
+    String? arm,
+    String? replyContains,
   }) async {
     final before = await playPastInterruptPoint(q, names);
     final clock = Stopwatch()..start();
@@ -216,7 +218,12 @@ void main() {
       if (e.queueId == q) after.add((clock.elapsed, e));
     });
     try {
-      debugPrint('debugEngine($action): ${await audio.debugEngine(action)}');
+      if (arm != null) {
+        debugPrint('debugEngine($arm): ${await audio.debugEngine(arm)}');
+      }
+      final reply = await audio.debugEngine(action);
+      debugPrint('debugEngine($action): $reply');
+      if (replyContains != null) expect(reply, contains(replyContains));
       final ended = await reaches(
         q,
         (e) => e.status == EngineStatus.ended,
@@ -233,35 +240,49 @@ void main() {
     bool Function(EngineEvent e) test,
   ) => events.firstWhere((t) => test(t.$2)).$1;
 
-  /// Interrupts [name] with [action] and checks it resumed where it was and
-  /// played the rest: not ended early, not restarted or advanced. [waitMs]
-  /// is how long the engine may legitimately wait before reloading.
+  /// Interrupts [name] with [action] (after [arm], if given) and checks it
+  /// resumed where it was and played the rest: not ended early, not
+  /// restarted or advanced. [waitMs] is how long the engine may
+  /// legitimately wait before reloading; [mustWaitMs], how long it must
+  /// (the end comes at least that much later than the rest alone would).
+  /// [intentKept]: the play intent never drops on the way.
   Future<void> resumesAndEndsOnTime(
     String name, {
     String action = 'configurationChange',
+    String? arm,
+    String? replyContains,
     int waitMs = 0,
+    int mustWaitMs = 0,
+    bool intentKept = false,
   }) async {
-    final q = 'interrupt-$action-${name.split('.').first}';
+    final q = 'interrupt-${arm ?? ''}$action-${name.split('.').first}';
     final total = durationMs(name);
-    final r = await interruptAndPlayOut(q, [name], action: action);
+    final r = await interruptAndPlayOut(
+      q,
+      [name],
+      action: action,
+      arm: arm,
+      replyContains: replyContains,
+    );
     final rest = total - r.before.positionMs;
     final took = firstAt(
       r.after,
       (e) => e.status == EngineStatus.ended,
     ).inMilliseconds;
     debugPrint(
-      '$name ($action): interrupted at ${r.before.positionMs} ms; the '
-      'remaining $rest ms took $took ms',
+      '$name (${arm == null ? '' : '$arm, '}$action): interrupted at '
+      '${r.before.positionMs} ms; the remaining $rest ms took $took ms',
     );
 
     // Not ended by the stop: the rest of the track was played.
-    expect(took, greaterThanOrEqualTo(rest - _earlyByMs));
+    expect(took, greaterThanOrEqualTo(rest + mustWaitMs - _earlyByMs));
     expect(took, lessThanOrEqualTo(rest + waitMs + 1500));
     // Resumed, not restarted or advanced: the same start, the same entry.
     for (final (_, e) in r.after) {
       expect(e.startCount, r.before.startCount, reason: '$e');
       expect(e.index, 0, reason: '$e');
       expect(e.errorMessage, isNull, reason: '$e');
+      if (intentKept) expect(e.playWhenReady, isTrue, reason: '$e');
     }
     final resumed = r.after
         .map((t) => t.$2)
@@ -381,16 +402,60 @@ void main() {
     await gaplessPairJoinsOnTime('earlyCompletion');
   });
 
+  // The other way round: a node whose time stops moving while the engine
+  // runs and the node still says it plays, with its completion come early.
+  // AVAudioEngine has no public way to make one (a disconnected or paused
+  // node reports not playing), so `freezeNode` pins the engine's reading of
+  // the node's time: this tests the engine's decision. The engine looks
+  // again at most every 0.25 s and takes time standing still for 0.2 s as
+  // a stop: it holds the position, and its fallback reloads 0.5 s later.
+  // Without that it would look at the standing time for ever, and the track
+  // would never end.
+  testWidgets('a node whose time stands still is taken for a stop and '
+      'reloaded where it was', (tester) async {
+    await resumesAndEndsOnTime(
+      'vorbis_44k_st.ogg',
+      action: 'freezeNode',
+      // The engine read the pinned time as short of the end, not as a stop:
+      // the standing-time path is the one under test.
+      replyContains: 'the engine saw short(',
+      // At most 0.25 s to the first look again, 0.2 s more for it to count
+      // as standing still (one more look), then the 0.5 s fallback.
+      waitMs: 1250,
+    );
+  });
+
+  // The fallback reload may find the output not ready to start this soon:
+  // the first start fails (on purpose here), quietly: the play intent and
+  // the need to reload stay, no error is shown, and one retry 1.5 s later
+  // starts it. So the end comes at least 0.5 + 1.5 s later than the rest of
+  // the track alone would.
+  testWidgets('a fallback reload whose start fails keeps the intent and '
+      'retries', (tester) async {
+    await resumesAndEndsOnTime(
+      'vorbis_44k_st.ogg',
+      arm: 'failNextStart',
+      action: 'stopOnly',
+      waitMs: 2000,
+      mustWaitMs: 2000,
+      intentKept: true,
+    );
+  });
+
   group('with a 93 ms IO buffer (iOS locked in the background)', () {
+    // The preference found before the group set its own, put back after.
+    late double preferredBefore;
     setUp(() async {
       final set = await audio.debugEngine('ioBuffer:0.093');
       debugPrint('large IO buffer: $set');
+      final was = RegExp(r'was preferring ([0-9.e-]+) s').firstMatch(set);
+      expect(was, isNotNull, reason: set);
+      preferredBefore = double.parse(was!.group(1)!);
     });
     tearDown(() async {
       await audio.clear();
-      debugPrint(
-        'IO buffer back: ${await audio.debugEngine('ioBuffer:0.005')}',
-      );
+      final back = await audio.debugEngine('ioBuffer:$preferredBefore');
+      debugPrint('IO buffer back: $back');
     });
 
     /// The session's IO buffer now (asked again while it is active).
