@@ -23,6 +23,18 @@
 /// and the place in it ([ResumePlace], written on every event), tied by a
 /// generation number so that a mixed pair never loads (the device's path
 /// check across its two settings items).
+///
+/// Finding the saved songs again, at launch: by file (the library database
+/// is not backed up, and a rebuild gives new ids). A song still in the
+/// library that cannot play now is not gone. A song not found is gone only
+/// when every folder has been listed in full at least once
+/// (`sources.last_complete_scan`; a scan with a folder unavailable or a walk
+/// cut short does not count); otherwise it is not known yet
+/// ([ResumeTrack.unknown]). Songs not playable or not known are left out of
+/// a restored queue; if the saved song is one of them, nothing is restored
+/// and the record is kept, and the app looks again when a folder's first
+/// complete scan lands. The record is dropped only when every song is gone,
+/// or the pair does not hold together.
 library;
 
 import 'package:neupod/domain/playback/play_queue.dart';
@@ -199,10 +211,24 @@ abstract interface class ResumeStore {
 /// A saved entry as the library has it now, with its file's size (0 when
 /// unknown).
 final class ResumeTrack {
-  const ResumeTrack(this.item, {this.size = 0, this.playable = true});
+  const ResumeTrack(this.item, {this.size = 0, this.playable = true})
+    : known = true;
+
+  /// An entry not found in a library some of whose folders have never been
+  /// listed in full: it may be in one of them, so it is neither there nor
+  /// gone. Left out of a restored queue; if it is the saved song, nothing is
+  /// restored yet and the record is kept.
+  ResumeTrack.unknown(ResumeEntry entry)
+    : item = QueueItem(id: entry.trackId, uri: entry.uri),
+      size = 0,
+      playable = false,
+      known = false;
 
   final QueueItem item;
   final int size;
+
+  /// Found in the library, or known to be gone; false for [unknown].
+  final bool known;
 
   /// It can be played now. A song still in the library that cannot play
   /// for the moment (an iCloud file not on the phone, a folder whose

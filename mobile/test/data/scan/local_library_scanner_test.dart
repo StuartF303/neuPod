@@ -12,6 +12,7 @@ import 'package:neupod/data/db/drift_library_repository.dart';
 import 'package:neupod/data/db/drift_track_stats_store.dart';
 import 'package:neupod/data/db/library_database.dart';
 import 'package:neupod/data/db/stats_database.dart';
+import 'package:neupod/data/playback/drift_track_sizes.dart';
 import 'package:neupod/data/scan/local_library_scanner.dart';
 import 'package:neupod/domain/library/library_folder.dart';
 import 'package:neupod/domain/library/play_stats.dart';
@@ -533,6 +534,104 @@ void main() {
     File('${tmp.path}/music/keep/a.flac').deleteSync();
     await scanner.scan().drain<void>();
     expect((await tracks()).map((t) => t.title), ['B']);
+  });
+
+  group('a complete scan (resume trusts a song not found only after one)', () {
+    Future<Map<String, int?>> marks() async => {
+      for (final s in await db.select(db.sources).get())
+        s.uriOrBookmark: s.lastCompleteScan,
+    };
+
+    test('a folder listed in full is marked, and its first such scan says '
+        'so once', () async {
+      put('a.flac', flac(['TITLE=A']));
+      final (_, _, scanner) = setUpScanner();
+      final first = (await scanner.scan().toList()).last;
+      expect(first.done, isTrue);
+      expect(first.firstComplete, isTrue);
+      expect((await marks())['m'], isNotNull);
+      final again = (await scanner.scan().toList()).last;
+      expect(again.firstComplete, isFalse, reason: 'not the first any more');
+    });
+
+    test('a walk cut short does not mark the folder', () async {
+      put('keep/a.flac', flac(['TITLE=A']));
+      put('b.flac', flac(['TITLE=B']));
+      final (api, _, scanner) = setUpScanner();
+      api.unreadablePrefix = 'keep/';
+      final last = (await scanner.scan().toList()).last;
+      expect(last.done, isTrue);
+      expect(last.error, isNull);
+      expect(last.firstComplete, isFalse);
+      expect((await marks())['m'], isNull);
+    });
+
+    test('a folder away keeps its name: the row is only inserted while it '
+        'is away, never renamed to a fallback', () async {
+      put('a.flac', flac(['TITLE=A']));
+      LibraryFolder named(String name, {bool available = true}) =>
+          LibraryFolder(
+            id: 'm',
+            name: name,
+            kind: FolderKind.pickedFolder,
+            available: available,
+          );
+      final access = FakeFolderAccess([named('A')]);
+      final (_, _, scanner) = setUpScanner(access: access);
+      await scanner.scan().drain<void>();
+      Future<String> name() async =>
+          (await db.select(db.sources).getSingle()).displayName;
+      expect(await name(), 'A');
+
+      access.held
+        ..clear()
+        ..add(named('Music/A', available: false)); // Android's fallback
+      await scanner.scan().drain<void>();
+      expect(await name(), 'A');
+
+      access.held
+        ..clear()
+        ..add(named('A2'));
+      await scanner.scan().drain<void>();
+      expect(await name(), 'A2', reason: 'renamed when it is walked');
+    });
+
+    test(
+      'an unavailable folder gets its row, unmarked: its songs are not '
+      'known yet, while a song missing under the marked folder is gone',
+      () async {
+        put('a.flac', flac(['TITLE=A']));
+        put('b.flac', flac(['TITLE=B']));
+        final access = FakeFolderAccess([
+          folder('m'),
+          folder('away', available: false),
+        ]);
+        final (_, _, scanner) = setUpScanner(access: access);
+        final last = (await scanner.scan().toList()).last;
+        expect(last.firstComplete, isTrue, reason: 'm was listed in full');
+        final m = await marks();
+        expect(m.keys, unorderedEquals(['m', 'away']));
+        expect(m['m'], isNotNull);
+        expect(m['away'], isNull);
+
+        // b.flac is deleted and m listed again: b is gone from m.
+        final bUri = (await db.select(db.tracks).get())
+            .firstWhere((t) => t.title == 'B')
+            .uri;
+        File('${tmp.path}/music/b.flac').deleteSync();
+        await scanner.scan().drain<void>();
+        final lookup = await DriftTrackSizes(db)
+            .byUris([bUri, 'x:///away/c.flac']);
+        expect(lookup.files, isEmpty);
+        expect(lookup.everySourceComplete, isFalse);
+        expect(goneIfMissing(lookup, bUri), isTrue, reason: 'under m, listed');
+        expect(
+          goneIfMissing(lookup, 'x:///away/c.flac'),
+          isFalse,
+          reason: 'not under a folder listed in full',
+        );
+      },
+    );
   });
 
   test('a transient failure is retried on the next scan', () async {

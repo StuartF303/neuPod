@@ -357,6 +357,25 @@ class NeupodPlayer implements Player {
 
   void _onEvent(EngineEvent event) {
     if (_states.isClosed) return;
+    // The engine lost this player's queue: a fresh engine (Android's service
+    // recreated under the live app) reports no queue id, nothing queued and
+    // its start count from the start. Shown as the queue emptied, with the
+    // new count, so the queue controller sees it (it restores from its
+    // record). The count must have dropped too, so a late answer about the
+    // empty engine from before this player's first queue is not taken for
+    // it.
+    if (_queueId != null &&
+        event.queueId == null &&
+        event.queueLength == 0 &&
+        event.startCount < _state.startCount) {
+      _queueId = null;
+      _edits++;
+      _entryIds = const [];
+      _nextEntry = 0;
+      _round = 0;
+      _nextRound = null;
+      _skippedAfterError = null;
+    }
     // Ours: the queue this player set. Before it has set one (both ids
     // null), only an empty engine counts as ours; a non-empty queue nobody
     // here set is someone else's.
