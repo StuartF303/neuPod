@@ -730,6 +730,7 @@ class PcmCapture {
     required this.isFloat,
     required this.frameCount,
     required this.marks,
+    required this.dropouts,
   });
 
   /// The WAV file written.
@@ -750,6 +751,17 @@ class PcmCapture {
   /// between two entries is at the second one's mark.
   List<PcmCaptureMark> marks;
 
+  /// Where the output dropped out while the capture ran, as capture frames
+  /// (approximate, to the render cycle), in order; empty when it ran
+  /// without a break. A dropout is an audio overload: the system's output
+  /// thread skipped a render cycle, the player's timeline moved on through
+  /// it, and that stretch of the entry was never rendered (the capture holds
+  /// silence there instead). A capture with a dropout is not the engine's
+  /// whole output, so a test that measures it sets the case up again.
+  /// iOS: a break in the output unit's sample time between two render
+  /// cycles. Android: always empty (no such signal is read there).
+  List<int> dropouts;
+
   List<Object?> _toList() {
     return <Object?>[
       path,
@@ -759,6 +771,7 @@ class PcmCapture {
       isFloat,
       frameCount,
       marks,
+      dropouts,
     ];
   }
 
@@ -776,6 +789,7 @@ class PcmCapture {
       isFloat: result[4]! as bool,
       frameCount: result[5]! as int,
       marks: (result[6]! as List<Object?>).cast<PcmCaptureMark>(),
+      dropouts: (result[7]! as List<Object?>).cast<int>(),
     );
   }
 
@@ -794,7 +808,8 @@ class PcmCapture {
         _deepEquals(bitsPerSample, other.bitsPerSample) &&
         _deepEquals(isFloat, other.isFloat) &&
         _deepEquals(frameCount, other.frameCount) &&
-        _deepEquals(marks, other.marks);
+        _deepEquals(marks, other.marks) &&
+        _deepEquals(dropouts, other.dropouts);
   }
 
   @override
@@ -803,7 +818,7 @@ class PcmCapture {
 
   @override
   String toString() {
-    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks)';
+    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts)';
   }
 }
 
