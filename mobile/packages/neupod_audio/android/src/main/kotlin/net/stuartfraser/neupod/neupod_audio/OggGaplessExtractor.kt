@@ -18,6 +18,7 @@ import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.SniffFailure
 import androidx.media3.extractor.TrackOutput
 import java.io.EOFException
 import java.nio.ByteBuffer
@@ -33,21 +34,18 @@ import java.nio.ByteBuffer
  * packet plays whole: Vorbis and Opus tracks were measured 508 and 648 frames long (11.5 and
  * 13.5 ms) on the API 29 and 36 emulators, and a gapless join came late by that much.
  *
- * Before handing the stream to OggExtractor this reads it once, page by page: the codec's header
- * packets, the sample count of every audio packet (the same counts OggExtractor gives the
- * decoder), and the granule of the first and the last audio page. From those it sets the
- * stream's [Format.encoderPadding] (and [Format.encoderDelay], for a stream whose first granule
- * declares a start trim), and Media3's audio sink trims exactly that many frames, as it does for
- * MP3's LAME header and AAC's iTunSMPB. Nothing else changes: the samples are not touched, only
- * the frames the file itself declares are not part of the track are dropped (constitution V).
+ * Before handing the stream to OggExtractor, [OggTrimScanner] reads its head and its tail (not
+ * the whole file, as libopusfile and FFmpeg do) and works out the end padding, and for Vorbis a
+ * start trim if the first granule declares one. They go in the stream's [Format.encoderPadding]
+ * and [Format.encoderDelay], and Media3's audio sink trims exactly that many frames, as it does
+ * for MP3's LAME header and AAC's iTunSMPB. The samples are not touched: only the frames the file
+ * itself declares are not part of the track are dropped (constitution V).
  *
  * The Opus pre-skip is not in that delay: the platform's Opus decoder takes it from the codec's
  * initialization data and drops it itself (measured: 48960 frames of packets, 312 of pre-skip,
- * 48648 out). A stream the scan cannot follow (another codec in Ogg, FLAC, chained or
- * multiplexed streams, a granule that contradicts the packets) is played as OggExtractor plays it.
- *
- * The scan is one sequential read of the whole file (a local file, a few megabytes) through the
- * same input the extractor then reads, on the loading thread, before the first sample.
+ * 48648 out). A stream the scan cannot follow (another codec in Ogg, chained or multiplexed
+ * streams, damaged pages or headers, granules that contradict the packets, an end it cannot find
+ * within 1 MB of the end of the file) is played as OggExtractor plays it.
  */
 @OptIn(UnstableApi::class)
 internal class OggGaplessExtractor(private val delegate: Extractor) : Extractor {
@@ -59,21 +57,22 @@ internal class OggGaplessExtractor(private val delegate: Extractor) : Extractor 
 
     override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
 
+    override fun getSniffFailureDetails(): List<SniffFailure> = delegate.sniffFailureDetails
+
     override fun init(output: ExtractorOutput) = delegate.init(TrimmingOutput(output))
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
         val scan = scanner ?: return delegate.read(input, seekPosition)
         if (resumePosition == C.INDEX_UNSET.toLong()) resumePosition = input.position
-        // The scan reads whole pages from where it stopped; a read that was cut off (or a new
-        // input) resumes at the page it was reading.
-        if (input.position != scan.nextPagePosition) {
-            seekPosition.position = scan.nextPagePosition
+        // The scan says where it reads next: the next page of the head, or the tail.
+        if (input.position != scan.nextPosition) {
+            seekPosition.position = scan.nextPosition
             return Extractor.RESULT_SEEK
         }
-        if (!scan.readPages(input, MAX_PAGES_PER_READ)) return Extractor.RESULT_CONTINUE
+        if (!scan.step(input)) return Extractor.RESULT_CONTINUE
         trim = scan.result()
         scanner = null
-        scan.failure?.let { if (scan.isVorbisOrOpus) Log.w(TAG, "end padding not trimmed: $it") }
+        scan.failure?.let { if (scan.isVorbisOrOpus) Log.w(TAG, "Ogg trim not applied: $it") }
         if (input.position != resumePosition) {
             seekPosition.position = resumePosition
             return Extractor.RESULT_SEEK
@@ -83,7 +82,7 @@ internal class OggGaplessExtractor(private val delegate: Extractor) : Extractor 
 
     override fun seek(position: Long, timeUs: Long) {
         // A seek before the scan has finished: the loader then reads from [position]; the scan
-        // carries on from its own page first and returns there.
+        // carries on from where it was first and returns there.
         if (scanner != null) resumePosition = C.INDEX_UNSET.toLong()
         delegate.seek(position, timeUs)
     }
@@ -135,9 +134,6 @@ internal class OggGaplessExtractor(private val delegate: Extractor) : Extractor 
 
     private companion object {
         const val TAG = "OggGapless"
-
-        /** Pages scanned per read, so a cancelled load stops soon. */
-        const val MAX_PAGES_PER_READ = 64
     }
 }
 
@@ -149,99 +145,108 @@ internal data class OggTrim(val delay: Int, val padding: Int) {
 }
 
 /**
- * Reads an Ogg Vorbis or Opus stream page by page and works out the trim its granule positions
- * declare ([result]). Parsing only, no decoding, no logging (so the JVM tests can run it).
+ * Works out the trim an Ogg Vorbis or Opus stream's granule positions declare ([result]), from
+ * the head and the tail of the file. Parsing only, no decoding, no logging (so the JVM tests can
+ * run it).
  *
- * The decoder's output for the whole stream is the sum of its packets' sample counts: for Vorbis
- * a quarter of the previous block plus a quarter of the current one (the first audio packet gives
- * none), for Opus the packet's frames (RFC 6716, section 3.1). These are the counts OggExtractor
- * computes too. A page's granule is the stream position at the end of the last packet completed
- * on it. With `total` the samples of every packet up to the last page, and `shift` the first audio
- * page's granule less the samples up to the end of that page:
- * - end padding = total + shift - last granule: the last page's packets run past the end;
- * - start trim = -shift when shift is negative: the stream starts part way into its first page.
- *   A positive shift is a stream that does not start at 0 (cut from a longer one), and moves the
- *   end the same way. When the first audio page is also the last, a short granule is end trim
- *   only (Vorbis I spec, A.2; RFC 7845, 4.5).
+ * The decoder's output is the sum of the packets' sample counts: for Vorbis a quarter of the
+ * previous block plus a quarter of the current one (the first audio packet gives none), for Opus
+ * the packet's frames (RFC 6716, section 3.1); OggExtractor computes the same counts. A page's
+ * granule is the stream position at the end of the last packet completed on it. So:
+ * - **End padding** = the granule of the page before the last granule page, plus the samples of
+ *   the packets completed after it, less the last granule. The tail (from 64 KB before the end,
+ *   then 256 KB, then 1 MB) is searched for a page (by capture pattern and CRC); the packets that
+ *   count must start within it, and for Vorbis the packet before them too (for its block size).
+ *   A file whose audio after its first page fits in 64 KB is read on from there instead.
+ * - **Start trim** (Vorbis only): read with the header pages, the first audio page's granule
+ *   less the samples up to its end, where that is negative: the stream starts part way into its
+ *   first page. When the first audio page is also the last, a short granule is end trim only
+ *   (Vorbis I spec, A.2). Opus has no such start trim: its pre-skip is the start trim, and a short
+ *   first granule is invalid there (RFC 7845, 4.5).
  * For Opus the counts and the granules both include the pre-skip, which the decoder drops, so the
- * same sums hold.
+ * same sums hold. Anything it cannot resolve (or a parser exception on damaged data) gives no
+ * trim at all: the stream plays as OggExtractor plays it.
+ *
+ * [step] reads from [nextPosition]; the caller seeks there first.
  */
-internal class OggTrimScanner {
-    /** Where the next page starts. */
-    var nextPagePosition = 0L
+internal class OggTrimScanner(private val modesForTest: Array<VorbisUtil.Mode>? = null) {
+    /** Where the next read starts. */
+    var nextPosition = 0L
         private set
 
-    /** Why no trim is given for a Vorbis or Opus stream, if it is not; for the log. */
+    /** Why no trim is given, if a Vorbis or Opus stream gets none; for the log. */
     var failure: String? = null
         private set
 
-    private enum class Codec { UNKNOWN, VORBIS, OPUS, OTHER }
-
-    private var codec = Codec.UNKNOWN
-    private var done = false
-
-    private var serial = 0
-    private var pages = 0
-    private var packets = 0
-    private var packet = ByteArray(64 * 1024)
-    private var packetSize = 0
-
-    private val header = ByteArray(27 + 255)
-    private val body = ByteArray(255 * 255)
-
-    // Vorbis.
-    private var vorbisId: VorbisUtil.VorbisIdHeader? = null
-    private var vorbisModes: Array<VorbisUtil.Mode>? = null
-    private var previousBlockSize = 0
-    private var seenFirstAudioPacket = false
-
-    // Sample counts and granules.
-    private var total = 0L
-    private var firstAudioPage = -1
-    private var firstAudioPageSamples = 0L
-    private var shift = 0L
-    private var lastGranule = 0L
-    private var lastGranulePage = -1
-    private var totalAtLastGranule = 0L
-    private var lastGranulePageSamples = 0L
-
-    /** True for an Ogg Vorbis or Opus stream. */
     val isVorbisOrOpus: Boolean
         get() = codec == Codec.VORBIS || codec == Codec.OPUS
 
-    /**
-     * Reads up to [maxPages] pages from [input], which must be at [nextPagePosition]. Returns true
-     * when the scan is over: the end of the input, or a stream it does not follow.
-     */
-    fun readPages(input: ExtractorInput, maxPages: Int): Boolean {
-        repeat(maxPages) {
-            if (done) return true
-            try {
-                if (!readPage(input)) done = true
-            } catch (e: EOFException) {
-                // A partial page at the end of the file: the pages before it are the stream.
-                done = true
-            } catch (e: ParserException) {
-                fail("malformed header (${e.message})")
+    private enum class Codec { UNKNOWN, VORBIS, OPUS, OTHER }
+
+    private enum class Phase { HEAD, SEQUENTIAL, TAIL, DONE }
+
+    private var phase = Phase.HEAD
+    private var codec = Codec.UNKNOWN
+    private var serial = 0
+    private var serialKnown = false
+    private var vorbisId: VorbisUtil.VorbisIdHeader? = null
+    private var vorbisModes: Array<VorbisUtil.Mode>? = null
+
+    private val head = Walker(fromStart = true)
+    private var headEnd = 0L
+    private var length = C.LENGTH_UNSET.toLong()
+    private var window = INITIAL_WINDOW
+    private var firstPageIsLast = false
+
+    /** The resolved end: the granule before the last, the samples since, the last granule. */
+    private var endResolved = false
+    private var endPrevGranule = 0L
+    private var endSamples = 0L
+    private var endGranule = 0L
+
+    private val pageHeader = ByteArray(27 + 255)
+    private val pageBody = ByteArray(255 * 255)
+
+    /** Reads some of the stream from [nextPosition]; true when the scan is over. */
+    fun step(input: ExtractorInput): Boolean {
+        try {
+            when (phase) {
+                Phase.HEAD, Phase.SEQUENTIAL -> readPages(input)
+                Phase.TAIL -> readTail(input)
+                Phase.DONE -> Unit
             }
+        } catch (e: EOFException) {
+            // A partial page at the end of the file: the pages before it are the stream.
+            endOfInput()
+        } catch (e: ParserException) {
+            fail("malformed stream (${e.message})")
+        } catch (e: RuntimeException) {
+            // Damaged data Media3's parsers index past (a corrupt mode number, a short header).
+            fail("malformed stream ($e)")
         }
-        return done
+        return phase == Phase.DONE
     }
 
     /** The trim, or [OggTrim.NONE] for a stream it could not follow. */
     fun result(): OggTrim {
         if (!isVorbisOrOpus || failure != null) return OggTrim.NONE
-        if (lastGranulePage < 0) {
+        if (!head.firstAudioSeen) {
             failure = "no audio page with a granule"
             return OggTrim.NONE
         }
-        val start = if (firstAudioPage == lastGranulePage) 0L else shift
-        val delay = maxOf(0L, -start)
-        val padding = totalAtLastGranule + start - lastGranule
-        // A trim the packets contradict (more than the page holds) could cut real audio.
-        if (padding < 0 || padding > lastGranulePageSamples || delay > firstAudioPageSamples) {
-            failure = "granules contradict the packets (shift $shift, $totalAtLastGranule samples, " +
-                "last granule $lastGranule)"
+        if (!endResolved) {
+            failure = "the end of the stream was not found"
+            return OggTrim.NONE
+        }
+        val delay = if (codec == Codec.VORBIS && !firstPageIsLast) {
+            maxOf(0L, head.firstTotal - head.firstGranule)
+        } else {
+            0L
+        }
+        val padding = endPrevGranule + endSamples - endGranule
+        // A trim the packets contradict (more than the pages hold) could cut real audio.
+        if (padding < 0 || padding > endSamples || delay > head.firstPageSamples) {
+            failure = "granules contradict the packets (padding $padding of $endSamples, delay $delay)"
             return OggTrim.NONE
         }
         return OggTrim(delay.toInt(), padding.toInt())
@@ -249,120 +254,331 @@ internal class OggTrimScanner {
 
     private fun fail(reason: String) {
         failure = reason
-        done = true
+        phase = Phase.DONE
     }
 
-    /** Reads and parses one page; false at the end of the input. */
-    private fun readPage(input: ExtractorInput): Boolean {
-        if (!input.readFully(header, 0, 27, /* allowEndOfInput= */ true)) return false
-        if (header[0] != 'O'.code.toByte() || header[1] != 'g'.code.toByte() || header[2] != 'g'.code.toByte() ||
-            header[3] != 'S'.code.toByte() || header[4].toInt() != 0
+    private fun finish() {
+        phase = Phase.DONE
+    }
+
+    private fun takeEnd(walker: Walker) {
+        if (!walker.haveCandidate || !walker.candidateKnown) return
+        endResolved = true
+        endPrevGranule = walker.candidatePrevGranule
+        endSamples = walker.candidateSamples
+        endGranule = walker.candidateGranule
+    }
+
+    // --- Head, and a short stream read on to its end ---------------------------------------------
+
+    private fun readPages(input: ExtractorInput) {
+        repeat(MAX_PAGES_PER_STEP) {
+            // Done, or off to the tail (the caller seeks there first).
+            if (phase != Phase.HEAD && phase != Phase.SEQUENTIAL) return
+            if (!input.readFully(pageHeader, 0, 27, /* allowEndOfInput= */ true)) return endOfInput()
+            if (!isPageStart(pageHeader, 0)) return fail("no page at byte ${input.position - 27}")
+            val segments = pageHeader[26].toInt() and 0xff
+            input.readFully(pageHeader, 27, segments)
+            var bodySize = 0
+            for (i in 0 until segments) bodySize += pageHeader[27 + i].toInt() and 0xff
+            input.readFully(pageBody, 0, bodySize)
+            nextPosition = input.position
+            val pageSerial = littleEndian(pageHeader, 14, 4).toInt()
+            if (!serialKnown) {
+                serial = pageSerial
+                serialKnown = true
+            } else if (pageSerial != serial) {
+                return fail("a second logical stream (chained or multiplexed Ogg)")
+            }
+            val type = pageHeader[5].toInt()
+            val wasFirst = head.firstAudioSeen
+            head.feed(pageHeader, segments, type, littleEndian(pageHeader, 6, 8), pageBody, 0)
+            if (phase == Phase.DONE) return
+            if (phase == Phase.HEAD && !wasFirst && head.firstAudioSeen) {
+                afterFirstAudioPage(input, endOfStream = type and 0x04 != 0)
+            } else if (phase == Phase.SEQUENTIAL && type and 0x04 != 0) {
+                takeEnd(head)
+                return finish()
+            }
+        }
+    }
+
+    private fun afterFirstAudioPage(input: ExtractorInput, endOfStream: Boolean) {
+        headEnd = nextPosition
+        length = input.length
+        when {
+            endOfStream -> endAtFirstPage()
+            length == C.LENGTH_UNSET.toLong() -> fail("the file's length is unknown")
+            length - headEnd <= INITIAL_WINDOW -> phase = Phase.SEQUENTIAL
+            else -> {
+                phase = Phase.TAIL
+                nextPosition = length - window
+            }
+        }
+    }
+
+    private fun endAtFirstPage() {
+        firstPageIsLast = true
+        takeEnd(head)
+        finish()
+    }
+
+    private fun endOfInput() {
+        when (phase) {
+            Phase.HEAD -> if (head.firstAudioSeen) endAtFirstPage() else fail("no audio page with a granule")
+            Phase.SEQUENTIAL -> {
+                takeEnd(head)
+                finish()
+            }
+            Phase.TAIL -> fail("the tail could not be read")
+            Phase.DONE -> Unit
+        }
+    }
+
+    // --- Tail ------------------------------------------------------------------------------------
+
+    private fun readTail(input: ExtractorInput) {
+        val size = (length - nextPosition).toInt()
+        val bytes = ByteArray(size)
+        var read = 0
+        while (read < size) {
+            val n = input.read(bytes, read, size - read)
+            if (n == C.RESULT_END_OF_INPUT) break
+            read += n
+        }
+        val walker = Walker(fromStart = false)
+        var i = 0
+        while (i + 27 <= read && pageSizeAt(bytes, i, read) < 0) i++
+        while (i + 27 <= read) {
+            val pageSize = pageSizeAt(bytes, i, read)
+            if (pageSize < 0) break
+            val segments = bytes[i + 26].toInt() and 0xff
+            val type = bytes[i + 5].toInt()
+            walker.feed(bytes, segments, type, littleEndian(bytes, i + 6, 8), bytes, i + 27 + segments, i)
+            if (phase == Phase.DONE) return
+            i += pageSize
+            if (type and 0x04 != 0) break
+        }
+        takeEnd(walker)
+        if (endResolved) return finish()
+        if (window >= MAX_WINDOW) return fail("the end of the stream was not found in the last ${MAX_WINDOW / 1024} KB")
+        window *= 4
+        if (length - window <= headEnd) {
+            phase = Phase.SEQUENTIAL
+            nextPosition = headEnd
+        } else {
+            nextPosition = length - window
+        }
+    }
+
+    /** The size of the page of this stream at [offset] (within [limit]), or -1 if none is there whole. */
+    private fun pageSizeAt(bytes: ByteArray, offset: Int, limit: Int): Int {
+        if (offset + 27 > limit || !isPageStart(bytes, offset)) return -1
+        if (littleEndian(bytes, offset + 14, 4).toInt() != serial) return -1
+        val segments = bytes[offset + 26].toInt() and 0xff
+        if (offset + 27 + segments > limit) return -1
+        var size = 27 + segments
+        for (s in 0 until segments) size += bytes[offset + 27 + s].toInt() and 0xff
+        if (offset + size > limit) return -1
+        return if (oggCrc(bytes, offset, size) == littleEndian(bytes, offset + 22, 4).toInt()) size else -1
+    }
+
+    // --- Packets ---------------------------------------------------------------------------------
+
+    /**
+     * Follows the packets across pages. From the start of the stream it parses the headers and
+     * records the first audio page; from a page in the tail, packets it did not see start are
+     * counted as unknown. At each page that completes audio packets it keeps the candidate end:
+     * the previous such page's granule, the samples completed since, and this page's granule.
+     */
+    private inner class Walker(private val fromStart: Boolean) {
+        private var packet = ByteArray(64 * 1024)
+        private var packetSize = 0
+        private var inPacket = false
+        private var startKnown = fromStart
+        private var packets = 0
+        private var previousBlockSize = 0
+        private var previousBlockKnown = fromStart
+        private var seenFirstAudioPacket = !fromStart
+
+        var total = 0L
+        private var previousGranule = 0L
+        private var previousGranuleKnown = fromStart
+        private var samples = 0L
+        private var samplesKnown = true
+
+        var haveCandidate = false
+        var candidateKnown = false
+        var candidatePrevGranule = 0L
+        var candidateSamples = 0L
+        var candidateGranule = 0L
+
+        var firstAudioSeen = false
+        var firstGranule = 0L
+        var firstTotal = 0L
+        var firstPageSamples = 0L
+
+        /**
+         * One page: [lacing] holds the segment table at [lacingOffset] + 27, [body] the payload at
+         * [bodyOffset].
+         */
+        fun feed(
+            lacing: ByteArray,
+            segments: Int,
+            type: Int,
+            granule: Long,
+            body: ByteArray,
+            bodyOffset: Int,
+            lacingOffset: Int = 0,
         ) {
-            fail("no page at byte ${input.position - 27}")
+            if (type and 0x01 != 0) {
+                if (!inPacket) {
+                    if (fromStart) return fail("a page continues a packet that never started")
+                    // The tail starts in the middle of a packet: its start is not known.
+                    startKnown = false
+                    inPacket = true
+                    packetSize = 0
+                }
+            } else if (inPacket) {
+                return fail("a packet that never ended")
+            }
+            val totalBefore = total
+            var audioCompleted = 0
+            var offset = bodyOffset
+            for (s in 0 until segments) {
+                val size = lacing[lacingOffset + 27 + s].toInt() and 0xff
+                if (startKnown) append(body, offset, size)
+                offset += size
+                inPacket = true
+                if (size < 255) {
+                    if (onPacket()) audioCompleted++
+                    if (phase == Phase.DONE) return
+                    inPacket = false
+                    startKnown = true
+                    packetSize = 0
+                }
+            }
+            // A granule of -1 means no packet ends on the page.
+            if (granule == -1L || audioCompleted == 0) return
+            haveCandidate = previousGranuleKnown
+            candidateKnown = samplesKnown
+            candidatePrevGranule = previousGranule
+            candidateSamples = samples
+            candidateGranule = granule
+            if (fromStart && !firstAudioSeen) {
+                firstAudioSeen = true
+                firstGranule = granule
+                firstTotal = total
+                firstPageSamples = total - totalBefore
+            }
+            previousGranule = granule
+            previousGranuleKnown = true
+            samples = 0
+            samplesKnown = true
+        }
+
+        private fun append(body: ByteArray, offset: Int, size: Int) {
+            if (packetSize + size > packet.size) packet = packet.copyOf(maxOf(packet.size * 2, packetSize + size))
+            System.arraycopy(body, offset, packet, packetSize, size)
+            packetSize += size
+        }
+
+        /** True for an audio packet. */
+        private fun onPacket(): Boolean {
+            val index = packets++
+            if (fromStart && index == 0) {
+                identify()
+                return false
+            }
+            if (fromStart && index < headerPackets()) {
+                if (codec == Codec.VORBIS && index == 2) {
+                    val id = checkNotNull(vorbisId)
+                    vorbisModes = modesForTest
+                        ?: VorbisUtil.readVorbisModes(ParsableByteArray(packet.copyOf(packetSize)), id.channels)
+                }
+                return false
+            }
+            if (!startKnown) {
+                samplesKnown = false
+                previousBlockKnown = false
+                return true
+            }
+            val count = when (codec) {
+                Codec.VORBIS -> vorbisSamples() ?: return false
+                Codec.OPUS -> if (packetSize == 0) 0 else
+                    OpusUtil.parsePacketAudioSampleCount(ByteBuffer.wrap(packet, 0, packetSize).slice())
+                else -> 0
+            }
+            total += count
+            samples += count
             return true
         }
-        val segments = header[26].toInt() and 0xff
-        input.readFully(header, 27, segments)
-        var bodySize = 0
-        for (i in 0 until segments) bodySize += header[27 + i].toInt() and 0xff
-        input.readFully(body, 0, bodySize)
-        nextPagePosition = input.position
-        parsePage(segments)
-        return true
-    }
 
-    private fun parsePage(segments: Int) {
-        val type = header[5].toInt()
-        val granule = littleEndian(header, 6, 8)
-        val pageSerial = littleEndian(header, 14, 4).toInt()
-        if (pages == 0) {
-            serial = pageSerial
-        } else if (pageSerial != serial) {
-            return fail("a second logical stream (chained or multiplexed Ogg)")
-        }
-        val continued = type and 0x01 != 0
-        if (continued != (packetSize > 0)) return fail("a broken packet continuation at page $pages")
-        val totalBefore = total
-        val packetsBefore = packets
-        var offset = 0
-        for (i in 0 until segments) {
-            val lacing = header[27 + i].toInt() and 0xff
-            appendToPacket(offset, lacing)
-            offset += lacing
-            if (lacing < 255) {
-                onPacket()
-                if (done) return
+        /** A Vorbis audio packet's samples, or null for a packet that is not audio. */
+        private fun vorbisSamples(): Int? {
+            // An empty packet carries nothing; one with its low bit set is not audio.
+            if (packetSize == 0) return 0
+            if (packet[0].toInt() and 0x01 == 1) return null
+            val id = checkNotNull(vorbisId)
+            val modes = vorbisModes ?: throw ParserException.createForMalformedContainer("no setup header", null)
+            val blockSize = VorbisUtil.getPacketBlockSize(packet[0], id, modes)
+            val count = when {
+                !seenFirstAudioPacket -> 0
+                previousBlockKnown -> (blockSize + previousBlockSize) / 4
+                else -> {
+                    samplesKnown = false
+                    0
+                }
             }
+            seenFirstAudioPacket = true
+            previousBlockSize = blockSize
+            previousBlockKnown = true
+            return count
         }
-        // An audio page: one that completes an audio packet (the last packet it completes is not
-        // a header). A granule of -1 means no packet ends on the page.
-        if (granule != -1L && packets > packetsBefore && packets > headerPackets()) {
-            val pageSamples = total - totalBefore
-            if (firstAudioPage < 0) {
-                firstAudioPage = pages
-                firstAudioPageSamples = pageSamples
-                shift = granule - total
+
+        private fun identify() {
+            val p = packet
+            codec = when {
+                packetSize >= 30 && p[0].toInt() == 0x01 && String(p, 1, 6, Charsets.US_ASCII) == "vorbis" -> {
+                    vorbisId = VorbisUtil.readVorbisIdentificationHeader(ParsableByteArray(p.copyOf(packetSize)))
+                    Codec.VORBIS
+                }
+                packetSize >= 19 && String(p, 0, 8, Charsets.US_ASCII) == "OpusHead" -> Codec.OPUS
+                else -> Codec.OTHER
             }
-            lastGranule = granule
-            lastGranulePage = pages
-            totalAtLastGranule = total
-            lastGranulePageSamples = pageSamples
+            // Another codec in Ogg (FLAC, Speex): nothing to work out.
+            if (codec == Codec.OTHER) finish()
         }
-        pages++
+
+        private fun headerPackets() = if (codec == Codec.VORBIS) 3 else 2
     }
 
-    private fun headerPackets() = if (codec == Codec.VORBIS) 3 else 2
+    companion object {
+        const val INITIAL_WINDOW = 64 * 1024
+        const val MAX_WINDOW = 1024 * 1024
+        private const val MAX_PAGES_PER_STEP = 64
 
-    private fun appendToPacket(offset: Int, length: Int) {
-        if (packetSize + length > packet.size) packet = packet.copyOf(maxOf(packet.size * 2, packetSize + length))
-        System.arraycopy(body, offset, packet, packetSize, length)
-        packetSize += length
-    }
-
-    private fun onPacket() {
-        val size = packetSize
-        packetSize = 0
-        val index = packets++
-        when {
-            index == 0 -> identify(size)
-            codec == Codec.VORBIS -> vorbisPacket(index, size)
-            codec == Codec.OPUS && index >= 2 && size > 0 ->
-                total += OpusUtil.parsePacketAudioSampleCount(ByteBuffer.wrap(packet, 0, size).slice())
+        private val CRC_TABLE = IntArray(256) { n ->
+            var r = n shl 24
+            repeat(8) { r = if (r and 0x80000000.toInt() != 0) (r shl 1) xor 0x04c11db7 else r shl 1 }
+            r
         }
-    }
 
-    private fun identify(size: Int) {
-        codec = when {
-            size >= 30 && packet[0].toInt() == 0x01 && String(packet, 1, 6, Charsets.US_ASCII) == "vorbis" -> {
-                vorbisId = VorbisUtil.readVorbisIdentificationHeader(ParsableByteArray(packet.copyOf(size)))
-                Codec.VORBIS
+        /** The Ogg page CRC (polynomial 0x04c11db7, no reflection), its own field taken as zero. */
+        fun oggCrc(bytes: ByteArray, offset: Int, size: Int): Int {
+            var crc = 0
+            for (i in 0 until size) {
+                val b = if (i in 22..25) 0 else bytes[offset + i].toInt() and 0xff
+                crc = (crc shl 8) xor CRC_TABLE[((crc ushr 24) xor b) and 0xff]
             }
-            size >= 19 && String(packet, 0, 8, Charsets.US_ASCII) == "OpusHead" -> Codec.OPUS
-            else -> Codec.OTHER
+            return crc
         }
-        // Another codec in Ogg (FLAC, Speex): nothing to work out.
-        if (codec == Codec.OTHER) done = true
-    }
 
-    private fun vorbisPacket(index: Int, size: Int) {
-        val id = checkNotNull(vorbisId)
-        when (index) {
-            1 -> Unit // the comment header
-            2 -> vorbisModes = VorbisUtil.readVorbisModes(ParsableByteArray(packet.copyOf(size)), id.channels)
-            else -> {
-                val modes = vorbisModes ?: return fail("no Vorbis setup header")
-                // A packet with its low bit set is not audio; an empty packet carries none.
-                if (size == 0 || packet[0].toInt() and 0x01 == 1) return
-                val blockSize = VorbisUtil.getPacketBlockSize(packet[0], id, modes)
-                total += VorbisUtil.getSampleCountInPacket(blockSize, previousBlockSize, seenFirstAudioPacket)
-                seenFirstAudioPacket = true
-                previousBlockSize = blockSize
-            }
-        }
-    }
+        private fun isPageStart(b: ByteArray, o: Int) =
+            b[o] == 'O'.code.toByte() && b[o + 1] == 'g'.code.toByte() && b[o + 2] == 'g'.code.toByte() &&
+                b[o + 3] == 'S'.code.toByte() && b[o + 4].toInt() == 0
 
-    private companion object {
-        fun littleEndian(bytes: ByteArray, offset: Int, length: Int): Long {
+        private fun littleEndian(bytes: ByteArray, offset: Int, length: Int): Long {
             var v = 0L
             for (i in length - 1 downTo 0) v = (v shl 8) or (bytes[offset + i].toLong() and 0xff)
             return v

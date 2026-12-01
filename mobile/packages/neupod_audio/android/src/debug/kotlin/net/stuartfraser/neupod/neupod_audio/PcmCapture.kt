@@ -299,6 +299,10 @@ object PcmRecorder {
  * is held, and starts the start trim again only if it is the first since a [configure]. Frames
  * still held when the capture stops are not written (Media3 plays them only after the last entry
  * of the queue).
+ *
+ * The rules, and the held-back end buffer that carries them out, follow Media3's
+ * `androidx.media3.exoplayer.audio.TrimmingAudioProcessor` (Copyright The Android Open Source
+ * Project, Apache License 2.0); this is a reimplementation for the capture, not a copy of its code.
  */
 internal class DirectTrim {
     private var startBytes = 0

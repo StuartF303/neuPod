@@ -5,6 +5,7 @@ package net.stuartfraser.neupod.neupod_audio
 import androidx.annotation.OptIn
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
+import androidx.media3.common.ParserException
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.Extractor
@@ -15,6 +16,7 @@ import androidx.media3.extractor.Id3Peeker
 import androidx.media3.extractor.MpegAudioUtil
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.SniffFailure
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.metadata.id3.Id3Decoder
 import java.io.EOFException
@@ -47,6 +49,8 @@ internal class Mp3GaplessExtractor(private val delegate: Extractor) : Extractor 
 
     override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
 
+    override fun getSniffFailureDetails(): List<SniffFailure> = delegate.sniffFailureDetails
+
     override fun init(output: ExtractorOutput) = delegate.init(Output(output))
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
@@ -56,6 +60,11 @@ internal class Mp3GaplessExtractor(private val delegate: Extractor) : Extractor 
                 lame = try {
                     readLameGapless(input)
                 } catch (_: EOFException) {
+                    null
+                } catch (_: ParserException) {
+                    null
+                } catch (_: RuntimeException) {
+                    // Damaged header data: the stream plays with Mp3Extractor's values.
                     null
                 } finally {
                     input.resetPeekPosition()

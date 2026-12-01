@@ -63,6 +63,9 @@ class PlaybackService : MediaSessionService() {
         val neupod = NeupodPlayer(player)
         // Debug builds only: the PCM capture's marks (DebugTools, src/debug).
         neupod.startListener = DebugTools.entryStarted
+        // Debug builds only: log each audio decoder chosen (Mp3GaplessExtractor assumes the MP3 one
+        // removes its own decoder delay, as c2.android and OMX.google do).
+        DebugTools.watchDecoders(player)
         routes = RouteMonitor(this, player) { neupod.notifyChanged() }
 
         val executor = Executors.newSingleThreadExecutor().also { artExecutor = it }
