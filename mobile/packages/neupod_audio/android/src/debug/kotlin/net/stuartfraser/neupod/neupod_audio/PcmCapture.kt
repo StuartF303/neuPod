@@ -141,10 +141,19 @@ object PcmRecorder {
             val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             synchronized(lock) {
                 if (direct && buffer.position() > from) {
-                    val taken = buffer.duplicate()
-                    taken.position(from)
-                    taken.limit(buffer.position())
-                    trim.take(taken)?.let { write(it, inputRate, inputChannels, inputEncoding) }
+                    // What the sink took, read in place (no copy and no duplicate on every buffer,
+                    // capture or not: the trim must follow the stream either way), then the
+                    // buffer's position and limit as the sink left them.
+                    val end = buffer.position()
+                    val limit = buffer.limit()
+                    buffer.limit(end)
+                    buffer.position(from)
+                    try {
+                        trim.take(buffer)?.let { write(it, inputRate, inputChannels, inputEncoding) }
+                    } finally {
+                        buffer.limit(limit)
+                        buffer.position(end)
+                    }
                 }
             }
             return handled
