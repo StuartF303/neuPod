@@ -227,7 +227,8 @@ void main() {
       reason: 'nextAtEnd',
     );
     expect((await audio.getQueue()).endedQueueId, q);
-    await audio.remove(ended.index);
+    expect(ended.index, 1);
+    await audio.remove(1);
     final after = await reaches(
       q,
       (e) => e.queueLength == 1,
