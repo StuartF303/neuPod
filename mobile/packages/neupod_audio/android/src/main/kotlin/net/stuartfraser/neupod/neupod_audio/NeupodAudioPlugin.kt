@@ -278,7 +278,9 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
      * `unavailable`). While something is loaded, the capture starts at a seek to where the player
      * is, so that audio the sink already took is not captured as if new.
      */
-    override suspend fun startPcmCapture(path: String, maxDurationMs: Long) {
+    override suspend fun startPcmCapture(path: String, maxDurationMs: Long, holdAtEnd: Boolean) {
+        // holdAtEnd is ignored: the capture is taken before the AudioTrack and never keeps the
+        // player from ending.
         if (!DebugTools.ENABLED) throw FlutterError("unavailable", "PCM capture is debug-only", null)
         // Only into the app's own data folder (a test's temporary file), never beside the music.
         val app = context ?: throw FlutterError("detached", "The audio engine is not attached", null)

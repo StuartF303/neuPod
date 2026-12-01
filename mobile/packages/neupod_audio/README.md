@@ -172,12 +172,16 @@ do.
      holding the engine's lock, and `playerTime(forNodeTime:)` takes that lock.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
+     A capture started with `holdAtEnd: false` (kept only for its dropouts, under a play timed by the clock) does not
+     hold the engine: the end of the queue stops it and deactivates the session before `ended`, as without a capture.
+     Android ignores the flag.
    - Only into the app's temporary folder; any other path is refused.
    - Dropouts (`PcmCapture.dropouts`): a render notify on the output unit compares each cycle's sample time with the
-     end of the one before. A break is an overload that skipped a cycle (the simulator logs `IOWorkLoop: skipping
-     cycle due to overload`); the player's timeline moves on through it, so the tap holds silence where that stretch
-     should be. Placed in the file by host time. The unit's running state is watched, so a stop and start (a
-     reconnect for another format) is not a break.
+     end of the one before. A jump forward is an overload that skipped a cycle (the simulator logs `IOWorkLoop:
+     skipping cycle due to overload`); the player's timeline moves on through it, so the tap holds silence where that
+     stretch should be. Placed in the file by host time, at the end of the cycle before it. The unit's running state
+     is watched, so a stop and start (a reconnect for another format) is not a break, and a jump back (the output's
+     time starting again) is taken as a restart, not a dropout.
    - A second debug hook, `debugEngine(action)` (iOS only): `configurationChange` stops the engine under the node
      as a route or hardware-format change does, then posts the configuration change once the node's completions
      have reached the main thread; `stopOnly` stops it with no notification; `earlyCompletion` delivers the current

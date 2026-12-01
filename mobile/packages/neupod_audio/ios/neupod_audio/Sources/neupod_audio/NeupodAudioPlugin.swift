@@ -155,9 +155,9 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
   #if DEBUG
     // A tap on the player node (PcmCapture.swift).
     @MainActor
-    func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
+    func startPcmCapture(path: String, maxDurationMs: Int64, holdAtEnd: Bool) async throws {
       do {
-        try engine.startPcmCapture(path: path, maxDurationMs: maxDurationMs)
+        try engine.startPcmCapture(path: path, maxDurationMs: maxDurationMs, holdAtEnd: holdAtEnd)
       } catch {
         throw PigeonError(
           code: "capture-failed", message: error.localizedDescription, details: nil)
@@ -185,7 +185,7 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       throw PigeonError(code: "unavailable", message: "A debug-only test hook", details: nil)
     }
 
-    func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
+    func startPcmCapture(path: String, maxDurationMs: Int64, holdAtEnd: Bool) async throws {
       throw PigeonError(code: "unavailable", message: "PCM capture is debug-only", details: nil)
     }
 
