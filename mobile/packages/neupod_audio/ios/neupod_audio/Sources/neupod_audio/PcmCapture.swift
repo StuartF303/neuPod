@@ -44,6 +44,45 @@
       let frame: Int64
       /// File frames per node frame (1 unless converted).
       let ratio: Double
+      /// CAPDIAG (temporary): the render's host time.
+      var hostTime: UInt64 = 0
+    }
+
+    /// CAPDIAG (temporary): node-to-player offsets sampled on the main thread.
+    private var offsetSamples: [(epoch: Int, nodeTime: AVAudioFramePosition, offset: AVAudioFramePosition)] = []
+    private var sampler: DispatchSourceTimer?
+
+    /// CAPDIAG (temporary). Main thread.
+    func sample(node: AVAudioPlayerNode) {
+      guard node.isPlaying, let nodeTime = node.lastRenderTime, nodeTime.isSampleTimeValid,
+        let playerTime = node.playerTime(forNodeTime: nodeTime)
+      else { return }
+      lock.lock()
+      defer { lock.unlock() }
+      let offset = nodeTime.sampleTime - playerTime.sampleTime
+      if let last = offsetSamples.last, last.epoch == epoch, last.offset == offset { return }
+      offsetSamples.append((epoch, nodeTime.sampleTime, offset))
+    }
+
+    /// CAPDIAG (temporary): logs node-time gaps between tap buffers and offset changes. Under [lock].
+    private func logTiming() {
+      var gaps: [String] = []
+      for i in 1..<max(written.count, 1) where written[i].epoch == written[i - 1].epoch {
+        let expected = written[i - 1].nodeTime + written[i - 1].nodeFrames
+        if written[i].nodeTime != expected {
+          let hostGap = Double(written[i].hostTime &- written[i - 1].hostTime) / 24_000_000
+          gaps.append(
+            "file \(written[i].frame): node \(written[i].nodeTime - expected) frames "
+              + "(host step \(String(format: "%.4f", hostGap)) s for \(written[i - 1].nodeFrames) frames)")
+        }
+      }
+      NSLog(
+        "NEUPOD_CAPDIAG %@: %d buffers, %d node gaps: %@", (path as NSString).lastPathComponent,
+        written.count, gaps.count, gaps.prefix(20).joined(separator: "; "))
+      let changes = offsetSamples.map { "e\($0.epoch)@\($0.nodeTime):\($0.offset)" }
+      NSLog(
+        "NEUPOD_CAPDIAG %@: offsets %@", (path as NSString).lastPathComponent,
+        changes.prefix(40).joined(separator: " "))
     }
 
     // All below under [lock].
@@ -85,6 +124,15 @@
       maxFrames = maxDurationMs > 0 && rate > 0 ? maxDurationMs * Int64(rate) / 1000 : nil
       initialMark = currentId.map { PcmCaptureMark(itemId: $0, frame: 0) }
       install(on: node)
+      // CAPDIAG (temporary)
+      let timer = DispatchSource.makeTimerSource(queue: .main)
+      timer.schedule(deadline: .now(), repeating: .milliseconds(10))
+      timer.setEventHandler { [weak self, weak node] in
+        guard let self, let node else { return }
+        MainActor.assumeIsolated { self.sample(node: node) }
+      }
+      timer.resume()
+      sampler = timer
     }
 
     /// A segment of entry [id] was scheduled at [timelineStart]. Main thread.
@@ -162,6 +210,8 @@
           usleep(10_000)
         }
       }
+      sampler?.cancel()
+      sampler = nil
       if let node {
         noteOffset(node: node)
         node.removeTap(onBus: 0)
@@ -169,6 +219,7 @@
       lock.lock()
       defer { lock.unlock() }
       finished = true
+      logTiming()
       let rate = format?.sampleRate ?? 0
       let channels = Int(format?.channelCount ?? 0)
       handle.seek(toFileOffset: 0)
@@ -203,11 +254,15 @@
       self.node = node
       node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, when in
         // No engine or node calls here: see the type's comment.
-        self?.append(buffer, nodeTime: when.isSampleTimeValid ? when.sampleTime : nil)
+        self?.append(
+          buffer, nodeTime: when.isSampleTimeValid ? when.sampleTime : nil,
+          hostTime: when.isHostTimeValid ? when.hostTime : 0)
       }
     }
 
-    private func append(_ buffer: AVAudioPCMBuffer, nodeTime: AVAudioFramePosition?) {
+    private func append(
+      _ buffer: AVAudioPCMBuffer, nodeTime: AVAudioFramePosition?, hostTime: UInt64 = 0
+    ) {
       lock.lock()
       defer { lock.unlock() }
       guard !finished, buffer.frameLength > 0 else { return }
@@ -224,7 +279,7 @@
           Written(
             epoch: epoch, nodeTime: nodeTime,
             nodeFrames: AVAudioFramePosition(buffer.frameLength), frame: frames,
-            ratio: format.sampleRate / buffer.format.sampleRate))
+            ratio: format.sampleRate / buffer.format.sampleRate, hostTime: hostTime))
       }
       write(pcm)
     }
