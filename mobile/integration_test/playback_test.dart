@@ -228,11 +228,38 @@ void main() {
       uri: '${mp3.uri}.missing',
       title: 'Not there',
     );
+    if (!(await audio.getState()).skipsUnplayable) {
+      // The Dart player's interim skip (an engine that does not apply the
+      // rule yet): the bad entry reports an error and the queue goes on.
+      await player.setQueue([missing, mp3]);
+      await player.play();
+      await until(
+        (s) => s.index == 1 && s.isPlaying,
+        reason: 'skipped to next',
+      );
+      await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
+      return;
+    }
+
+    // The engine applies the firmware's rule (decision 0014): an entry the
+    // queue reached by itself is skipped ...
+    await player.setQueue([mp3, missing, mp3]);
+    await player.play();
+    await until((s) => s.index == 2 && s.isPlaying, reason: 'skipped past');
+    await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
+
+    // ... but one the user chose (a new queue starting on it) is not: the
+    // error stays, and nothing crashes.
     await player.setQueue([missing, mp3]);
     await player.play();
-
-    // The bad entry reports an error and the queue goes on to the MP3.
-    await until((s) => s.index == 1 && s.isPlaying, reason: 'skipped to next');
-    await until((s) => s.status == PlaybackStatus.ended, reason: 'ended');
+    final failed = await until(
+      (s) => s.index == 0 && s.error != null,
+      reason: 'the error on the chosen entry',
+    );
+    expect(failed.isPlaying, isFalse);
+    // And it stays failed: no skip comes later.
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(player.state.index, 0, reason: 'a chosen entry is not skipped');
+    expect(player.state.error, isNotNull, reason: 'the error stays');
   });
 }

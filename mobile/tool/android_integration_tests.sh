@@ -17,12 +17,22 @@
 # (android/app/src/androidTest, MainActivityTest.java) then grants the app the shared collection's read permission and
 # puts a WAV in MediaStore before the app starts.
 #
+# Platform-only files: a file with `_ios_` in its name (playback_ios_engine_test.dart) holds checks of one engine and
+# runs only in the ios job's loop (.github/workflows/app.yml); it is left out here. One with `_android_` runs only here.
+# Every file that does run must report at least one test (the "ran no tests" check below).
+#
 #   bash tool/android_integration_tests.sh    (from mobile/; PER_FILE_TIMEOUT=8m by default)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 shopt -s nullglob
-files=(integration_test/*_test.dart)
+files=()
+for f in integration_test/*_test.dart; do
+  case "$(basename "$f")" in
+    *_ios_*) echo "skipping $f: iOS only (runs in the ios job)" ;;
+    *) files+=("$f") ;;
+  esac
+done
 if [ ${#files[@]} -eq 0 ]; then
   echo "::error::no integration tests in mobile/integration_test"
   exit 1
