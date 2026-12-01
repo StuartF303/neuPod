@@ -267,6 +267,18 @@ final class AudioEngine {
       engine.stop()
       deactivateSession()
     }
+
+    /// Test hook: what the system does on a route or hardware-format change
+    /// (session reactivation, a rate change), in the order that races. The
+    /// engine is stopped under the node; the node's completion callbacks are
+    /// posted to the main queue; the configuration change notification
+    /// follows once they have run.
+    func debugInterruptEngine() {
+      engine.stop()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [engine] in
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+      }
+    }
   #endif
 
   // MARK: - Queue
@@ -641,7 +653,9 @@ final class AudioEngine {
     if count == 0 {
       // Seeked to the very end: finish at once, on the next turn of the run loop.
       DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
+        MainActor.assumeIsolated {
+          self?.segmentFinished(generation: generation, serial: serial, rendered: false)
+        }
       }
       return
     }
@@ -672,8 +686,24 @@ final class AudioEngine {
     schedule(id: item.id, kind: wanted.kind, source: source, from: 0)
   }
 
-  private func segmentFinished(generation: Int, serial: Int) {
-    guard generation == self.generation, !needsReload, scheduled.first?.serial == serial else {
+  /// The completion of the current segment ([serial]) reached the main
+  /// actor. [rendered] is false only for an empty segment (a seek to the
+  /// very end), which finishes without the node playing anything.
+  private func segmentFinished(generation: Int, serial: Int, rendered: Bool = true) {
+    guard generation == self.generation, !needsReload, let current = scheduled.first,
+      current.serial == serial
+    else {
+      return
+    }
+    // The node also calls a segment's completion when it is stopped under
+    // it: the system stops the engine for a route or hardware-format change
+    // (session reactivation, a rate change, an overload) and posts the
+    // configuration change after, so the callback can arrive first, with
+    // the generation still current. Only a segment the node has played to
+    // its end is finished; anything else is that stop: hold the position
+    // and reload from it (the configuration change does, as play would).
+    if rendered, !playedOut(current) {
+      stoppedUnderNode()
       return
     }
     #if DEBUG
@@ -708,6 +738,33 @@ final class AudioEngine {
       deactivateSession()
       notify()
     }
+  }
+
+  /// The node has rendered all of [segment]: the engine runs, the node
+  /// plays, and the node's sample time has reached the segment's end (less
+  /// one render cycle, 20 ms, as `.dataPlayedBack` may come as the last
+  /// cycle is handed on).
+  private func playedOut(_ segment: Segment) -> Bool {
+    guard engine.isRunning, node.isPlaying, let renderTime = node.lastRenderTime,
+      let playerTime = node.playerTime(forNodeTime: renderTime)
+    else { return false }
+    let end = segment.timelineStart + AVAudioFramePosition(segment.frameCount)
+    let cycle = AVAudioFramePosition(segment.source.processingFormat.sampleRate * 0.02)
+    return playerTime.sampleTime >= end - cycle
+  }
+
+  /// A segment's completion came from the node being stopped under it, not
+  /// from the end of its audio: keep the entry, hold where it was, and
+  /// leave the reload to the configuration change (or to play), as for any
+  /// stop the system makes. Its other callbacks are ignored (the
+  /// generation moves on). A pause that lands between the true end and
+  /// its callback comes here too: the position held is the end, so the next
+  /// play finishes the entry at once, as the end would have.
+  private func stoppedUnderNode() {
+    heldPositionMs = positionMs
+    anchorTime = nil
+    invalidateSchedule()
+    notify()
   }
 
   /// The pre-scheduled entry [next] is already playing: a gapless join (an

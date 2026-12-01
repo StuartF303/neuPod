@@ -121,6 +121,17 @@ class NeupodAudio {
     return _host.stopPcmCapture();
   }
 
+  /// Test hook, debug builds only (iOS): stops the engine under the player
+  /// node as a route or hardware-format change does, then posts the
+  /// configuration change, after the node's completions have reached the
+  /// main thread. Playback must carry on from where it was.
+  Future<void> debugInterruptEngine() {
+    if (kReleaseMode) {
+      return Future.error(UnsupportedError('A debug-only test hook'));
+    }
+    return _host.debugInterruptEngine();
+  }
+
   /// Stops listening for events. The native engine keeps running (it belongs
   /// to the media session, which outlives the Flutter engine on Android).
   ///

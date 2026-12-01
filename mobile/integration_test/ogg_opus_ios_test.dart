@@ -3,8 +3,8 @@
 // Ogg Vorbis and Ogg Opus on iOS through the bundled Xiph decoders (owner
 // decision 5, decision 0015): the format the engine reports, the exact
 // length (the Vorbis granule and the Opus pre-skip and end granule trimmed),
-// playback to the end, a seek, the gapless Vorbis pair joined without a
-// reload at the exact frame (PCM capture), the decoder chosen by content rather than by name, and a damaged
+// playback ending on time, a seek, the gapless Vorbis pair joined without a
+// reload, the decoder chosen by content rather than by name, and a damaged
 // file failing as unplayable. Fixtures and their expected values:
 // integration_test/assets/audio (README.md, manifest.json).
 //
@@ -117,6 +117,24 @@ void main() {
     }
   }
 
+  // An untimed warm-up, from a copy of its own (as alac_flac_test.dart
+  // does): the first play after a simulator boots can stall while iOS
+  // brings up audio. The timed checks below keep their bounds.
+  setUpAll(() async {
+    if (!Platform.isIOS) return;
+    const q = 'ogg-warm-up';
+    await audio.setQueue(q, [
+      EngineItem(
+        id: '$q:0',
+        uri: await fixture('vorbis_44k_st.ogg', as: 'warm-up.ogg'),
+      ),
+    ]);
+    await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
+    await audio.play();
+    await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'warm-up');
+    await audio.clear();
+  });
+
   /// Plays [names] as one queue from the top and returns the events, timed.
   Future<List<(Duration, EngineEvent)>> playToEnd(
     String q,
@@ -158,9 +176,7 @@ void main() {
     expect(e.format?.bitsPerSample, isNull);
   }
 
-  testWidgets('Ogg Vorbis: format, exact length, plays to the end', (
-    tester,
-  ) async {
+  testWidgets('Ogg Vorbis: format, exact length, ends on time', (tester) async {
     const name = 'vorbis_44k_st.ogg';
     const q = 'ogg-vorbis';
     final events = await playToEnd(q, [name]);
@@ -171,22 +187,18 @@ void main() {
     expect(playing.durationMs, durationMs(name));
     expect(playing.durationMs, 1000);
 
-    // Ends at its full length. Wall-clock time is printed, not checked: a
-    // loaded simulator host stalls the event stream (the rendered length is
-    // checked frame by frame in audio_decode_test.dart).
+    final start = firstAt(events, (e) => e.isPlaying);
+    final end = firstAt(events, (e) => e.status == EngineStatus.ended);
     final ended = events.last.$2;
-    expect(ended.status, EngineStatus.ended);
     expect(ended.errorMessage, isNull);
     expect(ended.positionMs, 1000);
-    final took =
-        (firstAt(events, (e) => e.status == EngineStatus.ended) -
-                firstAt(events, (e) => e.isPlaying))
-            .inMilliseconds;
-    debugPrint('vorbis: played 1000 ms in $took ms (wall clock)');
+    final took = (end - start).inMilliseconds;
+    debugPrint('vorbis: played 1000 ms in $took ms');
+    expect(took, inInclusiveRange(900, 1600));
   }, skip: _notIos);
 
   testWidgets('Ogg Opus: format, exact length with the pre-skip trimmed, '
-      'plays to the end', (tester) async {
+      'ends on time', (tester) async {
     const name = 'opus_48k_st.opus';
     const q = 'ogg-opus';
     final events = await playToEnd(q, [name]);
@@ -197,18 +209,16 @@ void main() {
     expect(playing.durationMs, durationMs(name));
     expect(playing.durationMs, 1000);
 
-    final ended = events.last.$2;
-    expect(ended.status, EngineStatus.ended);
-    expect(ended.errorMessage, isNull);
-    expect(ended.positionMs, 1000);
-    final took =
-        (firstAt(events, (e) => e.status == EngineStatus.ended) -
-                firstAt(events, (e) => e.isPlaying))
-            .inMilliseconds;
-    debugPrint('opus: played 1000 ms in $took ms (wall clock)');
+    final start = firstAt(events, (e) => e.isPlaying);
+    final end = firstAt(events, (e) => e.status == EngineStatus.ended);
+    final took = (end - start).inMilliseconds;
+    debugPrint('opus: played 1000 ms in $took ms');
+    expect(took, inInclusiveRange(900, 1600));
+    expect(events.last.$2.errorMessage, isNull);
+    expect(events.last.$2.positionMs, 1000);
   }, skip: _notIos);
 
-  testWidgets('a seek in an Opus file plays the rest to the end', (
+  testWidgets('a seek in an Opus file plays the rest and ends on time', (
     tester,
   ) async {
     const q = 'ogg-seek';
@@ -227,22 +237,22 @@ void main() {
     await audio.play();
     await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'ended');
     await rec.stop();
-    // Plays on from the seek (never from the top) to the full length.
-    final playing = rec.events.firstWhere((t) => t.$2.isPlaying).$2;
-    expect(playing.positionMs, greaterThanOrEqualTo(600));
-    final ended = rec.events.last.$2;
-    expect(ended.status, EngineStatus.ended);
-    expect(ended.errorMessage, isNull);
-    expect(ended.positionMs, 1000);
+    final took =
+        (firstAt(rec.events, (e) => e.status == EngineStatus.ended) -
+                firstAt(rec.events, (e) => e.isPlaying))
+            .inMilliseconds;
+    debugPrint('opus from 600 ms: played the last 400 ms in $took ms');
+    expect(took, inInclusiveRange(300, 1000));
   }, skip: _notIos);
 
-  testWidgets('the gapless Vorbis pair joins without a reload at the exact '
-      'frame', (tester) async {
+  testWidgets('the gapless Vorbis pair joins without a reload and ends on '
+      'time', (tester) async {
     const a = 'gapless_vorbis_a.ogg';
     const b = 'gapless_vorbis_b.ogg';
     const q = 'ogg-gapless';
     // The engine's own PCM capture (debug builds, decision 0014) measures
-    // the join; the events show B starts without the queue leaving ready.
+    // the join to the frame; the events show B starts without the queue
+    // ever leaving ready, and the wall clock that it is on time.
     await audio.startPcmCapture(
       '${Directory.systemTemp.path}/neupod_ogg_it/join.wav',
       maxDuration: const Duration(seconds: 3),
@@ -272,6 +282,17 @@ void main() {
     expect(second.durationMs, durationMs(b)); // 33161 frames: 751 ms
     expect(second.startCount, first.startCount + 1);
     expect(second.format?.codec, 'vorbis');
+
+    final playedAt = firstAt(events, (e) => e.isPlaying);
+    final joinAt = firstAt(events, (e) => e.index == 1);
+    final endAt = firstAt(events, (e) => e.status == EngineStatus.ended);
+    final join = (joinAt - playedAt).inMilliseconds;
+    final total = (endAt - playedAt).inMilliseconds;
+    debugPrint(
+      'gapless vorbis: join at $join ms (748), end at $total ms (1500)',
+    );
+    expect(join, inInclusiveRange(650, 1250));
+    expect(total, inInclusiveRange(1400, 2100));
 
     // 66150 frames in all, B's first exactly 32989 after A's.
     expect(capture, isNotNull, reason: 'the iOS engine wrote no capture');

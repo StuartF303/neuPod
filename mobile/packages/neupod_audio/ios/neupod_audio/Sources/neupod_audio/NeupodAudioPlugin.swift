@@ -164,7 +164,14 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
 
     @MainActor
     func stopPcmCapture() async throws -> PcmCapture? { engine.stopPcmCapture() }
+
+    @MainActor
+    func debugInterruptEngine() async throws { engine.debugInterruptEngine() }
   #else
+    func debugInterruptEngine() async throws {
+      throw PigeonError(code: "unavailable", message: "A debug-only test hook", details: nil)
+    }
+
     func startPcmCapture(path: String, maxDurationMs: Int64) async throws {
       throw PigeonError(code: "unavailable", message: "PCM capture is debug-only", details: nil)
     }

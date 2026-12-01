@@ -455,6 +455,16 @@ abstract class AudioHostApi {
   /// Ends the capture and describes the file; null if none was running.
   @async
   PcmCapture? stopPcmCapture();
+
+  /// Test hook, debug builds only (iOS): does to the engine what the system
+  /// does on a route or hardware-format change, in the order that races:
+  /// stops the engine under the player node, lets the node's completion
+  /// callbacks reach the main thread, then posts
+  /// `AVAudioEngineConfigurationChange`. The engine must resume from where
+  /// it was, not count the stopped track as played out. Throws (code
+  /// `unavailable`) in a release build and on Android.
+  @async
+  void debugInterruptEngine();
 }
 
 @FlutterApi()

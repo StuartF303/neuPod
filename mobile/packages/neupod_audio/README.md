@@ -93,6 +93,10 @@ do.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
    - Only into the app's temporary folder; any other path is refused.
+   - A second debug hook, `debugInterruptEngine` (iOS only): stops the engine under the node as a route or
+     hardware-format change does, then posts the configuration change once the node's completions have reached the
+     main thread. A segment counts as finished only if the node played it to its end; a stop holds the position and
+     the configuration change reloads from it (`engine_interrupt_ios_test.dart`, decision 0015).
 8. **Ogg** (built, owner decision 5, decision 0015): `OggTrackSource.swift` decodes with vorbisfile and opusfile
    (vendored under `Sources/Xiph*` by `scripts/app/vendor_xiph.sh`) into a ring of buffers scheduled with
    `scheduleBuffer`, refilled as each is played. `TrackSources.open` chooses it by content (`OggS` and the codec

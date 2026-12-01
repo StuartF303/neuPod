@@ -113,7 +113,10 @@ from or defers part of the text above:
   from it. A route or format change, or an interruption, records the true position and the next play reschedules from
   it. The unplug burst (a route change and a configuration change, in an undocumented order) is handled by one shared
   test in both handlers; the residual risk, if `currentRoute` lags the first notification, is in 0002. Engine events report `isPlaying` (sound now) apart from the play intent, so Dart does not extrapolate while
-  playback is suppressed.
+  playback is suppressed. When the system stops the engine, the node calls the current segment's completion at once,
+  possibly before the configuration change arrives: a segment counts as finished only if the node played it to its
+  end (engine running, node playing, sample time at the end); otherwise the position is held and the configuration
+  change reloads from it (decision 0015, `engine_interrupt_ios_test.dart`).
 - **An unplayable entry never stops the queue:** the engine reports the error with the entry, and the Dart player
   skips to the next one once.
   - On Android the session also prepares the player again whenever it is idle with an error from a track other

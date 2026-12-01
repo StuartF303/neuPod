@@ -1040,6 +1040,14 @@ protocol AudioHostApi {
   func startPcmCapture(path: String, maxDurationMs: Int64) async throws
   /// Ends the capture and describes the file; null if none was running.
   func stopPcmCapture() async throws -> PcmCapture?
+  /// Test hook, debug builds only (iOS): does to the engine what the system
+  /// does on a route or hardware-format change, in the order that races:
+  /// stops the engine under the player node, lets the node's completion
+  /// callbacks reach the main thread, then posts
+  /// `AVAudioEngineConfigurationChange`. The engine must resume from where
+  /// it was, not count the stopped track as played out. Throws (code
+  /// `unavailable`) in a release build and on Android.
+  func debugInterruptEngine() async throws
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -1421,6 +1429,28 @@ class AudioHostApiSetup {
       }
     } else {
       stopPcmCaptureChannel.setMessageHandler(nil)
+    }
+    /// Test hook, debug builds only (iOS): does to the engine what the system
+    /// does on a route or hardware-format change, in the order that races:
+    /// stops the engine under the player node, lets the node's completion
+    /// callbacks reach the main thread, then posts
+    /// `AVAudioEngineConfigurationChange`. The engine must resume from where
+    /// it was, not count the stopped track as played out. Throws (code
+    /// `unavailable`) in a release build and on Android.
+    let debugInterruptEngineChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugInterruptEngine\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      debugInterruptEngineChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.debugInterruptEngine()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      debugInterruptEngineChannel.setMessageHandler(nil)
     }
   }
 }

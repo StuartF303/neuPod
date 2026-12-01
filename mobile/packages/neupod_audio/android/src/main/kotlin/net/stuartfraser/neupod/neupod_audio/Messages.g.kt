@@ -1131,6 +1131,16 @@ interface AudioHostApi {
   suspend fun startPcmCapture(path: String, maxDurationMs: Long)
   /** Ends the capture and describes the file; null if none was running. */
   suspend fun stopPcmCapture(): PcmCapture?
+  /**
+   * Test hook, debug builds only (iOS): does to the engine what the system
+   * does on a route or hardware-format change, in the order that races:
+   * stops the engine under the player node, lets the node's completion
+   * callbacks reach the main thread, then posts
+   * `AVAudioEngineConfigurationChange`. The engine must resume from where
+   * it was, not count the stopped track as played out. Throws (code
+   * `unavailable`) in a release build and on Android.
+   */
+  suspend fun debugInterruptEngine()
 
   companion object {
     /** The codec used by AudioHostApi. */
@@ -1496,6 +1506,24 @@ interface AudioHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.stopPcmCapture())
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugInterruptEngine$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.debugInterruptEngine()
+                listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
               }

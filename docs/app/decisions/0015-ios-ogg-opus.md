@@ -99,15 +99,30 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
   as Opus's decoder state after a seek legitimately differs from a straight decode, with no shift). Six-channel Opus
   maps to the same channels as Apple's own Opus decoder on macOS 27.
 - `integration_test/ogg_opus_ios_test.dart` on the iOS simulator: the reported format, the exact duration, playback
-  to the end, a seek, the gapless Vorbis pair joining without a reload at exactly frame 32989 (the engine's PCM
-  capture, 0014), a Vorbis file named `.m4a` played by content, and a damaged Ogg failing as unplayable. Wall-clock
-  play time is printed but not checked: on a loaded host the simulator's event stream stalls for seconds. The
-  Vorbis and Opus cases of `audio_decode_test.dart` and `gapless_join_test.dart` check the rendered PCM frame by
-  frame.
-- Run on the iOS 27.2 simulator (iPhone 17, debug, 2026-12-01), all passing: `ogg_opus_ios_test.dart` (every test);
-  the Vorbis and Opus cases of `audio_decode_test.dart` (exactly the manifest's frame count, the RMS in tolerance,
-  best lag 0); and `gapless_vorbis` in `gapless_join_test.dart` (B's first frame at A's 32989, offset 0, window
-  correlation 0.9980 at lag 0). The last two files are the test engineer's (branch `test/app-playback-rules`).
+  ending on time (by the wall clock, after an untimed warm-up play), a seek, the gapless Vorbis pair joining without
+  a reload at exactly frame 32989 (the engine's PCM capture, 0014) and on time, a Vorbis file named `.m4a` played by
+  content, and a damaged Ogg failing as unplayable. The Vorbis and Opus cases of `audio_decode_test.dart` and
+  `gapless_join_test.dart` check the rendered PCM frame by frame.
+- **An early end found on the way, in the engine, not the decoder.** One run saw the Vorbis file "end" 0 ms after it
+  started. The cause: when the system stops `AVAudioEngine` (a route or hardware-format change, session
+  reactivation), the player node calls the current segment's `.dataPlayedBack` completion at once, and that can reach
+  the main actor before `AVAudioEngineConfigurationChange` invalidates the schedule, so the engine took the stop for
+  the end of the track (or a gapless advance). Traced on the simulator with a debug hook that stops the engine and
+  posts the configuration change 100 ms later (`debugInterruptEngine`): the completion arrived 9 ms after the stop
+  with the engine stopped and the node's sample time unknown, and the track ended with 691 ms left (FLAC through
+  AVAudioFile likewise, 7 ms; the gapless Vorbis pair skipped to B after 24 ms). The engine now finishes a segment
+  only if the node has played it to its end (engine running, node playing, sample time at the end less 20 ms);
+  otherwise it holds the position and the configuration change reloads from it. `engine_interrupt_ios_test.dart`
+  forces the race for an Ogg file, an AVAudioFile and a gapless pair.
+- Run on the iOS 27.2 simulator (iPhone 17, debug, 2026-12-01) with the engine fix, all passing:
+  `ogg_opus_ios_test.dart` (Vorbis played 1000 ms in 1043 ms by the wall clock, Opus in 1056 ms, the last 400 ms
+  after a seek in 458 ms, the gapless pair's join at 792 ms and end at 1552 ms);
+  `engine_interrupt_ios_test.dart` (interrupted at about 310 ms, the rest took 948 ms for Vorbis and 925 ms for
+  FLAC, against 670 and 691 ms of audio; the gapless pair moved to B 625 ms after, with 439 ms of A left);
+  `playback_ios_engine_test.dart`, `alac_flac_test.dart`; and the test engineer's `playback_rules_test.dart`,
+  `gapless_join_test.dart` (`gapless_vorbis`: B's first frame at A's 32989, offset 0, window correlation 0.9980 at
+  lag 0) and `audio_decode_test.dart` (the Vorbis and Opus cases: exactly the manifest's frame count, the RMS in
+  tolerance, best lag 0), from branch `test/app-playback-rules`.
 
 ## Consequences and risks
 
