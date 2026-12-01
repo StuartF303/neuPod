@@ -447,6 +447,12 @@ final class AudioEngine {
     queueId = nil
     round = 0
     nextRound = nil
+    #if DEBUG
+      // A start armed to fail that one test never used must not fail the
+      // next one. Here rather than in flush(): the fallback reload's own
+      // flush comes just before the start the hook means to fail.
+      failNextStarts = 0
+    #endif
     clearPlayback(status: .idle)
   }
 

@@ -129,9 +129,10 @@ do.
      as a route or hardware-format change does, then posts the configuration change once the node's completions
      have reached the main thread; `stopOnly` stops it with no notification; `earlyCompletion` delivers the current
      segment's completion while it plays; `freezeNode` pins the engine's reading of the node's time (a fake: no public
-     API stops a node's time while it says it plays), then does the same; `failNextStart` makes the next start of the output throw; `mediaServicesReset` posts that notification;
-     `ioBuffer:<seconds>` sets the session's IO buffer (0.093 is what iOS uses locked in the background) and says
-     what was preferred before. Tested in `engine_interrupt_ios_test.dart` (decision 0015).
+     API stops a node's time while it says it plays), then does the same; `failNextStart` makes the next start of
+     the output throw (cleared by `clear`); `mediaServicesReset` posts that notification; `ioBuffer:<seconds>` sets
+     the session's IO buffer (0.093 is what iOS uses locked in the background) and says what was preferred before.
+     Tested in `engine_interrupt_ios_test.dart` (decision 0015).
 8. **Ogg** (built, owner decision 5, decision 0015): `OggTrackSource.swift` decodes with vorbisfile and opusfile
    (vendored under `Sources/Xiph*` by `scripts/app/vendor_xiph.sh`) into a ring of buffers scheduled with
    `scheduleBuffer`, refilled as each is played. `TrackSources.open` chooses it by content (`OggS` and the codec
