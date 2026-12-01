@@ -25,6 +25,43 @@ void main() {
     expect(lucide, contains('Cole Bemis')); // the Feather (MIT) part
   });
 
+  test('the Xiph texts are the vendored COPYING files, unchanged', () {
+    const vendored = 'packages/neupod_audio/ios/neupod_audio/Sources';
+    const copies = {
+      'libogg': 'XiphOgg',
+      'libvorbis': 'XiphVorbis',
+      'libopus': 'XiphOpus',
+      'opusfile': 'XiphOpusfile',
+    };
+    for (final MapEntry(key: name, value: folder) in copies.entries) {
+      final entry = bundledLicences.firstWhere((l) => l.name == name);
+      expect(entry.spdx, 'BSD-3-Clause');
+      expect(
+        File(entry.textAsset).readAsStringSync(),
+        File('$vendored/$folder/COPYING').readAsStringSync(),
+        reason: name,
+      );
+      expect(
+        File('../LICENSE.md').readAsStringSync(),
+        contains('$name ${entry.version}'),
+        reason: name,
+      );
+    }
+  });
+
+  test('the ALAC text is the firmware copy of the Apache licence', () {
+    final alac = bundledLicences.firstWhere((l) => l.name.contains('ALAC'));
+    expect(alac.spdx, 'Apache-2.0');
+    expect(
+      File(alac.textAsset).readAsStringSync(),
+      File('../app/third_party/alac/LICENSE').readAsStringSync(),
+    );
+    final row = File('../LICENSE.md')
+        .readAsLinesSync()
+        .firstWhere((l) => l.contains('`app/third_party/alac/`'));
+    expect(row, contains('libneupod_alac.so'));
+  });
+
   test('LICENSE.md has a row for each bundled asset', () {
     final licence = File('../LICENSE.md').readAsStringSync();
     expect(licence, contains('mobile/assets/fonts'));

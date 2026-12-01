@@ -1131,6 +1131,25 @@ interface AudioHostApi {
   suspend fun startPcmCapture(path: String, maxDurationMs: Long)
   /** Ends the capture and describes the file; null if none was running. */
   suspend fun stopPcmCapture(): PcmCapture?
+  /**
+   * Test hooks, debug builds only (iOS); returns what was done. [action]:
+   *
+   * - `configurationChange`: what the system does on a route or
+   *   hardware-format change, in the order that races: stops the engine
+   *   under the player node, lets the node's completion callbacks reach the
+   *   main thread, then posts `AVAudioEngineConfigurationChange`. The
+   *   engine must resume from where it was.
+   * - `stopOnly`: stops the engine with no notification; the engine must
+   *   reload by itself.
+   * - `earlyCompletion`: delivers the current segment's completion while
+   *   the node is still playing it; the engine must not end or advance.
+   * - `mediaServicesReset`: posts the media services reset notification.
+   * - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
+   *   (about 0.093 when iOS is locked in the background).
+   *
+   * Throws (code `unavailable`) in a release build and on Android.
+   */
+  suspend fun debugEngine(action: String): String
 
   companion object {
     /** The codec used by AudioHostApi. */
@@ -1496,6 +1515,25 @@ interface AudioHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.stopPcmCapture())
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.debugEngine$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val actionArg = args[0] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.debugEngine(actionArg))
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
               }

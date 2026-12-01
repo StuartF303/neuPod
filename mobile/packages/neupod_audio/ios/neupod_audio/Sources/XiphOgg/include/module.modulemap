@@ -1,0 +1,4 @@
+module XiphOgg {
+  header "ogg/ogg.h"
+  export *
+}
