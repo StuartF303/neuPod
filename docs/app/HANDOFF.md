@@ -1,6 +1,6 @@
 # Phone app: session handoff
 
-_Last updated 2026-11-30. The project record is [PROGRESS.md](PROGRESS.md); the brief is [TEAM-BRIEF.md](TEAM-BRIEF.md);
+_Last updated 2026-12-01. The project record is [PROGRESS.md](PROGRESS.md); the brief is [TEAM-BRIEF.md](TEAM-BRIEF.md);
 the store plan is [RELEASE.md](RELEASE.md); the paste-in loop prompt is [LOOP-PROMPT.md](LOOP-PROMPT.md).
 This file is the "where we stopped" note for the next lead session. Replace it, don't append to it._
 
@@ -13,14 +13,28 @@ This file is the "where we stopped" note for the next lead session. Replace it, 
 ## State of main
 
 - **Phases 0 to 2 done; gates 1 and 2 closed.** Phase 3 build work all merged (#141 to #168).
-- **Since the last handoff:** icon set and app icon (#169 to #174, AP-2), Custom mode (#175 to #179, AP-1; follow-ups
-  in `docs/design/2026-11-25-app-custom-mode/PROGRESS.md`), release plan and phase 8 (#181).
-- **The phase 3 device check is deferred by the owner** (2026-11-30: carry on with later phases, he checks later). Phase 4
-  is open. Prepared on 2026-11-30: both phones run main at 094eb6b (profile builds, so timings are close to
-  release); the 20,000-track scale library is on the Pixel at `/sdcard/Music/neuPod-scale-20k` and in the iPhone app's
-  Documents as `neuPod-scale-20k`. The owner adds the folder, times the scans and runs the iCloud evict steps.
-- **Next:** phase 4 (playback), in PROGRESS order. Queue, shuffle/repeat and seek touch the same queue code: run them
-  one after another, not in parallel; formats and passthrough can run beside them.
+- **The phase 3 device check is deferred by the owner** (2026-11-30: carry on with later phases, he checks later). Both
+  phones were prepared on 2026-11-30 (profile builds, with the 20,000-track scale library on the Pixel at
+  `/sdcard/Music/neuPod-scale-20k` and in the iPhone app's Documents as `neuPod-scale-20k`).
+- **Phase 4 is mostly merged (#183 to #193):** fixtures, the firmware queue port, the playback contract, the route
+  icon, Android ALAC, both engines, the queue controller and resume, the CI SQLite prefetch. What is ticked is in
+  PROGRESS.md; the Notes entry of 2026-12-01 has the details and the known follow-ups.
+- **Open in phase 4:**
+  - #194 iOS Ogg and Opus (PR open).
+  - Android lossy trimming (gapless for MP3, Vorbis and Opus) and the playback-rules tests: in progress.
+  - Follow-ups: an explicit end-of-queue engine event; iOS reports a damaged ALAC file as playable; the iOS engine may
+    treat a system engine stop as a played-out track; resume matching by (folder, relative path).
+  - The sample-rate passthrough report.
+  - Interruptions and headset buttons: to confirm against the engines.
+  - The phase 4 device check.
+- **Owner questions outstanding (asked 2026-11-30):**
+  - Play Next, Add to Queue, reorder and clear: what each does, and the gesture.
+  - Resume after a call.
+  - Route icons for wired headphones, car and Android Auto, hearing aid, HDMI and other.
+  - The format line for the achieved rate.
+  - A "Resume playing" setting.
+  - The deferred phase 3 device check.
+- **Next:** finish the open phase 4 items, then phase 5 (screens) once the queue questions are answered.
 
 ## Open PRs not the app team's
 
@@ -45,9 +59,13 @@ Android: `flutter build apk --profile` (or `--release`) and `adb install -r`. Fi
 ## Known flaky things
 
 - **Network.** DNS to github.com sometimes fails, which breaks the sqlite3 native-assets download during `flutter
-  test` or a build. Retry; nothing is wrong with the code.
+  test` or a build (CI now prefetches it with retries, #192). Maven Central sometimes answers 429. Retry; nothing is
+  wrong with the code.
 - **iOS CI.** The `ios` job is 60 minutes; slow macOS runners take 17 minutes to build. Read step times before raising
-  a timeout.
+  a timeout. Macro runner capacity can cancel the job ("not acquired"): rerun with `gh run rerun <id> --failed`.
+- **Local iOS integration tests.** A failing test makes `xcodebuild` copy gigabytes of simulator logs into the
+  `.xcresult`. Pass `-collect-test-diagnostics never` locally.
+- **Load.** Keep about 3 heavy engineers at once and watch disk.
 - Check that "green" means tests ran: confirm counts are real, not all skipped.
 
 ## How the lead works
