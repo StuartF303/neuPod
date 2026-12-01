@@ -23,9 +23,10 @@ Checked 2026-11-30 with the fixtures `vorbis_44k_st.ogg` (44100 frames) and `opu
 | System | Ogg Vorbis | Ogg Opus |
 |---|---|---|
 | macOS 27.2 (this Mac) | Opens, `length` 44100, but reading returns **43972** frames: 128 short, so not exact and not gapless | Opens and reads 48000 frames |
-| iOS 26.5 simulator (Xcode 26.5, the CI and Mac toolchain) | SIMULATOR_VORBIS | SIMULATOR_OPUS |
+| iOS 27.2 simulator (Xcode 27.2 on this Mac, checked 2026-12-01) | **Does not open**: `ExtAudioFileOpenURL` fails with `1685348671` (`dta?`, unsupported data format), for both Vorbis fixtures | Opens (`opus` format), `length` 48000, reads exactly 48000 frames |
+| iOS 26.5 simulator (CI) | Not checked here; CI runs the Ogg tests through the bundled decoders, which do not depend on it | Not checked |
 | iOS 18 (the minimum) | No Apple document lists Ogg; decision 0001's sources found no Vorbis decoder for apps | Same |
-| iOS 27 on a real iPhone | Not checked: no iOS 27 SDK or simulator here | Not checked |
+| iOS 27 on a real iPhone | Not checked on a device | Not checked |
 
 So the system cannot be relied on for either format across iOS 18 to 27, and where it opens Vorbis it is not exact.
 The bundled decoders are used on every iOS version, and they are chosen by the file's content before AVAudioFile is
@@ -98,17 +99,26 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
   as Opus's decoder state after a seek legitimately differs from a straight decode, with no shift). Six-channel Opus
   maps to the same channels as Apple's own Opus decoder on macOS 27.
 - `integration_test/ogg_opus_ios_test.dart` on the iOS simulator: the reported format, the exact duration, playback
-  ending on time, a seek, the gapless Vorbis pair joining without a reload, a Vorbis file named `.m4a` played by
-  content, and a damaged Ogg failing as unplayable. The join is measured from the engine's PCM capture once the iOS
-  engine has it (0014); until then the test checks it by the engine's events.
+  to the end, a seek, the gapless Vorbis pair joining without a reload at exactly frame 32989 (the engine's PCM
+  capture, 0014), a Vorbis file named `.m4a` played by content, and a damaged Ogg failing as unplayable. Wall-clock
+  play time is printed but not checked: on a loaded host the simulator's event stream stalls for seconds. The
+  Vorbis and Opus cases of `audio_decode_test.dart` and `gapless_join_test.dart` check the rendered PCM frame by
+  frame.
+- Run on the iOS 27.2 simulator (iPhone 17, debug, 2026-12-01), all passing: `ogg_opus_ios_test.dart` (every test);
+  the Vorbis and Opus cases of `audio_decode_test.dart` (exactly the manifest's frame count, the RMS in tolerance,
+  best lag 0); and `gapless_vorbis` in `gapless_join_test.dart` (B's first frame at A's 32989, offset 0, window
+  correlation 0.9980 at lag 0). The last two files are the test engineer's (branch `test/app-playback-rules`).
 
 ## Consequences and risks
 
-- **App size:** APP_SIZE.
+- **App size:** about 384 KB. Measured 2026-12-01 with `flutter build ios --release --no-codesign` (Xcode 27.2,
+  arm64), this branch against the same tree without the Xiph targets and `OggTrackSource`: the Runner binary grows
+  from 990,032 to 1,383,272 bytes (+393,240), `Runner.app` from 22,028 to 22,412 KB, and the zipped app by
+  201,512 bytes (about 197 KB). The frameworks (App, Flutter, sqlite3) are unchanged.
 - **Updates are ours.** Security fixes in the Xiph libraries must be watched for and vendored with the script. libogg
   and libopus release every year or two; libvorbis and opusfile have had no release since 2020 but are maintained.
 - **Only a real iPhone shows:** decoding speed and battery on an older phone (the ring gives 11 s of headroom at
-  48 kHz, 2.7 s at 192 kHz Vorbis), whether iOS 27 opens Ogg in AVAudioFile (it does not change what plays), and the
+  48 kHz, 2.7 s at 192 kHz Vorbis), whether a real iPhone opens Ogg in AVAudioFile where the simulator does not (it does not change what plays), and the
   gapless join measured by ear and by capture on the device.
 - **Very long files** (hours) schedule one buffer per 0.7 s up front, about 5,000 per hour. Cheap, but measured only
   on the simulator.

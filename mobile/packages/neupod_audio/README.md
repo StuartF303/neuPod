@@ -19,7 +19,10 @@ with `dart run pigeon --input pigeon/messages.dart` then `dart format lib`.
 ALAC on Android plays through Apple's decoder as a Media3 decoder (`AlacDecoder.kt`, `AlacAudioRenderer.kt`,
 `src/main/cpp/`; decision [0016](../../../docs/app/decisions/0016-android-alac-flac.md)).
 
-Not yet: Ogg Opus and Vorbis on iOS (bundled Xiph decoders, phase 4), playback resumption from the system UI, interruption resume rules, and what the phase 4 contract
+Ogg Vorbis and Opus on iOS play through the bundled Xiph decoders (`OggTrackSource.swift`; decision
+[0015](../../../docs/app/decisions/0015-ios-ogg-opus.md)).
+
+Not yet: playback resumption from the system UI, interruption resume rules, and what the phase 4 contract
 below leaves to the engine packages.
 
 ## Phase 4 contract
@@ -90,8 +93,10 @@ do.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
    - Only into the app's temporary folder; any other path is refused.
-8. **Ogg** (owner decision 5): an `OggTrackSource` in its own file, which decodes to buffers and schedules them with
-   `scheduleBuffer`. Choose it in `TrackSources.open`.
+8. **Ogg** (built, owner decision 5, decision 0015): `OggTrackSource.swift` decodes with vorbisfile and opusfile
+   (vendored under `Sources/Xiph*` by `scripts/app/vendor_xiph.sh`) into a ring of buffers scheduled with
+   `scheduleBuffer`, refilled as each is played. `TrackSources.open` chooses it by content (`OggS` and the codec
+   header), before AVAudioFile. Swift Package Manager only: the CocoaPods podspec does not build the Xiph targets.
 9. **Unplayable entries** (built: the firmware's rule, in the doc comment of `EngineEvent.errorMessage`).
    - The engine keeps a flag for how the current entry was reached: by itself (the end of a track, an advance, a wrap,
      a skip) or by a command (`setQueue`, `skipTo`, Next, Previous, play, an edit).
