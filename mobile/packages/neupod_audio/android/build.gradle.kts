@@ -39,12 +39,32 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Flutter's plugin handler gives a plugin the app's build types (profile among them, made from debug) unless
+    // the plugin defines them. Defined here from release, so the app's profile build gets the release DebugTools
+    // (no PCM capture, no test hooks).
+    buildTypes {
+        create("profile") {
+            initWith(getByName("release"))
+        }
+    }
+
     sourceSets {
         getByName("main") {
             java.srcDirs("src/main/kotlin")
         }
         getByName("test") {
             java.srcDirs("src/test/kotlin")
+        }
+        // The PCM capture and the engine test hooks (DebugTools) are in the debug build only; release and
+        // profile get the empty DebugTools, so neither is in an APK a user installs.
+        getByName("debug") {
+            java.srcDirs("src/debug/kotlin")
+        }
+        getByName("release") {
+            java.srcDirs("src/release/kotlin")
+        }
+        getByName("profile") {
+            java.srcDirs("src/release/kotlin")
         }
         // Instrumented tests (./gradlew :neupod_audio:connectedDebugAndroidTest from mobile/android) decode the
         // app's audio fixtures in place, so nothing is copied.

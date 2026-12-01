@@ -50,9 +50,20 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
         )
     }
 
+    /**
+     * Media3's DefaultAudioSink with float output on, so 24-bit and 32-bit decodes reach the
+     * AudioTrack whole instead of cut to 16 bits (constitution V: no processing). With it on,
+     * Media3 also asks MediaCodec decoders for float where they can give it (the platform FLAC
+     * decoder does; 16-bit samples are exact in float); 16-bit integer PCM stays 16-bit. In a
+     * debug build DebugTools (src/debug) adds the PCM capture; a release build has none of it.
+     */
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): AudioSink? = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
+    ): AudioSink? = DebugTools.audioSink(
+        androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(true)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams),
+    )
 }

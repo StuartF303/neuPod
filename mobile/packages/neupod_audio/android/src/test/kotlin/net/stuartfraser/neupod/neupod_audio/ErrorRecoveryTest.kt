@@ -24,7 +24,7 @@ class ErrorRecoveryTest {
 
     @Test
     fun `the current track's own failure is not retried here`() {
-        // Dart's skip-after-error moves on from it; retrying here could loop on a bad file.
+        // The unplayable-entry rule decides on it; retrying here could loop on a bad file.
         assertFalse(prepare(Player.STATE_IDLE, failed = 1, current = 1))
     }
 
