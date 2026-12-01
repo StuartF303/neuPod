@@ -87,6 +87,14 @@ final class AudioEngine {
   #if DEBUG
     /// The PCM capture running, if any (PcmCapture.swift).
     var recorder: PcmRecorder?
+
+    /// How many starts of the output are made to fail (debugEngine
+    /// `failNextStart`).
+    private var failNextStarts = 0
+
+    /// The node's sample time as [playback(of:)] reads it, pinned until the
+    /// next flush (debugEngine `freezeNode`).
+    private var pinnedSample: AVAudioFramePosition?
   #endif
 
   /// Rebuilt when the media services are reset (every AVAudioEngine object
@@ -305,9 +313,15 @@ final class AudioEngine {
     ///   engine must look again later, not end or advance.
     /// - `mediaServicesReset`: posts the media services reset notification
     ///   (it cannot invalidate the objects as a real reset does).
+    /// - `freezeNode`: the engine's reading of the node's time is pinned
+    ///   (a fake of a node whose time stops while the engine runs and the
+    ///   node says it plays; AVAudioEngine has no public way to make one),
+    ///   then its completion comes early; the engine must take the standing
+    ///   time for a stop.
+    /// - `failNextStart`: the next start of the output throws.
     /// - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
     ///   (iOS uses about 93 ms when locked in the background) and reports
-    ///   what it gave.
+    ///   what it gave and what was preferred before.
     func debugEngine(_ action: String) throws -> String {
       switch action {
       case "configurationChange":
@@ -326,6 +340,26 @@ final class AudioEngine {
         guard let current = scheduled.first else { break }
         segmentFinished(generation: generation, serial: current.serial, rendered: true)
         return "completion of segment \(current.serial) delivered early"
+      case "freezeNode":
+        // A node whose time stops while the engine runs and the node still
+        // says it plays. AVAudioEngine has no public way to make one (a
+        // disconnected or paused node reports not playing), so the engine's
+        // reading of the node's time is pinned where it is now, until the
+        // next reload; the node itself plays on. Then its completion comes
+        // early, as in `earlyCompletion`. The engine must find the time
+        // standing still and take it for a stop.
+        guard let current = scheduled.first, let renderTime = node.lastRenderTime,
+          let playerTime = node.playerTime(forNodeTime: renderTime)
+        else { break }
+        pinnedSample = playerTime.sampleTime
+        let seen = playback(of: current)
+        segmentFinished(generation: generation, serial: current.serial, rendered: true)
+        return "node time pinned at \(playerTime.sampleTime) (engine running "
+          + "\(engine.isRunning), node playing \(node.isPlaying)); the engine saw \(seen); "
+          + "completion of segment \(current.serial) delivered"
+      case "failNextStart":
+        failNextStarts += 1
+        return "the next start of the output fails"
       case "mediaServicesReset":
         NotificationCenter.default.post(
           name: AVAudioSession.mediaServicesWereResetNotification,
@@ -334,9 +368,10 @@ final class AudioEngine {
       case let a where a.hasPrefix("ioBuffer:"):
         guard let seconds = Double(a.dropFirst("ioBuffer:".count)) else { break }
         let session = AVAudioSession.sharedInstance()
+        let was = session.preferredIOBufferDuration
         try session.setPreferredIOBufferDuration(seconds)
         return "ioBufferDuration \(session.ioBufferDuration) s (asked \(seconds)), "
-          + "rate \(session.sampleRate)"
+          + "was preferring \(was) s, rate \(session.sampleRate)"
       default:
         break
       }
@@ -630,7 +665,14 @@ final class AudioEngine {
   /// a reschedule). An entry reached by itself that cannot be opened is
   /// skipped with [skipMove], each skip counting a start; one reached by a
   /// command stays failed, with the error.
-  private func load(_ index: Int, positionMs: Int64, automatic: Bool? = nil) {
+  ///
+  /// [quietStart]: a reload the engine makes by itself after a stop
+  /// (stoppedUnderNode's fallback). If the output cannot start, the play
+  /// intent and `needsReload` are kept and no error is reported, so a later
+  /// retry, configuration change or play still reloads.
+  private func load(
+    _ index: Int, positionMs: Int64, automatic: Bool? = nil, quietStart: Bool = false
+  ) {
     if let automatic {
       self.automatic = automatic
       if !automatic { skips = 0 }
@@ -681,7 +723,7 @@ final class AudioEngine {
     schedule(id: items[index].id, kind: .current, source: source, from: start)
     scheduleNext()
     status = .ready
-    if playWhenReady { startRendering() }
+    if playWhenReady { startRendering(quiet: quietStart) }
     notify()
   }
 
@@ -754,7 +796,9 @@ final class AudioEngine {
   /// The completion of the current segment ([serial]) reached the main
   /// actor. [rendered] is false only for an empty segment (a seek to the
   /// very end), which finishes without the node playing anything.
-  private func segmentFinished(generation: Int, serial: Int, rendered: Bool = true) {
+  private func segmentFinished(
+    generation: Int, serial: Int, rendered: Bool = true, lastLook: SampleLook? = nil
+  ) {
     guard generation == self.generation, !needsReload, let current = scheduled.first,
       current.serial == serial
     else {
@@ -769,7 +813,11 @@ final class AudioEngine {
     // A running node whose sample time is still short of the end has played
     // the data but not yet counted it: its time moves once per render
     // cycle, and a cycle is about 93 ms (4096 frames) when iOS is locked in
-    // the background. Look again once the rest should have rendered.
+    // the background. Look again once the rest should have rendered, but
+    // at least every [recheckAtMost]: a node whose time has stopped moving
+    // (a stall the engine was not told of) is a stop, found within a
+    // fraction of a second rather than after the rest of the track, and
+    // never looked at forever.
     if rendered {
       switch playback(of: current) {
       case .playedOut:
@@ -777,10 +825,27 @@ final class AudioEngine {
       case .stopped:
         stoppedUnderNode()
         return
-      case .short(let seconds):
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.01) { [weak self] in
+      case .short(let seconds, let sample):
+        let now = CACurrentMediaTime()
+        if let lastLook, sample <= lastLook.sample,
+          now - lastLook.time >= Self.frozenAfter
+        {
+          stoppedUnderNode()
+          return
+        }
+        // Keep the first look at this time, so "not moved" is measured
+        // from when it was first seen.
+        let look: SampleLook
+        if let lastLook, sample <= lastLook.sample {
+          look = lastLook
+        } else {
+          look = SampleLook(sample: sample, time: now)
+        }
+        let wait = min(seconds + 0.01, Self.recheckAtMost)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
           MainActor.assumeIsolated {
-            self?.segmentFinished(generation: generation, serial: serial, rendered: true)
+            self?.segmentFinished(
+              generation: generation, serial: serial, rendered: true, lastLook: look)
           }
         }
         return
@@ -826,9 +891,24 @@ final class AudioEngine {
     /// The engine is not running, or the node is not playing or has no
     /// render time: the node was stopped under the segment.
     case stopped
-    /// Running, but the node's time is short of the end by this long.
-    case short(TimeInterval)
+    /// Running, but the node's time ([sample]) is short of the end by this
+    /// long.
+    case short(TimeInterval, sample: AVAudioFramePosition)
   }
+
+  /// The node's sample time when a short segment was first seen at it.
+  private struct SampleLook {
+    let sample: AVAudioFramePosition
+    let time: CFTimeInterval
+  }
+
+  /// The longest wait between two looks at a short segment.
+  private static let recheckAtMost: TimeInterval = 0.25
+
+  /// How long the node's time may stand still, while the engine runs and
+  /// the node plays, before it counts as stopped: over two render cycles
+  /// of the largest IO buffer iOS uses (93 ms).
+  private static let frozenAfter: TimeInterval = 0.2
 
   /// Where the node is in [segment], to tell a completion that comes with
   /// the end of its audio from one a stop caused.
@@ -836,10 +916,14 @@ final class AudioEngine {
     guard engine.isRunning, node.isPlaying, let renderTime = node.lastRenderTime,
       let playerTime = node.playerTime(forNodeTime: renderTime)
     else { return .stopped }
+    var sample = playerTime.sampleTime
+    #if DEBUG
+      if let pinnedSample { sample = pinnedSample }
+    #endif
     let end = segment.timelineStart + AVAudioFramePosition(segment.frameCount)
-    let missing = end - playerTime.sampleTime
+    let missing = end - sample
     guard missing > 0 else { return .playedOut }
-    return .short(Double(missing) / segment.source.processingFormat.sampleRate)
+    return .short(Double(missing) / segment.source.processingFormat.sampleRate, sample: sample)
   }
 
   /// A segment's completion came from the node being stopped under it, not
@@ -860,13 +944,28 @@ final class AudioEngine {
     anchorTime = nil
     invalidateSchedule()
     notify()
+    reloadLater(after: Self.fallbackReload, retry: true)
+  }
+
+  /// Reloads the current entry from [heldPositionMs] after [delay], unless
+  /// something else has reloaded, been commanded or paused meanwhile (the
+  /// generation moved on, or the intent or `needsReload` went). The output
+  /// may refuse to start this soon after the system stopped it: the first
+  /// attempt then fails quietly (the intent and `needsReload` kept, no
+  /// error) and, with [retry], one more is made after [fallbackRetry]; that
+  /// one reports a failure as any start does. A configuration change or an
+  /// interruption in between still reloads or pauses as usual.
+  private func reloadLater(after delay: TimeInterval, retry: Bool) {
     let generation = self.generation
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallbackReload) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.generation == generation, self.needsReload, self.playWhenReady,
           self.status == .ready, let index = self.index
         else { return }
-        self.load(index, positionMs: self.heldPositionMs)
+        self.load(index, positionMs: self.heldPositionMs, quietStart: retry)
+        if retry, self.needsReload, self.playWhenReady {
+          self.reloadLater(after: Self.fallbackRetry, retry: false)
+        }
       }
     }
   }
@@ -874,6 +973,10 @@ final class AudioEngine {
   /// How long a stop under the node waits for a configuration change before
   /// reloading by itself.
   private static let fallbackReload: TimeInterval = 0.5
+
+  /// How long after a fallback reload whose start failed the one retry is
+  /// made.
+  private static let fallbackRetry: TimeInterval = 1.5
 
   /// The pre-scheduled entry [next] is already playing: a gapless join (an
   /// advance, a repeat-one restart, or a wrap). The finished segment has
@@ -945,6 +1048,7 @@ final class AudioEngine {
   private func flush() {
     #if DEBUG
       recorder?.timelineReset(node: node)
+      pinnedSample = nil
     #endif
     generation += 1
     cancelScheduled()
@@ -996,8 +1100,20 @@ final class AudioEngine {
       && a.commonFormat == b.commonFormat && a.isInterleaved == b.isInterleaved
   }
 
-  private func startRendering() {
+  /// Starts the session, the engine and the node. On failure: normally the
+  /// play intent is dropped and the error reported; [quiet] (a reload the
+  /// engine made by itself) keeps the intent, reports nothing and leaves
+  /// the schedule to be reloaded (`needsReload`).
+  private func startRendering(quiet: Bool = false) {
     do {
+      #if DEBUG
+        if failNextStarts > 0 {
+          failNextStarts -= 1
+          throw NSError(
+            domain: "neupod_audio", code: 4,
+            userInfo: [NSLocalizedDescriptionKey: "start failed on purpose (debugEngine)"])
+        }
+      #endif
       try activateSession()
       if !engine.isRunning {
         engine.prepare()
@@ -1007,8 +1123,13 @@ final class AudioEngine {
       setAnchor(heldPositionMs)
       lastOutputs = Set(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType))
     } catch {
-      playWhenReady = false
-      errorMessage = "Audio output unavailable: \(error.localizedDescription)"
+      if quiet {
+        anchorTime = nil
+        invalidateSchedule()
+      } else {
+        playWhenReady = false
+        errorMessage = "Audio output unavailable: \(error.localizedDescription)"
+      }
     }
   }
 
@@ -1141,7 +1262,12 @@ final class AudioEngine {
   /// paused (and loaded on the next play) if it was paused.
   private func mediaServicesReset() {
     let wasPlaying = playWhenReady
-    heldPositionMs = positionMs
+    // Not from the node: after a real reset its objects are invalid. From
+    // the render anchor while playing, or where it was held.
+    if isPlaying, let anchorTime {
+      let ms = anchorMs + Int64((CACurrentMediaTime() - anchorTime) * 1000)
+      heldPositionMs = min(ms, durationMs ?? ms)
+    }
     anchorTime = nil
     #if DEBUG
       _ = stopPcmCapture()

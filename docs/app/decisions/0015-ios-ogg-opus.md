@@ -116,8 +116,17 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
   engine reloads by itself 0.5 s later if no configuration change comes. A running node whose sample time is short of
   the end is not a stop: its time moves once per render cycle, and `.dataPlayedBack` can come first, by up to a cycle
   (4096 frames, 93 ms, when iOS is locked in the background). The engine looks again once the rest should have
-  rendered, as often as needed, and never invalidates for it. A first version allowed 20 ms and invalidated
-  otherwise, which on a device could have stalled a natural end.
+  rendered, and never invalidates for it. A first version allowed 20 ms and invalidated otherwise, which on a device
+  could have stalled a natural end.
+  - Bounded (follow-up to #194): the engine looks again at most 0.25 s later each time, and a node time that has not
+    moved for 0.2 s (over two 93 ms cycles) while the engine runs is a stop. Without that, a stall the engine was not
+    told of would have waited out the rest of the track, and a time stuck for good would have been looked at for
+    ever. `freezeNode` pins the engine's reading of the node's time and delivers its completion early. It is a fake:
+    a disconnected or paused node reports not playing, and AVAudioEngine has no public way to stop a node's time
+    while it says it plays, so it tests the engine's decision, not the system's behaviour.
+  - If the fallback reload cannot start the output (too soon after the system stopped it), it keeps the play intent
+    and `needsReload`, shows no error, and retries once 1.5 s later; a configuration change or an interruption in
+    between still reloads or pauses as usual. `failNextStart` makes the next start throw.
   - On the simulator, the session gives the 93 ms buffer it is asked for (`ioBufferDuration` 0.0929 s), but every
     natural completion there arrived with the node's time already at the end (11 of 11 traced), so the large-buffer
     tests guard the end and the join with that buffer but cannot show the early completion. `earlyCompletion`
@@ -129,7 +138,8 @@ All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.
     decoding at once.
 - `engine_interrupt_ios_test.dart` covers all of these: the configuration change race (an Ogg file, an AVAudioFile, a
   gapless pair), a stop with no notification, a media services reset playing and paused, an early completion (a
-  track, a gapless pair), and a natural end and a gapless join with a 93 ms IO buffer.
+  track, a gapless pair), a node whose time stands still, a fallback reload whose start fails, and a natural end and a
+  gapless join with a 93 ms IO buffer (the preference found is put back after).
 - **Hostile headers and failed seeks** (after review). A Vorbis or Opus header claiming more than 8 channels, or a
   Vorbis rate outside 8 to 384 kHz, is reported unplayable before anything is allocated for it (tested with the
   fixture's rate rewritten to 4 kHz and 400 kHz, CRC recomputed). A failed `ov_pcm_seek` or `op_pcm_seek` leaves the

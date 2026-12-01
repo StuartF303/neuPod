@@ -238,6 +238,8 @@ private final class OggFeed: @unchecked Sendable {
   /// ever falls behind the node plays silence there rather than audio a
   /// ring old, then decode the chunk a ring later into it.
   private func release(_ k: Int) {
+    // A cancelled feed's buffers are stopped: nothing will read the slot.
+    guard !isCancelled else { return }
     let slot = k % ringSlots
     for c in 0..<ring.channels {
       ring.channel(c, slot: slot).update(repeating: 0, count: chunkFrames)
