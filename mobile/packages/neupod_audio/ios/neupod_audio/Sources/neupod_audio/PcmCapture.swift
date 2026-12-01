@@ -465,7 +465,10 @@
   ///
   /// The render notify runs on the IO thread: it only writes into memory
   /// allocated here, never locks or allocates. It is read once the notify
-  /// is removed ([stop]).
+  /// is removed ([stop]). That memory (about 2 KB a capture) is never
+  /// freed: removing a notify does not wait for a cycle the IO thread is
+  /// rendering (the capture stops while the engine runs), and a notify that
+  /// finished in freed memory would corrupt the heap. Debug builds only.
   final class OutputBreaks: @unchecked Sendable {
     struct Break {
       /// Host time of the cycle before the break, and of the one after it.
@@ -503,13 +506,6 @@
       AudioUnitAddPropertyListener(
         unit, kAudioOutputUnitProperty_IsRunning, outputRunningChanged, UnsafeMutableRawPointer(state))
       AudioUnitAddRenderNotify(unit, outputRendered, UnsafeMutableRawPointer(state))
-    }
-
-    deinit {
-      state.deinitialize(count: 1)
-      state.deallocate()
-      breaks.deinitialize(count: Self.capacity)
-      breaks.deallocate()
     }
 
     /// Stops watching; the breaks seen (at most [capacity]) and how many

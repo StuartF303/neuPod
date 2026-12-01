@@ -541,6 +541,14 @@ jobs:
         run: |
           xcrun simctl list devices booted
           xcrun simctl spawn booted log show --last 10m --style compact --predicate 'process == "Runner"' | tail -200 || true
+          # A crash of the app under test ("Restarting after unexpected exit, crash, or test timeout"): its report,
+          # which the simulator writes on the host. The thread that crashed and its frames are near the top.
+          for f in ~/Library/Logs/DiagnosticReports/Runner*.ips; do
+            [ -f "$f" ] || continue
+            echo "=== $f"
+            head -c 30000 "$f"
+            echo
+          done
 
   # Golden (screenshot) tests, compared pixel for pixel. Text rasterises differently on Linux, and on each macOS release
   # (macOS 27 moved ~0.1 % of the pixels of every golden made on macOS 26, all on glyph edges), so the PNGs are made and
