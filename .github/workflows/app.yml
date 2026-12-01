@@ -285,8 +285,13 @@ jobs:
         run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
       - run: flutter build apk --debug
       # JVM unit tests of the app module's Kotlin (the scan service's session and engine keeper, decision 0009).
+      # And the audio package's (the engine's rules: RouteMonitorTest, RoundShuffleOrderTest, ErrorRecoveryTest), plus
+      # its release and profile Kotlin, which the debug APK does not compile: their DebugTools (no PCM capture, no test
+      # hooks, src/release) must keep up with the debug one.
       - name: Android unit tests
-        run: (cd android && ./gradlew --no-daemon :app:testDebugUnitTest)
+        run: >-
+          (cd android && ./gradlew --no-daemon :app:testDebugUnitTest :neupod_audio:testDebugUnitTest
+          :neupod_audio:compileReleaseKotlin :neupod_audio:compileProfileKotlin)
       # The Flutter build above writes android/local.properties and the Gradle wrapper that this step needs.
       - name: Release manifest has no network permission
         run: |

@@ -107,6 +107,20 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
                 unplayableNext = exo.getMediaItemAt(window).mediaId
                 applyNavigation()
             }
+
+            /**
+             * The current entry's sound is playing out (`player_file_started`): the skip count
+             * starts again. Not on READY or isPlaying, which come before the decoder has made any
+             * sound: a file that gets that far and then fails must not restart the lap, or an
+             * all-broken queue under repeat all would skip for ever. (Media3 says this when an
+             * AudioTrack starts, which follows every recovery from an error.)
+             */
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                if (eventTime.windowIndex == exo.currentMediaItemIndex) {
+                    failed = false
+                    skips = 0
+                }
+            }
         })
         applyNavigation()
     }
@@ -260,6 +274,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) = batch {
         if (mediaItemIndex == exo.currentMediaItemIndex) {
             exo.seekTo(mediaItemIndex, positionMs)
+            loadIfStopped()
         } else {
             moveTo(mediaItemIndex, positionMs)
         }
@@ -275,7 +290,16 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
             moveTo(index, 0)
         } else {
             exo.seekTo(index, 0)
+            loadIfStopped()
         }
+    }
+
+    /**
+     * Stopped with no error (Next on the last entry): a seek loads the entry again, as before the
+     * stop, but is no start. A failed entry is left failed (a seek is not a retry).
+     */
+    private fun loadIfStopped() {
+        if (exo.playerError == null) prepareIfIdle()
     }
 
     override fun seekToNext() = batch { next() }
@@ -525,15 +549,6 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
                 } finally {
                     batchDepth--
                 }
-            }
-        }
-
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            // An entry whose sound starts resets the skip count (`player_file_started`). Not on
-            // READY: a file that gets ready and then fails must not restart the lap.
-            if (isPlaying) {
-                failed = false
-                skips = 0
             }
         }
 

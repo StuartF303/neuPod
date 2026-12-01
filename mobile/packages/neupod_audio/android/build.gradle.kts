@@ -39,8 +39,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // The app's profile build matches this rather than falling back to debug (Flutter's profile build type
-    // lists debug first), so it gets the release DebugTools.
+    // Flutter's plugin handler gives a plugin the app's build types (profile among them, made from debug) unless
+    // the plugin defines them. Defined here from release, so the app's profile build gets the release DebugTools
+    // (no PCM capture, no test hooks).
     buildTypes {
         create("profile") {
             initWith(getByName("release"))

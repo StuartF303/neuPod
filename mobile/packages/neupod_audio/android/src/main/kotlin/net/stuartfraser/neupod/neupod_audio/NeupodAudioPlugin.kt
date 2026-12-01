@@ -22,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import java.io.File
@@ -89,17 +91,38 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         val listener = object : MediaController.Listener {
             override fun onDisconnected(controller: MediaController) {
                 if (mine == null || controllerFuture !== mine) return // one this plugin let go of
-                scope?.launch {
-                    try {
-                        reconnect()
-                    } catch (_: FlutterError) {
-                        // Detached meanwhile: the next plugin connects.
-                    }
-                }
+                reconnectSoon()
             }
         }
         mine = MediaController.Builder(context, token).setListener(listener).buildAsync()
         controllerFuture = mine
+    }
+
+    private var reconnecting = false
+
+    /**
+     * Reconnects after the service went away: a few tries, waiting longer each time (0.5, 1, 2
+     * and 4 s). If they all fail, the next call from Dart connects again ([controller]).
+     */
+    private fun reconnectSoon() {
+        if (reconnecting) return
+        val scope = scope ?: return
+        reconnecting = true
+        scope.launch {
+            try {
+                for (attempt in 0 until RECONNECT_TRIES) {
+                    try {
+                        reconnect()
+                        return@launch
+                    } catch (_: Exception) {
+                        if (!isActive || context == null) return@launch // detached
+                        delay(RECONNECT_FIRST_WAIT_MS shl attempt)
+                    }
+                }
+            } finally {
+                reconnecting = false
+            }
+        }
     }
 
     private fun disconnect() {
@@ -396,5 +419,8 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
     private companion object {
         /** Debug builds only: the hooks the Android engine's own integration tests drive. */
         const val TEST_CHANNEL = "net.stuartfraser.neupod/neupod_audio_test"
+
+        const val RECONNECT_TRIES = 4
+        const val RECONNECT_FIRST_WAIT_MS = 500L
     }
 }
