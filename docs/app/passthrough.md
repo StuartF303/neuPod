@@ -29,7 +29,8 @@ not on screen yet (see Findings).
 
 ## 1. No processing in the app: the audit
 
-Read on 2026-12-01 at `main` 64bb87f. Paths are under `mobile/packages/neupod_audio/`.
+Read on 2026-12-01 at `main` 64bb87f; line numbers checked again after merging `main` at ba4c736 (#196, #202). Paths
+are under `mobile/packages/neupod_audio/`.
 
 ### iOS (`ios/neupod_audio/Sources/neupod_audio/`)
 
@@ -64,11 +65,12 @@ The path is Media3 ExoPlayer: extractor, decoder renderer, `DefaultAudioSink`, o
 
 | Stage | Where | What happens to the samples |
 | --- | --- | --- |
+| Extract | `NeupodExtractorsFactory.kt` (#196) | Ogg and MP3 extractors wrapped so lossy tracks start and end where the file declares (the codec's priming and padding are dropped, for gapless). Whole samples are trimmed at the ends; none are changed. |
 | Decode | `NeupodRenderersFactory.kt:28-52`, `AlacAudioRenderer.kt`, `AlacDecoder.kt` | ALAC through Apple's decoder (integer PCM at the file's rate and depth); everything else through the platform's MediaCodec decoders. With float output on, Media3 asks MediaCodec for float (`KEY_PCM_ENCODING`) on API 24+ ([MediaCodecAudioRenderer at 1.11.1][m3-mcar]); float holds 16- and 24-bit samples exactly. |
 | Audio sink | `NeupodRenderersFactory.kt:61-68` | `DefaultAudioSink` with `setEnableFloatOutput(true)`. For high-resolution input (24/32-bit integer or float, which is everything MediaCodec decodes here, measured below) Media3 then skips its whole processing chain and adds only the to-float conversion: "Audio processing (for example, speed adjustment) will not be available when float output is in use" ([DefaultAudioSink at 1.11.1][m3-sink]). For 16-bit integer input (16-bit WAV, and 16-bit ALAC from Apple's decoder) the chain stays, but at speed 1.0 and pitch 1.0 Sonic is inactive (`SonicAudioProcessor.isActive()` is false when speed, pitch and rates are unchanged) and silence skipping is off (never enabled). |
-| Speed and volume | `PlaybackService.kt:44-60` | No `setPlaybackParameters`, `setPlaybackSpeed`, `setVolume` or `setSkipSilenceEnabled` anywhere in the plugin; the Dart API has no such call (`pigeon/messages.dart`). Offload is never requested; Media3 uses offload only for encoded (non-PCM) output anyway ([AudioTrackAudioOutputProvider at 1.11.1][m3-output]). |
-| Audio attributes | `PlaybackService.kt:46-55` | `USAGE_MEDIA`, `CONTENT_TYPE_MUSIC`, focus handled. No `setPreferredDevice`, no `setPreferredMixerAttributes` (deferred, decision 0001 check 5; `RouteMonitor.kt:34-38`). |
-| Debug only | `src/debug/.../DebugTools.kt:29-32` | The capture's `TeeAudioProcessor` "passes the PCM through unchanged". The release build's sink is `builder.build()` with nothing added (`src/release/.../DebugTools.kt:22`). |
+| Speed and volume | `PlaybackService.kt:45-61` | No `setPlaybackParameters`, `setPlaybackSpeed`, `setVolume` or `setSkipSilenceEnabled` anywhere in the plugin; the Dart API has no such call (`pigeon/messages.dart`). Offload is never requested; Media3 uses offload only for encoded (non-PCM) output anyway ([AudioTrackAudioOutputProvider at 1.11.1][m3-output]). |
+| Audio attributes | `PlaybackService.kt:47-56` | `USAGE_MEDIA`, `CONTENT_TYPE_MUSIC`, focus handled. No `setPreferredDevice`, no `setPreferredMixerAttributes` (deferred, decision 0001 check 5; `RouteMonitor.kt:34-38`). |
+| Debug only | `src/debug/.../DebugTools.kt:32-35` | The capture's `TeeAudioProcessor` "passes the PCM through unchanged". The release build's sink is `builder.build()` with nothing added (`src/release/.../DebugTools.kt:23`). |
 | Volume | `neupod_device` plugin, `NeupodDevicePlugin.kt:95-116` | The wheel steps `STREAM_MUSIC`, the system volume. The scaling is the mixer's (owner decision 10), as for every app. |
 | What is reported | `RouteMonitor.kt:105-114` | `EngineOutput.sampleRate` and `bitDepth` are the `AudioTrack`'s, from Media3's `onAudioTrackInitialized`: what the app hands the platform, **not** what the mixer or the DAC runs at. |
 
