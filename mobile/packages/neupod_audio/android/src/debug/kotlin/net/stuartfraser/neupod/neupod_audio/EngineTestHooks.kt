@@ -2,15 +2,22 @@
 
 package net.stuartfraser.neupod.neupod_audio
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -34,8 +41,27 @@ import kotlinx.coroutines.launch
  *   mute), past both command checks, so only its no-op setters keep the levels at 1.
  * - `levels`: what the ExoPlayer itself runs at (`speed`, `pitch`, `volume`), whether the
  *   plugin's MediaController is offered speed or volume (`controllerSpeed`, `controllerVolume`),
- *   and the platform session's playback type (`playbackType`: 1 local, where the volume keys
- *   adjust the system's stream).
+ *   the platform session's playback type (`playbackType`: 1 local, where the volume keys
+ *   adjust the system's stream), and Media3's audio-focus gain (`focusVolume`: 1.0, or its duck
+ *   multiplier while it ducks itself).
+ * - `focus` (`loss`, `loss_transient`, `loss_transient_can_duck`, `gain`): another audio-focus
+ *   holder, through the real AudioManager. The first three request focus with
+ *   AUDIOFOCUS_GAIN, _GAIN_TRANSIENT and _GAIN_TRANSIENT_MAY_DUCK, so the system dispatches the
+ *   matching loss to Media3's own focus request (its AudioFocusManager listener); `gain` abandons
+ *   that request, so the system gives focus back to the top of its stack, Media3's request if it
+ *   still holds one (after a permanent loss Media3 has abandoned its own). The system's focus
+ *   stack and Media3's listener run as in real use; the one difference is that the requester is
+ *   this app's own uid, so on API 26+ the system dispatches a duckable loss to the app (it ducks
+ *   in its mixer only for a winner of another uid, FocusRequester.handleFocusLoss), and Media3
+ *   ducks itself.
+ * - `noisy`: ACTION_AUDIO_BECOMING_NOISY (headphones unplugged, Bluetooth gone) handed to the
+ *   receiver Media3 registered for it (ExoPlayerImpl's AudioBecomingNoisyManager), as the system
+ *   delivers it. An app cannot broadcast it: it is a protected broadcast.
+ * - `headsethook` (1, 2 or 3): a wired headset's single button pressed that many times, as quickly
+ *   as a person does: each press a down then an up [PRESS_MS] later, the next down [GAP_MS] after
+ *   that, so the presses are well inside ViewConfiguration.getDoubleTapTimeout(). Through the
+ *   system's media key dispatch, which holds a HEADSETHOOK down for its long-press check and sends
+ *   the session the down and the up when the key comes up.
  */
 class EngineTestHooks(
     private val engine: suspend () -> NeupodPlayer,
@@ -65,6 +91,30 @@ class EngineTestHooks(
                         val audio = context.getSystemService(AudioManager::class.java)
                         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
                         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                    }
+                    "focus" -> focus(call.arguments as String)
+                    "noisy" -> {
+                        val exo = engine().wrappedPlayer
+                        val noisy = field(exo, "audioBecomingNoisyManager")
+                        val receiver = field(noisy, "receiver") as BroadcastReceiver
+                        receiver.onReceive(context, Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+                    }
+                    "headsethook" -> {
+                        engine()
+                        val presses = (call.arguments as Number).toInt()
+                        check(PRESS_MS + GAP_MS < ViewConfiguration.getDoubleTapTimeout()) { "presses too slow" }
+                        val audio = context.getSystemService(AudioManager::class.java)
+                        repeat(presses) { i ->
+                            if (i > 0) delay(GAP_MS)
+                            val down = SystemClock.uptimeMillis()
+                            audio.dispatchMediaKeyEvent(
+                                KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK, 0),
+                            )
+                            delay(PRESS_MS)
+                            audio.dispatchMediaKeyEvent(
+                                KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HEADSETHOOK, 0),
+                            )
+                        }
                     }
                     "controllerRepeat" -> controller().repeatMode = (call.arguments as Number).toInt()
                     "controller" -> when (call.arguments as String) {
@@ -110,6 +160,7 @@ class EngineTestHooks(
                                 "controllerSpeed" to offered.contains(Player.COMMAND_SET_SPEED_AND_PITCH),
                                 "controllerVolume" to offered.contains(Player.COMMAND_SET_VOLUME),
                                 "playbackType" to platformController().playbackInfo?.playbackType,
+                                "focusVolume" to focusVolume(exo).toDouble(),
                             ),
                         )
                         return@launch
@@ -129,10 +180,66 @@ class EngineTestHooks(
         }
     }
 
+    /** The other focus holder's request, while it holds focus. */
+    private var focusRequest: AudioFocusRequest? = null
+
+    private suspend fun focus(change: String) {
+        engine()
+        val audio = context.getSystemService(AudioManager::class.java)
+        focusRequest?.let(audio::abandonAudioFocusRequest)
+        focusRequest = null
+        val gain = when (change) {
+            "loss" -> AudioManager.AUDIOFOCUS_GAIN
+            "loss_transient" -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            "loss_transient_can_duck" -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            "gain" -> return
+            else -> throw IllegalArgumentException("focus: $change")
+        }
+        val request = AudioFocusRequest.Builder(gain)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener {}
+            .build()
+        val granted = audio.requestAudioFocus(request)
+        check(granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { "focus request: $granted" }
+        focusRequest = request
+    }
+
+    /** Media3's audio-focus gain: ExoPlayerImplInternal's AudioFocusManager.getVolumeMultiplier. */
+    private fun focusVolume(exo: Any): Float {
+        val manager = field(field(exo, "internalPlayer"), "audioFocusManager")
+        return manager.javaClass.getMethod("getVolumeMultiplier").invoke(manager) as Float
+    }
+
+    /** A private field of Media3's, by name (debug builds are not minified). */
+    private fun field(owner: Any, name: String): Any {
+        var type: Class<*>? = owner.javaClass
+        while (type != null) {
+            try {
+                return type.getDeclaredField(name).apply { isAccessible = true }.get(owner)!!
+            } catch (_: NoSuchFieldException) {
+                type = type.superclass
+            }
+        }
+        throw NoSuchFieldException("${owner.javaClass.name}.$name")
+    }
+
     /** A platform MediaController on the session's platform token, as the system UI holds. */
     private suspend fun platformController(): android.media.session.MediaController {
         engine()
         val token = checkNotNull(PlaybackService.current?.platformToken) { "no session" }
         return android.media.session.MediaController(context, token)
+    }
+
+    companion object {
+        /** How long a quick press holds the headset button. */
+        const val PRESS_MS = 60L
+
+        /** From one press's release to the next press. */
+        const val GAP_MS = 120L
     }
 }

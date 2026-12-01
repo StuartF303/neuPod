@@ -4,8 +4,11 @@
 // the modes and the counters live in the playback service (so a new Flutter
 // engine's plugin reads them back), and that the lock screen's and
 // Bluetooth's path (the platform session's transport controls) follows the
-// firmware's rules too, and a Stop is told from Next at the end. Driven through NeupodAudio, plus the debug-only
-// test hooks of the Android plugin (EngineTestHooks.kt). Android only.
+// firmware's rules too, and a Stop is told from Next at the end. Also the
+// interruptions (audio focus, headphones unplugged) and the media keys
+// (Previous by its 4 s rule, play, pause, the headset button). Driven through
+// NeupodAudio, plus the debug-only test hooks of the Android plugin
+// (EngineTestHooks.kt). Android only.
 
 import 'dart:async';
 import 'dart:io';
@@ -36,6 +39,8 @@ void main() {
   });
   setUp(() async {
     if (!Platform.isAndroid) return;
+    // A focus request a failed test left held is given up.
+    await _hooks.invokeMethod<void>('focus', 'gain');
     await audio.clear();
     await audio.setRepeatMode(EngineRepeatMode.off);
     await audio.setGapless(true);
@@ -347,6 +352,239 @@ void main() {
       '$q:2',
       '$q:0',
     ]);
+  }, skip: skip != null);
+
+  /// The state again after [settle]: what a change that came late would show.
+  Future<EngineEvent> settled([
+    Duration settle = const Duration(milliseconds: 1500),
+  ]) async {
+    await Future<void>.delayed(settle);
+    return audio.getState();
+  }
+
+  /// Media3's audio-focus gain (1.0, or its duck multiplier), once it is [want].
+  Future<double> focusVolume(double want) async {
+    final end = DateTime.now().add(const Duration(seconds: 10));
+    double? volume;
+    while (DateTime.now().isBefore(end)) {
+      final levels = (await _hooks.invokeMapMethod<String, Object?>('levels'))!;
+      volume = levels['focusVolume']! as double;
+      if (volume == want) return volume;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return volume!;
+  }
+
+  Future<EngineEvent> playing(String q, int n, {int startIndex = 0}) async {
+    await audio.setQueue(q, items(q, n), startIndex: startIndex);
+    await audio.play();
+    return reaches(
+      q,
+      (e) => e.isPlaying && e.index == startIndex,
+      reason: 'playing entry $startIndex',
+    );
+  }
+
+  testWidgets('a permanent focus loss pauses, and stays paused when the other '
+      'app gives focus up', (tester) async {
+    const q = 'android-focus-loss';
+    await playing(q, 2);
+    // Another music app starts (AUDIOFOCUS_GAIN): Media3 pauses and gives
+    // its focus up.
+    await _hooks.invokeMethod<void>('focus', 'loss');
+    final paused = await reaches(
+      q,
+      (e) => !e.playWhenReady && !e.isPlaying,
+      reason: 'paused by the focus loss',
+    );
+    expect(paused.status, EngineStatus.ready);
+    expect(paused.index, 0);
+    await _hooks.invokeMethod<void>('focus', 'gain');
+    final after = await settled();
+    expect(after.playWhenReady, isFalse, reason: 'no resume after a loss');
+    expect(after.isPlaying, isFalse);
+    expect(after.index, 0);
+  }, skip: skip != null);
+
+  testWidgets('current behaviour: a transient focus loss (a call) holds '
+      'playback as suppressed, and regaining focus resumes by itself', (
+    tester,
+  ) async {
+    // Today's Media3 behaviour (handleAudioFocus), pinned as it is: the owner
+    // has an open question about resuming after a call.
+    const q = 'android-focus-transient';
+    await playing(q, 2);
+    await _hooks.invokeMethod<void>('focus', 'loss_transient');
+    final held = await reaches(
+      q,
+      (e) => e.playWhenReady && !e.isPlaying,
+      reason: 'suppressed by the transient loss',
+    );
+    // Dart's `suppressed`: ready, the play intent kept, no sound.
+    expect(held.status, EngineStatus.ready);
+    final still = await settled();
+    expect(still.playWhenReady, isTrue);
+    expect(still.isPlaying, isFalse);
+    expect(
+      (still.positionMs - held.positionMs).abs(),
+      lessThan(250),
+      reason: 'the position holds while suppressed',
+    );
+    await _hooks.invokeMethod<void>('focus', 'gain');
+    final resumed = await reaches(
+      q,
+      (e) => e.isPlaying,
+      reason: 'resumed when focus came back',
+    );
+    expect(resumed.playWhenReady, isTrue);
+    expect(resumed.index, 0);
+  }, skip: skip != null);
+
+  testWidgets('current behaviour: a duckable focus loss from within the app '
+      'plays on at Media3\'s 0.2 gain', (tester) async {
+    // The requester is this app's own uid, so the system hands the duck to
+    // Media3 (from another app, API 26+ ducks in the system's mixer and
+    // Media3 is not told).
+    const q = 'android-focus-duck';
+    await playing(q, 2);
+    expect(await focusVolume(1.0), 1.0);
+    await _hooks.invokeMethod<void>('focus', 'loss_transient_can_duck');
+    expect(await focusVolume(0.2), closeTo(0.2, 1e-6));
+    final ducked = await audio.getState();
+    expect(ducked.isPlaying, isTrue, reason: 'a duck does not pause');
+    expect(ducked.playWhenReady, isTrue);
+    final levels = (await _hooks.invokeMapMethod<String, Object?>('levels'))!;
+    expect(levels['volume'], 1.0, reason: 'the player volume is untouched');
+    await _hooks.invokeMethod<void>('focus', 'gain');
+    expect(await focusVolume(1.0), 1.0);
+    expect((await audio.getState()).isPlaying, isTrue);
+  }, skip: skip != null);
+
+  testWidgets('headphones unplugged (becoming noisy) pauses and does not '
+      'resume', (tester) async {
+    const q = 'android-noisy';
+    await playing(q, 2);
+    await _hooks.invokeMethod<void>('noisy');
+    final paused = await reaches(
+      q,
+      (e) => !e.playWhenReady,
+      reason: 'paused by becoming noisy',
+    );
+    expect(paused.index, 0);
+    final after = await settled();
+    expect(after.playWhenReady, isFalse);
+    expect(after.isPlaying, isFalse);
+  }, skip: skip != null);
+
+  testWidgets('media-key Previous mid-queue goes back before 4 s and restarts '
+      'from 4 s', (tester) async {
+    // Paused, so the position is exact: 3.95 s and 4.05 s either side of the
+    // rule (back while the position is at most 3.999 s).
+    const q = 'android-key-prev';
+    await playing(q, 3, startIndex: 1);
+    await audio.pause();
+    Future<EngineEvent> at(int ms) async {
+      await audio.seekTo(ms);
+      return reaches(
+        q,
+        (e) =>
+            e.index == 1 &&
+            e.status == EngineStatus.ready &&
+            (e.positionMs - ms).abs() <= 5,
+        reason: 'entry 1 at $ms ms',
+      );
+    }
+
+    final early = await at(3950);
+    await _hooks.invokeMethod<void>('transport', 'previous');
+    final back = await reaches(
+      q,
+      (e) => e.index == 0,
+      reason: 'back to entry 0 from 3.95 s',
+    );
+    expect(back.positionMs, lessThan(500));
+    expect(back.startCount, greaterThan(early.startCount));
+
+    await audio.skipTo(1);
+    final late = await at(4050);
+    await _hooks.invokeMethod<void>('transport', 'previous');
+    final restarted = await reaches(
+      q,
+      (e) => e.startCount > late.startCount,
+      reason: 'a restart from 4.05 s',
+    );
+    expect(restarted.index, 1, reason: 'restarts entry 1, not back');
+    expect(restarted.positionMs, lessThan(500));
+  }, skip: skip != null);
+
+  testWidgets('media-key Pause and Play', (tester) async {
+    const q = 'android-key-play-pause';
+    await playing(q, 2);
+    await _hooks.invokeMethod<void>('transport', 'pause');
+    final paused = await reaches(
+      q,
+      (e) => !e.playWhenReady && !e.isPlaying,
+      reason: 'paused by the Pause key',
+    );
+    expect(paused.index, 0);
+    await _hooks.invokeMethod<void>('transport', 'play');
+    final again = await reaches(
+      q,
+      (e) => e.playWhenReady && e.isPlaying,
+      reason: 'playing after the Play key',
+    );
+    expect(again.index, 0);
+    expect(again.startCount, paused.startCount, reason: 'resumes, no restart');
+  }, skip: skip != null);
+
+  testWidgets('headset button once toggles pause and play', (tester) async {
+    const q = 'android-hook-once';
+    final start = await playing(q, 3);
+    await _hooks.invokeMethod<void>('headsethook', 1);
+    final paused = await reaches(
+      q,
+      (e) => !e.playWhenReady,
+      reason: 'paused by one press',
+    );
+    expect(paused.index, 0);
+    await _hooks.invokeMethod<void>('headsethook', 1);
+    final again = await reaches(
+      q,
+      (e) => e.playWhenReady && e.isPlaying,
+      reason: 'playing after a second single press',
+    );
+    expect(again.index, 0);
+    expect(again.startCount, start.startCount);
+  }, skip: skip != null);
+
+  testWidgets('current behaviour: headset button twice is Next (Media3\'s '
+      'double tap)', (tester) async {
+    const q = 'android-hook-twice';
+    await playing(q, 3);
+    await _hooks.invokeMethod<void>('headsethook', 2);
+    await reaches(q, (e) => e.index == 1, reason: 'Next by a double press');
+    final after = await settled();
+    expect(after.index, 1);
+    expect(after.playWhenReady, isTrue, reason: 'no pause as well');
+    expect(after.isPlaying, isTrue);
+  }, skip: skip != null);
+
+  testWidgets('current behaviour: headset button three times is Next, then a '
+      'single press (pause)', (tester) async {
+    // Media3 has no triple press: the first two are its double tap (Next),
+    // the third starts a new single press, which toggles after the double
+    // tap timeout.
+    const q = 'android-hook-thrice';
+    await playing(q, 3);
+    await _hooks.invokeMethod<void>('headsethook', 3);
+    await reaches(
+      q,
+      (e) => e.index == 1 && !e.playWhenReady,
+      reason: 'Next and paused by a triple press',
+    );
+    final after = await settled();
+    expect(after.index, 1, reason: 'one Next, not two');
+    expect(after.playWhenReady, isFalse);
   }, skip: skip != null);
 }
 

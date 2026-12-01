@@ -50,8 +50,9 @@ class PlaybackService : MediaSessionService() {
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
-                // handleAudioFocus: another app taking audio pauses us. The full interruption rules
-                // (calls, resume after a transient loss) are checked in phase 4.
+                // handleAudioFocus, Media3's own: a permanent loss (another music app) pauses; a
+                // transient one (a call) holds playback with the play intent kept and resumes when
+                // focus comes back. playback_android_engine_test.dart pins both as they are today.
                 true,
             )
             // Headphones unplugged pauses.
