@@ -67,7 +67,7 @@ calls the engine directly.
 | `output` | route: `getAudioDevicesForAttributes` on API 33+, inferred on 29-32 (newest external output, hearing aid before A2DP); rate and depth: the AudioTrack's |
 | Audio sink | float output on: 24-bit FLAC and ALAC reach the AudioTrack whole |
 | Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's packets and granules once before playing and sets the Format's end padding (and a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` gives the sink the LAME header's own delay and padding, because Android's MP3 decoders remove their 529-sample decoder delay themselves and Media3 assumes they do not. AAC: Media3's iTunSMPB handling as it is |
-| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM |
+| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM, with the delay and padding the Format declares dropped by Media3's trimming rules (`DirectTrim`), as the sink drops them |
 
 Known limits:
 - Bit-perfect output: Android 10-13 resample in the system mixer. Asking the mixer for the track's format on a USB DAC
