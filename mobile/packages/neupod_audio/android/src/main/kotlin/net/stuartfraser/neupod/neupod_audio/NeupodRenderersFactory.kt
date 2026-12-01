@@ -10,15 +10,19 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /**
- * The renderers [PlaybackService]'s ExoPlayer is built with: Media3's defaults today.
+ * The renderers [PlaybackService]'s ExoPlayer is built with: Media3's defaults, with these changes.
  *
  * The seam for audio work that must not edit the service (decision 0014):
  * - **Decoders** Android lacks go in their own files and are added in [buildAudioRenderers]. The
  *   ALAC renderer (Apple's decoder as a Media3 decoder, decision 0001) goes ahead of the MediaCodec
  *   renderer, so it is chosen for ALAC on every phone, whatever the phone's own codecs claim.
+ * - **The MediaCodec renderer** is [Mp3AwareAudioRenderer]: Media3's, with the MP3 decoders that
+ *   remove their own delay preferred and the MP3 delay and padding set for the decoder chosen
+ *   (decision 0018). Every other format is decoded as Media3 does it.
  * - **The audio sink** is built in [buildAudioSink]: where float or 24-bit output, and the
  *   debug-only PCM capture (an audio processor that copies the PCM going to the AudioTrack), are
  *   added.
@@ -38,6 +42,7 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
         // ALAC with Apple's decoder first, so it wins over a phone's own ALAC codec (decision 0016);
         // a stream it declines falls through to the MediaCodec renderer that super adds.
         out.add(AlacAudioRenderer(eventHandler, eventListener, audioSink))
+        val built = ArrayList<Renderer>()
         super.buildAudioRenderers(
             context,
             extensionRendererMode,
@@ -46,8 +51,28 @@ class NeupodRenderersFactory(context: Context) : DefaultRenderersFactory(context
             audioSink,
             eventHandler,
             eventListener,
-            out,
+            built,
         )
+        // Media3's MediaCodec renderer becomes Mp3AwareAudioRenderer, in its place and with the same
+        // arguments: MP3's sink delay and padding match the decoder chosen (decision 0018). Built after
+        // super's, so it is the renderer the sink reports to, as super's was.
+        for (renderer in built) {
+            out.add(
+                if (renderer.javaClass == MediaCodecAudioRenderer::class.java) {
+                    Mp3AwareAudioRenderer(
+                        context,
+                        codecAdapterFactory,
+                        mediaCodecSelector,
+                        enableDecoderFallback,
+                        eventHandler,
+                        eventListener,
+                        audioSink,
+                    )
+                } else {
+                    renderer
+                },
+            )
+        }
     }
 
     /**

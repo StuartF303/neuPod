@@ -69,7 +69,7 @@ calls the engine directly.
 | Unplayable entries | the firmware's rule, `skipsUnplayable: true`; an entry Media3 failed to load ahead is reached at the current one's end; the lap count resets when sound starts, not on READY |
 | `output` | route: `getAudioDevicesForAttributes` on API 33+, inferred on 29-32 (newest external output, hearing aid before A2DP); rate and depth: the AudioTrack's |
 | Audio sink | float output on: 24-bit FLAC and ALAC reach the AudioTrack whole |
-| Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's head and tail before playing (the header pages and the first audio page; the last pages, from up to 1 MB before the end) and sets the Format's end padding (and, for Vorbis, a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` gives the sink the LAME header's own delay and padding, because Android's MP3 decoders remove their 529-sample decoder delay themselves and Media3 assumes they do not. AAC: Media3's iTunSMPB handling as it is |
+| Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's head and tail before playing (the header pages and the first audio page; the last pages, from up to 1 MB before the end) and sets the Format's end padding (and, for Vorbis, a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` attaches the LAME header's own delay and padding to the Format, and the renderer (`Mp3AwareAudioRenderer`) gives them to the sink when the decoder is `c2.android.mp3.decoder` or `OMX.google.mp3.decoder`, which remove their 529-sample decoder delay themselves (Media3 assumes a decoder does not); those two are preferred for MP3, and any other decoder gets Mp3Extractor's values (decision 0018). AAC: Media3's iTunSMPB handling as it is |
 | PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM, with the delay and padding the Format declares dropped by Media3's trimming rules (`DirectTrim`), as the sink drops them. `dropouts` is always empty: the capture is taken before the AudioTrack, where an underrun takes nothing out |
 
 Known limits:
@@ -82,9 +82,10 @@ Known limits:
   removed; the alignment window peaked at a false lag of -2 with correlation 0.93), Vorbis and Opus kept their end padding (44608 and 48648 frames for
   44100 and 48000), and the Vorbis join landed 355 frames late. With it, all four lossy formats decode to the source's
   exact length at lag 0, and every gapless join is at frame offset 0.
-- MP3 assumes the decoder removes its own 529-sample delay, as `c2.android.mp3.decoder` and `OMX.google.mp3.decoder`
-  do (the framework's contract; a debug build logs the decoder chosen). A phone whose MP3 decoder does not would play
-  529 frames late. Left as Mp3Extractor gives them, and so still 529 frames off on these decoders: MP3s whose gapless
+- MP3 is corrected only on `c2.android.mp3.decoder` and `OMX.google.mp3.decoder` (decision 0018; a debug build logs
+  the decoder chosen). On a phone without them, MP3 plays with Mp3Extractor's values: right for a decoder that keeps
+  its 529-sample delay, 529 frames off for one that strips it. Left as Mp3Extractor gives them, and so still 529
+  frames off on the software decoder: MP3s whose gapless
   values come from an iTunSMPB comment, a VBRI header, or a Xing header from another encoder than LAME or FFmpeg; and
   a file with junk before its first frame (the LAME header is looked for right after the ID3 tag).
 - Opus seeks (measured on the API 29 emulator, not yet fixed or covered by a test): Media3's Ogg seek turns the
