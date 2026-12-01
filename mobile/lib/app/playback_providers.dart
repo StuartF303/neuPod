@@ -45,12 +45,13 @@ abstract interface class TrackFiles {
 
   Future<int> sizeOf(String trackId);
 
-  /// Where tracks' files are, for the resume record (decision 0017).
-  Future<List<ResumeFile?>> filesOf(List<String> trackIds);
+  /// Where tracks' files are, with the library's folders, for the resume
+  /// record (decision 0017).
+  Future<ResumePlaces> placesOf(List<String> trackIds);
 
-  /// Saved files not found by URI, found again by where they were
+  /// Saved files not found by URI, looked for by where they were
   /// (decision 0017).
-  Future<List<MovedFile>> moved(List<ResumeFile> files);
+  Future<List<MovedFile>> moved(List<ResumeWhere> files);
 }
 
 class _DriftTrackFiles implements TrackFiles {
@@ -65,11 +66,11 @@ class _DriftTrackFiles implements TrackFiles {
   Future<int> sizeOf(String trackId) => _sizes.sizeOf(trackId);
 
   @override
-  Future<List<ResumeFile?>> filesOf(List<String> trackIds) =>
-      _sizes.filesOf(trackIds);
+  Future<ResumePlaces> placesOf(List<String> trackIds) =>
+      _sizes.placesOf(trackIds);
 
   @override
-  Future<List<MovedFile>> moved(List<ResumeFile> files) => _sizes.moved(files);
+  Future<List<MovedFile>> moved(List<ResumeWhere> files) => _sizes.moved(files);
 }
 
 /// The library database's tracks, by file.
@@ -89,9 +90,12 @@ final trackFilesProvider = Provider<TrackFiles>(
 /// scan after a phone restore, a folder never available), and it is given
 /// as not known yet. A song whose file is not found by URI is looked for
 /// by where it was (decision 0017: a folder removed and added again, picked
-/// again after a restore), only where exactly one file fits; while one may
-/// still turn up it is not known yet. Null (nothing is gone) when the
-/// library could not be read or holds no songs.
+/// again after a restore), only where exactly one file fits. Null (nothing
+/// is gone, the whole record is kept and looked at again after the next
+/// folder's first complete scan) when the library could not be read or
+/// holds no songs, and when a song looked for by where it was may still
+/// turn up in a folder not listed in full yet: restoring the songs found so
+/// far would save a queue without it, for good.
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
@@ -106,17 +110,19 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       // Not found by URI: by where the file was, when the record has it.
       final lost = [
         for (final (k, e) in entries.indexed)
-          if (files[e.uri] == null && e.file != null) k,
+          if (files[e.uri] == null && e.where != null) k,
       ];
       final moved = <int, MovedFile>{};
       if (lost.isNotEmpty) {
         final answer = await ref.read(trackFilesProvider).moved([
-          for (final k in lost) entries[k].file!,
+          for (final k in lost) entries[k].where!,
         ]);
         if (answer.length != lost.length) return null;
         for (final (i, k) in lost.indexed) {
           moved[k] = answer[i];
         }
+        // Not known yet: the whole record waits (see above).
+        if (answer.any((m) => m.state == MovedState.pending)) return null;
       }
       TrackFile? fileOf(int k) => files[entries[k].uri] ?? moved[k]?.file;
       final found = <Song?>[
@@ -132,7 +138,7 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       return [
         for (final (k, s) in found.indexed)
           s == null
-              ? (moved[k]?.pending != true &&
+              ? (moved[k]?.state == MovedState.gone ||
                         goneIfMissing(lookup, entries[k].uri)
                     ? null
                     : ResumeTrack.unknown(entries[k]))
@@ -165,8 +171,8 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     nowMs: () => clock.elapsedMilliseconds,
     resolve: (entries) => ref.read(resumeResolverProvider)(entries),
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
-    filesOf: (items) =>
-        ref.read(trackFilesProvider).filesOf([for (final i in items) i.id]),
+    placesOf: (items) =>
+        ref.read(trackFilesProvider).placesOf([for (final i in items) i.id]),
     log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());

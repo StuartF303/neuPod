@@ -25,6 +25,15 @@ class Sources extends Table {
   /// then its tracks may be only the first batches of a scan, so a song not
   /// found under it is not known to be gone (resume, decision 0014).
   IntColumn get lastCompleteScan => integer().nullable()();
+
+  /// When a scan last found this folder away (folder access reported it
+  /// unavailable: a bookmark that does not resolve, a drive unplugged, a
+  /// grant revoked, or access lost mid-walk), in milliseconds since the
+  /// epoch; null once a walk of it runs to its end without losing access.
+  /// A folder away with no songs and never listed in full is gone for resume
+  /// (decision 0017); one not walked yet, but not away, is only not listed
+  /// yet. Null in rows from before schema version 7.
+  IntColumn get awaySince => integer().nullable()();
 }
 
 /// One row per audio file, unique on (source, relative path).
@@ -176,7 +185,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   /// `_testVersion ?? n`: write the bare number while it runs, then put the
   /// `_testVersion ??` back.
   @override
-  int get schemaVersion => _testVersion ?? 6;
+  int get schemaVersion => _testVersion ?? 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -240,6 +249,9 @@ class LibraryDatabase extends _$LibraryDatabase {
   /// - 5 to 6: [Sources.lastCompleteScan]. Existing sources get null (never
   ///   completed), so resume treats their songs as not known yet until the
   ///   next complete scan sets it; no file is read again for it.
+  /// - 6 to 7: [Sources.awaySince] (decision 0017). Existing sources get
+  ///   null (not known to be away); the next scan sets it for a folder it
+  ///   finds away.
   OnUpgrade get _upgrade => stepByStep(
     from1To2: (m, schema) async {
       await m.addColumn(schema.tracks, schema.tracks.artistKeyText);
@@ -272,6 +284,9 @@ class LibraryDatabase extends _$LibraryDatabase {
     },
     from5To6: (m, schema) async {
       await m.addColumn(schema.sources, schema.sources.lastCompleteScan);
+    },
+    from6To7: (m, schema) async {
+      await m.addColumn(schema.sources, schema.sources.awaySince);
     },
   );
 }

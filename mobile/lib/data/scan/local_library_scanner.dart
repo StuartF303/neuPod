@@ -158,8 +158,12 @@ final class LocalLibraryScanner implements LibraryScanner {
     // its turn (resume does not take its songs for gone).
     // Insert only: a name is updated when the folder is walked, never while
     // it is away (an unavailable folder's name may be a fallback).
+    // A folder folder access reports unavailable is marked away (resume:
+    // an away folder with no songs, never listed in full, is gone,
+    // decision 0017); one available is marked when its walk loses access.
     for (final folder in folders) {
-      await _sourceFor(folder, rename: false);
+      final id = await _sourceFor(folder, rename: false);
+      if (!folder.available) await _markAway(id, away: true);
     }
     var firstComplete = false;
     for (final folder in folders) {
@@ -178,6 +182,7 @@ final class LocalLibraryScanner implements LibraryScanner {
       // root), from every file the walk lists.
       final covers = <String, List<StorageEntry>>{};
       var complete = false;
+      var lost = false;
       try {
         await for (final page in _storage.walk(folder.id)) {
           for (final e in page.entries) {
@@ -204,7 +209,9 @@ final class LocalLibraryScanner implements LibraryScanner {
         }
       } on StorageException {
         complete = false; // access went away mid-walk: keep what the folder had
+        lost = true;
       }
+      await _markAway(sourceId, away: lost);
       if (pending.isNotEmpty) {
         read += await _readAndStore(sourceId, pending, known, moves);
       }
@@ -353,6 +360,21 @@ final class LocalLibraryScanner implements LibraryScanner {
         k.mtime == e.modifiedMs &&
         k.uri == e.uri &&
         !(UnreadableReason.fromCode(k.reasonCode)?.transient ?? false);
+  }
+
+  /// Sets `sources.away_since` (now, kept if already set) or clears it.
+  Future<void> _markAway(int sourceId, {required bool away}) async {
+    final row = _db.update(_db.sources)
+      ..where(
+        (s) =>
+            s.id.equals(sourceId) &
+            (away ? s.awaySince.isNull() : s.awaySince.isNotNull()),
+      );
+    await row.write(
+      SourcesCompanion(
+        awaySince: Value(away ? DateTime.now().millisecondsSinceEpoch : null),
+      ),
+    );
   }
 
   Future<int> _sourceFor(LibraryFolder folder, {bool rename = true}) async {

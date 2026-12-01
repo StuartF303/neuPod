@@ -2,7 +2,8 @@
 
 import 'package:drift/drift.dart';
 import 'package:neupod/data/db/library_database.dart';
-import 'package:neupod/domain/playback/resume.dart' show ResumeFile;
+import 'package:neupod/domain/playback/resume.dart'
+    show ResumeFile, ResumeFolder, ResumePlaces, ResumeWhere;
 
 /// A track's id and file size as the library database has them.
 typedef TrackFile = ({String id, int size});
@@ -16,10 +17,37 @@ typedef TrackLookup = ({
   List<String> completeRoots,
 });
 
-/// A saved file looked for by where it was ([ResumeFile]): the track found,
-/// or none; [pending] when none yet but one may still turn up (another
-/// folder of that name not listed in full), so the song is not known yet.
-typedef MovedFile = ({TrackFile? file, bool pending});
+/// What a saved file looked for by where it was came to (decision 0017).
+enum MovedState {
+  /// Found: [MovedFile.file].
+  found,
+
+  /// Known to be gone: its folder, listed in full, has no file at its path.
+  gone,
+
+  /// Not known yet: a folder that could hold it has not been listed in
+  /// full.
+  pending,
+
+  /// Not found this way; the rule for a file not found decides.
+  none,
+}
+
+/// A saved file looked for by where it was ([ResumeWhere]).
+final class MovedFile {
+  const MovedFile.found(TrackFile this.file) : state = MovedState.found;
+  const MovedFile._(this.state) : file = null;
+
+  static const gone = MovedFile._(MovedState.gone);
+  static const pending = MovedFile._(MovedState.pending);
+  static const none = MovedFile._(MovedState.none);
+
+  final MovedState state;
+  final TrackFile? file;
+
+  @override
+  String toString() => 'MovedFile(${state.name}, $file)';
+}
 
 /// Whether [uri], not found in the library, is known to be gone: every
 /// source has been listed in full, or it lies under the root of one that
@@ -129,10 +157,30 @@ class DriftTrackSizes {
     );
   }
 
-  /// Where the files of library tracks [trackIds] are ([ResumeFile]), as
-  /// [trackIds], null for one not in the library. Throws if the database
-  /// cannot be read.
-  Future<List<ResumeFile?>> filesOf(List<String> trackIds) async {
+  /// Where the files of library tracks [trackIds] are, for the resume
+  /// record: every folder of the library now, once, and each track's
+  /// folder, path and size (null for one not in the library). Throws if the
+  /// database cannot be read.
+  Future<ResumePlaces> placesOf(List<String> trackIds) async {
+    final sources = await db
+        .customSelect(
+          'SELECT id, uri_or_bookmark, kind, display_name FROM sources '
+          'ORDER BY id',
+          readsFrom: {db.sources},
+        )
+        .get();
+    final index = <int, int>{};
+    final folders = <ResumeFolder>[];
+    for (final r in sources) {
+      index[r.read<int>('id')] = folders.length;
+      folders.add(
+        ResumeFolder(
+          r.read<String>('uri_or_bookmark'),
+          r.read<String>('kind'),
+          r.read<String>('display_name'),
+        ),
+      );
+    }
     final ids = {for (final t in trackIds) ?int.tryParse(t)}.toList();
     final out = <int, ResumeFile>{};
     for (var i = 0; i < ids.length; i += _chunk) {
@@ -142,88 +190,107 @@ class DriftTrackSizes {
       );
       final rows = await db
           .customSelect(
-            'SELECT t.id AS id, t.rel_path AS path, t.size AS size, '
-            's.uri_or_bookmark AS folder, s.kind AS kind, '
-            's.display_name AS name FROM tracks t '
-            'JOIN sources s ON s.id = t.source_id WHERE t.id IN '
+            'SELECT id, source_id, rel_path, size FROM tracks WHERE id IN '
             '(${List.filled(part.length, '?').join(', ')})',
             variables: [for (final id in part) Variable.withInt(id)],
-            readsFrom: {db.tracks, db.sources},
+            readsFrom: {db.tracks},
           )
           .get();
       for (final r in rows) {
+        final folder = index[r.read<int>('source_id')];
+        if (folder == null) continue; // its folder went meanwhile
         out[r.read<int>('id')] = ResumeFile(
-          folder: r.read<String>('folder'),
-          kind: r.read<String>('kind'),
-          name: r.read<String>('name'),
-          path: r.read<String>('path'),
-          size: r.read<int>('size'),
+          folder,
+          r.read<String>('rel_path'),
+          r.read<int>('size'),
         );
       }
     }
-    return [
+    return ResumePlaces(folders, [
       for (final t in trackIds)
         if (int.tryParse(t) case final id?) out[id] else null,
-    ];
+    ]);
   }
 
-  /// Saved files not found by URI, looked for by where they were
-  /// (decision 0017), as [files]. Exactly one file must fit:
+  /// Saved files not found by URI, looked for by where they were (decision
+  /// 0017), as [files]:
   ///
-  /// - The same folder (by its folder-access id) is still in the library:
-  ///   the file at the same path in it, or none.
-  /// - That folder is gone (no row, or a row that has never been listed in
-  ///   full and holds no songs: kept but never reached, such as a bookmark
-  ///   restored to a new phone that no longer resolves): the file at the
-  ///   same path in another folder of the same kind and name. Only when
-  ///   there is exactly one such file, its size the same where both are
-  ///   known, and every other folder of that kind and name has been listed
-  ///   in full (one may otherwise still hold a second: [MovedFile.pending]).
-  ///   Two or more: none, never a guess.
+  /// - **Its folder (by its folder-access id) is in the library** and not
+  ///   gone (below): the file at the same path in it, found; else gone once
+  ///   the folder has been listed in full, pending until then. A folder row
+  ///   not walked yet (every folder held gets one when a scan starts) is
+  ///   pending, not gone.
+  /// - **Its folder is gone:** no row, or a row the last scan found away
+  ///   (`sources.away_since`) that holds no songs and was never listed in
+  ///   full (a bookmark restored to a new phone that no longer resolves).
+  ///   Then the file at the same path in a folder of the same kind and name
+  ///   that is new since the record was saved (not in [ResumeWhere.then]),
+  ///   only when:
+  ///   - its folder had no twin of that kind and name when saved
+  ///     ([ResumeWhere.hadTwin]: a copy there all along is not it);
+  ///   - exactly one such new folder has the path (two: none, never a
+  ///     guess);
+  ///   - every such new folder without it has been listed in full (one
+  ///     could still turn out to have it: pending); and
+  ///   - the sizes agree where both are known (not 0).
+  ///   Otherwise none: the caller's rule for a file not found decides.
   ///
   /// Throws if the database cannot be read.
-  Future<List<MovedFile>> moved(List<ResumeFile> files) async {
-    const none = (file: null, pending: false);
+  Future<List<MovedFile>> moved(List<ResumeWhere> files) async {
     if (files.isEmpty) return const [];
     final sources = await db
         .customSelect(
           'SELECT s.id AS id, s.kind AS kind, s.uri_or_bookmark AS folder, '
           's.display_name AS name, s.last_complete_scan AS done, '
+          's.away_since AS away, '
           '(SELECT COUNT(*) FROM tracks t WHERE t.source_id = s.id) AS n '
           'FROM sources s',
           readsFrom: {db.sources, db.tracks},
         )
         .get();
-    final byFolder = {for (final r in sources) r.read<String>('folder'): r};
-    // For each file, the folders to look in, and whether it is the same one.
-    final looks = <(List<int>, bool)>[];
+    final rows = [
+      for (final r in sources)
+        (
+          id: r.read<int>('id'),
+          kind: r.read<String>('kind'),
+          folder: r.read<String>('folder'),
+          name: r.read<String>('name'),
+          done: r.read<int?>('done') != null,
+          away: r.read<int?>('away') != null,
+          songs: r.read<int>('n'),
+        ),
+    ];
+    final byFolder = {for (final r in rows) r.folder: r};
+    // For each file: its own folder's row id, or the new folders to look in.
+    final looks = <({int? own, List<int> fresh})>[];
     final wanted = <int>{};
     final paths = <String>{};
     for (final f in files) {
-      final same = byFolder[f.folder];
-      if (same != null &&
-          (same.read<int?>('done') != null || same.read<int>('n') > 0)) {
-        looks.add(([same.read<int>('id')], true));
+      final own = byFolder[f.folder.id];
+      final gone = own == null || (own.away && !own.done && own.songs == 0);
+      if (!gone) {
+        looks.add((own: own.id, fresh: const []));
+        wanted.add(own.id);
+      } else if (f.hadTwin) {
+        looks.add((own: null, fresh: const []));
       } else {
-        final sameId = same?.read<int>('id');
-        looks.add((
-          [
-            for (final r in sources)
-              if (r.read<int>('id') != sameId &&
-                  r.read<String>('kind') == f.kind &&
-                  r.read<String>('name') == f.name)
-                r.read<int>('id'),
-          ],
-          false,
-        ));
+        final then = {for (final t in f.then) t.id};
+        final fresh = [
+          for (final r in rows)
+            if (!then.contains(r.folder) &&
+                r.kind == f.folder.kind &&
+                r.name == f.folder.name)
+              r.id,
+        ];
+        looks.add((own: null, fresh: fresh));
+        wanted.addAll(fresh);
       }
-      if (looks.last.$1.isNotEmpty) {
-        wanted.addAll(looks.last.$1);
+      if (looks.last.own != null || looks.last.fresh.isNotEmpty) {
         paths.add(f.path);
       }
     }
     // (source, path) -> the track there.
-    final at = <(int, String), (String, int)>{};
+    final at = <(int, String), TrackFile>{};
     if (wanted.isNotEmpty) {
       final ids = wanted.toList();
       final all = paths.toList();
@@ -233,7 +300,7 @@ class DriftTrackSizes {
           i,
           i + step > all.length ? all.length : i + step,
         );
-        final rows = await db
+        final found = await db
             .customSelect(
               'SELECT id, source_id, rel_path, size FROM tracks '
               'WHERE source_id IN (${List.filled(ids.length, '?').join(', ')})'
@@ -245,41 +312,41 @@ class DriftTrackSizes {
               readsFrom: {db.tracks},
             )
             .get();
-        for (final r in rows) {
+        for (final r in found) {
           at[(r.read<int>('source_id'), r.read<String>('rel_path'))] = (
-            '${r.read<int>('id')}',
-            r.read<int>('size'),
+            id: '${r.read<int>('id')}',
+            size: r.read<int>('size'),
           );
         }
       }
     }
-    final done = {
-      for (final r in sources) r.read<int>('id'): r.read<int?>('done') != null,
-    };
+    final done = {for (final r in rows) r.id: r.done};
     return [
       for (final (k, f) in files.indexed)
-        _pick(f, looks[k].$1, same: looks[k].$2, at: at, done: done) ?? none,
+        _pick(f, looks[k].own, looks[k].fresh, at, done),
     ];
   }
 
-  static MovedFile? _pick(
-    ResumeFile f,
-    List<int> folders, {
-    required bool same,
-    required Map<(int, String), (String, int)> at,
-    required Map<int, bool> done,
-  }) {
-    final hits = [for (final s in folders) ?at[(s, f.path)]];
-    if (same) {
-      if (hits.isEmpty) return null;
-      return (file: (id: hits.single.$1, size: hits.single.$2), pending: false);
+  static MovedFile _pick(
+    ResumeWhere f,
+    int? own,
+    List<int> fresh,
+    Map<(int, String), TrackFile> at,
+    Map<int, bool> done,
+  ) {
+    if (own != null) {
+      final t = at[(own, f.path)];
+      if (t != null) return MovedFile.found(t);
+      return done[own] == true ? MovedFile.gone : MovedFile.pending;
     }
-    if (hits.length > 1) return null; // two candidates: never a guess
-    final open = folders.any((s) => at[(s, f.path)] == null && done[s] != true);
-    if (open) return (file: null, pending: true);
-    if (hits.isEmpty) return null;
-    final (id, size) = hits.single;
-    if (f.size != 0 && size != 0 && f.size != size) return null;
-    return (file: (id: id, size: size), pending: false);
+    final hits = [for (final s in fresh) ?at[(s, f.path)]];
+    if (hits.length > 1) return MovedFile.none; // two candidates: no guess
+    if (fresh.any((s) => at[(s, f.path)] == null && done[s] != true)) {
+      return MovedFile.pending;
+    }
+    if (hits.isEmpty) return MovedFile.none;
+    final t = hits.single;
+    if (f.size != 0 && t.size != 0 && f.size != t.size) return MovedFile.none;
+    return MovedFile.found(t);
   }
 }

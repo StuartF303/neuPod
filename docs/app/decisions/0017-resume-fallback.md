@@ -1,6 +1,6 @@
 # 0017: Resume when a folder comes back under a new identity
 
-Status: Accepted (2026-12-01) · Owner: Library engineer · Builds on [0004](0004-folder-access.md) and the Resume part of
+Status: Accepted (2026-12-01) · Owner: Library engineer · Builds on [0004](0004-folder-access.md), [0008](0008-database-migrations.md) and the Resume part of
 [0014](0014-playback-contract.md)
 
 ## Context
@@ -11,46 +11,75 @@ folder or relative path was kept: only library ids (which a rebuild changes) and
 
 What identifies a folder and a file today:
 
-| | Folder id (`sources.uri_or_bookmark`) | Track URI | After the same folder is picked again |
-| --- | --- | --- | --- |
-| Android, picked folder | the tree URI (`content://…/tree/primary%3AMusic`) | `buildDocumentUriUsingTree(tree, docId)` | the same tree URI and the same track URIs: already found |
-| Android, shared collection | `mediastore:audio` (fixed) | `content://media/…/audio/media/<id>` | the same, while MediaStore keeps its ids |
-| iOS, picked folder | a new `UUID` at every pick (bookmark in the plugin's `UserDefaults`) | `file://` + the resolved path | a new id; the path is usually the same, but is not promised to be (another provider path, a moved container) |
-| iOS, Documents | `documents` (fixed) | `file://…/Containers/Data/Application/<container>/Documents/…` | the id is the same, but the container path changes on a reinstall or restore, so every URI changes |
+| | Folder id (`sources.uri_or_bookmark`) | `sources.kind` | Track URI | After the same folder is picked again |
+| --- | --- | --- | --- | --- |
+| Android, picked folder | the tree URI (`content://…/tree/primary%3AMusic`) | `local_folder` | `buildDocumentUriUsingTree(tree, docId)` | the same tree URI and the same track URIs: already found |
+| Android, shared collection | `mediastore:audio` (fixed) | `media_store` | `content://media/…/audio/media/<id>` | the same, while MediaStore keeps its ids |
+| iOS, picked folder | a new `UUID` at every pick (bookmark in the plugin's `UserDefaults`) | `local_folder` | `file://` + the resolved path | a new id; the path is usually the same, but is not promised to be (another provider path, a moved container) |
+| iOS, Documents | `documents` (fixed) | `local_folder` | `file://…/Containers/Data/Application/<container>/Documents/…` | the id is the same, but the container path changes on a reinstall or restore, so every URI changes |
 
 The display name (`sources.display_name`: the folder's name, `neuPod` for Documents) and the relative path
 (`tracks.rel_path`, unique per folder) survive a re-pick on both platforms. The library database is not backed up;
 the record, in `settings/`, is.
 
-Also on iOS, a restored phone keeps the plugin's old bookmarks; one that no longer resolves stays a folder row that
-is never listed and holds no songs, beside the folder the user picks again under the same name.
+At the start of every scan each folder held gets a row (#193), with no songs and no complete scan until the walk
+reaches it. On iOS a restored phone keeps the plugin's old bookmarks; one that no longer resolves stays such a row
+for good, beside the folder the user picks again under the same name.
 
 ## Decision
 
-The record also keeps, per entry, where the file was (`ResumeFile`: the folder's id, kind and display name, the
-relative path, the size), looked up from the library when the queue is saved (`QueueController.filesOf`,
-`DriftTrackSizes.filesOf`, cached per URI). It is an optional `files` list in the version 2 queue record: an older
-build ignores it, and a record without it (or with a broken one) still loads and finds songs by URI only.
+**The record keeps where each file was** (`ResumePlaces`, built by `DriftTrackSizes.placesOf`):
+- `folders`: every folder of the library when the record was saved, once, as `[id, kind, name]`;
+- `files`: per entry, `[folder index, relative path, size]` (null for one the library did not hold).
 
-At launch a saved song not found by URI is looked for by where it was (`DriftTrackSizes.moved`):
+It is optional, in the version 2 queue record: an older build ignores it, and a record without it (or with a broken
+one) still loads and finds songs by URI only. On a 20,000-song queue it costs one short array per entry. The queue is
+stored at once without it; the controller then looks it up outside its command queue, once per queue (a new queue looks
+again, nothing is kept from the last), and stores the queue again with it. So a Next or Pause right after a Play
+never waits for the library, and a record from before the lookup answers is found by URI.
 
-1. **The same folder (by id) is still in the library:** the file at the same relative path in it. The path is the
-   device's identity for a song; this covers the iOS Documents container that moved. A different size then means the
-   file was replaced, and the song starts from its beginning, as today.
-2. **That folder is gone** (no row, or a row never listed in full that holds no songs: a bookmark that no longer
-   resolves): the file at the same relative path in another folder of the same kind and display name, only when:
-   - exactly one such folder has it; two or more is no match, never a guess;
-   - the sizes are equal where both are known (not an iCloud file not on the phone); and
-   - every other folder of that kind and name has been listed in full. Until then the song is not known yet
-     (`ResumeTrack.unknown`), as #193 has it: nothing is restored if it is the saved song, the record is kept, and the
-     app looks again at the next folder's first complete scan.
-3. Otherwise the song is not found, and #193's rule decides as before: gone when its old URI lies under a folder listed
-   in full or every folder has been, otherwise not known yet.
+**`sources.away_since`** (library schema 7, a `from6To7` step and its test): set when a scan finds the folder away
+(folder access reports it unavailable, or access is lost mid-walk), kept from the first time, cleared when a walk of
+it runs to its end.
+
+**At launch, a saved song not found by URI** is looked for by where it was (`DriftTrackSizes.moved`), in one lookup:
+
+1. **Its folder is in the library and not gone** (gone is below): the file at the same relative path in it. The path
+   is the device's identity for a song; this covers the iOS Documents container that moved.
+   - If the folder has no file there and has been listed in full: the song is **gone**, whatever its old URI says.
+     The old URI lies under no folder now, so #193's URI rule alone would leave it "not known yet" for good.
+   - If the folder has not been listed in full (including the row a scan makes before reaching it): **pending**.
+2. **Its folder is gone:** no row, or a row the last scan found away that holds no songs and was never listed in
+   full (a bookmark that no longer resolves). The song is then the file at the same relative path in a folder of the
+   same kind and display name **that is new since the record was saved** (not in `folders`), and only when:
+   - its own folder had **no twin** of that kind and name when saved. With two `Music` trees (internal storage and an
+     SD card), removing one leaves the other, a copy that was there all along, and which one a song came from is not
+     told by its name. It never cross-matches; its songs are gone once every folder is listed, as before.
+   - **exactly one** new folder has the path. Two or more is no match, never a guess. With every folder listed in
+     full the songs are then gone, so a queue whose songs all have two candidates is dropped, as before this change.
+   - every new folder of that name without the path has been listed in full; otherwise **pending**.
+   - the sizes agree where both are known. A size of 0 (unknown, or an iCloud file not on the phone) is not compared.
+3. Otherwise (no folder fits) the song is not found this way, and #193's rule decides: gone when its old URI lies
+   under a folder listed in full or every folder has been, otherwise not known yet.
+
+**Pending keeps the whole record.** If any song is pending, nothing is restored and the record is kept whole. The app
+looks again at the next folder's first complete scan, as #193 does. The alternative was to restore the songs found
+so far and keep the rest in the record only. That was not taken: the restored queue saves its own record, so keeping
+both would need a record that differs from the queue playing. Restoring only the songs found would lose the others
+for good. Songs not known yet by #193's URI rule (records without places) are still left out as before.
 
 A song found this way carries the URI it was found for (`ResumeTrack.savedAs`), so `resumePlan` knows it is the saved
-song and restores the exact place. The restored queue is saved again with the new URIs and the new folder.
+song and restores the exact place. The restored queue is saved again with the new URIs and folders.
 
-No schema change: everything needed is in `sources` and `tracks` (schema 6).
+**Consequences and limits.**
+- iOS Documents and picked folders share the kind `local_folder`. A picked folder named `neuPod` and Documents could
+  in principle be taken for each other. They are not, because Documents is in every library (it cannot be removed),
+  so it is always in a record's `folders` and never "new". Its own songs are found by its fixed id (step 1).
+  Comparing the finer `FolderKind` would need another column for no case that can happen.
+- `rel_path` is compared byte for byte, with no Unicode or case normalisation. A provider that reports the same name
+  in another normal form or case makes the song not found (as gone or not known yet), never another song: it can
+  only miss, never mismatch.
+- A file moved to another path inside the library is not followed (see Alternatives).
 
 ## Alternatives considered
 
@@ -59,14 +88,34 @@ No schema change: everything needed is in `sources` and `tracks` (schema 6).
 - **Match by tags or the audio fingerprint** (`tracks.audio_fingerprint`). Not needed for a re-picked folder, where
   the path and size agree, and the fingerprint is null for Ogg, Opus and files not downloaded. Left for a file moved
   within the library, which decision 0011 already handles for play counts.
-- **Match by name and path whenever the URI is not found,** even with the old folder present. Rejected: with the old
-  folder still listed, a file missing from it is a file that was deleted, and a same-named copy elsewhere is a guess.
+- **Match by name and path whenever the URI is not found,** or against any folder of the name. Rejected: a copy in
+  a same-named folder that was there when the record was saved (an SD card beside internal storage) is a guess.
+- **Restore what is found while a folder is still being listed.** Rejected: see "Pending keeps the whole record".
 
 ## Tests
 
-`mobile/test/app/resume_refolder_test.dart` (the real library database, resolver and controller over a fake engine):
-a folder removed and picked again restores the queue, song and position; the same folder id with new URIs (iOS
-Documents) does too; two folders of the same name and paths restore nothing; another size is not taken; a folder
-genuinely gone drops the record as before; a new folder not listed in full keeps the record and restores once it is;
-another same-named folder not listed yet keeps the record; an unresolvable old bookmark does not block the new pick.
-Plus `resumePlan` with `savedAs`, the record's JSON with and without `files`, and the resolver's single lookup.
+`mobile/test/app/resume_refolder_test.dart` runs through the real library database, resolver and controller over a
+fake engine. The cases:
+- the record holds every folder once and each file's place;
+- a folder removed and picked again restores the queue, song and position;
+- the same folder id with new URIs (iOS Documents) restores too;
+- that folder listed in full without the saved song: it is gone (the song now at its place);
+- that folder only partly listed: the record is kept, then restored;
+- the old bookmark resolving but not walked yet: the record is kept, not taken from a same-named new folder, then
+  restored from its own files;
+- the old bookmark away and empty: the new pick is taken;
+- two new same-named folders: nothing restored, the record dropped;
+- two same-named folders when saved, one removed: the record dropped;
+- the same, with a same-named folder picked since: still dropped (the twin rule);
+- another size: not taken;
+- a size of 0 on either side: compared as unknown;
+- another kind with the same name: not taken;
+- the folder genuinely gone: the record dropped;
+- a new folder with only the saved song listed: the record kept whole, then all of it restored;
+- another new same-named folder not listed yet: the record kept.
+
+Also tested:
+- the record's JSON, the twin rule, and the store-then-look-up order (`queue_controller_test.dart`);
+- the resolver's single lookup and its pending answer (`resume_resolver_test.dart`);
+- the scanner's away mark (`local_library_scanner_test.dart`);
+- the 6 to 7 migration (`test/drift/library/migration_test.dart`).

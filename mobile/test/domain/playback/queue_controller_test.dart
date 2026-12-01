@@ -5,6 +5,7 @@
 // app/runtime/resume.c) on the Player port.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
@@ -1224,92 +1225,146 @@ void main() {
       );
     });
 
-    test('where the files were survives JSON; a record without it, or with '
-        'a broken one, still loads and finds songs by URI', () {
-      const file = ResumeFile(
-        folder: 'bookmark-1',
-        kind: 'local_folder',
-        name: 'Music',
-        path: 'A/1.flac',
-        size: 1234,
+    test('where the files were survives JSON, its folders once; a record '
+        'without it, or with a broken one, still loads and finds songs by '
+        'URI', () {
+      final places = ResumePlaces(
+        const [
+          ResumeFolder('bookmark-1', 'local_folder', 'Music'),
+          ResumeFolder('documents', 'local_folder', 'neuPod'),
+        ],
+        const [ResumeFile(0, 'A/1.flac', 1234), null, ResumeFile(1, 'x.mp3')],
       );
       final rq = ResumeQueue(
         generation: 2,
-        trackIds: const ['a', 'b'],
-        uris: const ['u1', 'u2'],
-        state: (pq.PlayQueue()..buildList(2, 0)).export(),
-        files: const [file, null],
+        trackIds: const ['a', 'b', 'c'],
+        uris: const ['u1', 'u2', 'u3'],
+        state: (pq.PlayQueue()..buildList(3, 0)).export(),
+        places: places,
       );
       final json = rq.toJson();
       expect(json['v'], 2, reason: 'additive: an older build reads it');
-      final back = ResumeQueue.fromJson(json)!;
-      expect(back.files, [file, null]);
-      expect(back.entries.first.file, file);
-      expect(back.entries.last.file, isNull);
+      expect(json['folders'], [
+        ['bookmark-1', 'local_folder', 'Music'],
+        ['documents', 'local_folder', 'neuPod'],
+      ]);
+      expect(json['files'], [
+        [0, 'A/1.flac', 1234],
+        null,
+        [1, 'x.mp3', 0],
+      ]);
+      final back = ResumeQueue.fromJson(jsonDecode(jsonEncode(json)))!;
+      expect(back.places!.folders, places.folders);
+      expect(back.places!.files, places.files);
+      final first = back.entries.first.where!;
+      expect(first.folder, places.folders[0]);
+      expect(first.path, 'A/1.flac');
+      expect(first.size, 1234);
+      expect(first.then, places.folders);
+      expect(back.entries[1].where, isNull);
 
-      final none = ResumeQueue.fromJson(json..remove('files'))!;
-      expect(none.files, isNull);
-      expect(none.entries.first.file, isNull);
-      expect(none.uris, ['u1', 'u2']);
+      final none = ResumeQueue.fromJson(
+        Map.of(json)
+          ..remove('files')
+          ..remove('folders'),
+      )!;
+      expect(none.places, isNull);
+      expect(none.entries.first.where, isNull);
+      expect(none.uris, ['u1', 'u2', 'u3']);
 
-      for (final broken in [
-        [file.toJson()], // wrong length
-        [
-          {'folder': 1},
-          null,
-        ],
-        'x',
+      for (final broken in <Map<String, Object?>>[
+        {
+          'files': [null],
+        }, // wrong length
+        {
+          'files': [
+            [5, 'a', 1],
+            null,
+            null,
+          ],
+        }, // no such folder
+        {
+          'folders': [
+            ['x', 'local_folder'],
+          ],
+        },
+        {'folders': 'x'},
       ]) {
-        final r = ResumeQueue.fromJson(rq.toJson()..['files'] = broken);
-        expect(r, isNotNull);
-        expect(r!.files, isNull);
+        final r = ResumeQueue.fromJson(Map.of(json)..addAll(broken));
+        expect(r, isNotNull, reason: '$broken');
+        expect(r!.places, isNull, reason: '$broken');
       }
     });
 
-    test(
-      'a saved queue keeps where its files are, looked up once each',
-      () async {
-        final asked = <List<String>>[];
-        final rig = _Rig();
-        final c2 = QueueController(
-          player: rig.engine,
-          settings: SettingsPlaybackStore(rig.settings),
-          resume: rig.resume,
-          entropy: () => 1,
-          nowMs: () => 0,
-          filesOf: (items) async {
-            asked.add([for (final i in items) i.id]);
-            return [
+    test('a twin of the same kind and name when saved is told', () {
+      const music = ResumeFolder('t1', 'local_folder', 'Music');
+      const sd = ResumeFolder('t2', 'local_folder', 'Music');
+      const shared = ResumeFolder('mediastore:audio', 'media_store', 'Music');
+      expect(const ResumeWhere(music, 'a', 0, [music, sd]).hadTwin, isTrue);
+      expect(
+        const ResumeWhere(music, 'a', 0, [music, shared]).hadTwin,
+        isFalse,
+        reason: 'another kind is not a twin',
+      );
+      expect(const ResumeWhere(music, 'a', 0, [music]).hadTwin, isFalse);
+    });
+
+    test('a saved queue is stored at once, then again with where its files '
+        'are, looked up once per queue and again for a new one', () async {
+      final asked = <List<String>>[];
+      final looking = <Completer<void>>[];
+      final rig = _Rig();
+      final c2 = QueueController(
+        player: rig.engine,
+        settings: SettingsPlaybackStore(rig.settings),
+        resume: rig.resume,
+        entropy: () => 1,
+        nowMs: () => 0,
+        placesOf: (items) async {
+          asked.add([for (final i in items) i.id]);
+          final wait = Completer<void>();
+          looking.add(wait);
+          await wait.future;
+          return ResumePlaces(
+            const [ResumeFolder('f', 'local_folder', 'Music')],
+            [
               for (final i in items)
-                i.id == 't1'
-                    ? null
-                    : ResumeFile(
-                        folder: 'f',
-                        kind: 'local_folder',
-                        name: 'Music',
-                        path: '${i.id}.flac',
-                      ),
-            ];
-          },
-        );
-        addTearDown(c2.dispose);
-        await c2.play(_items(3), 0);
-        await pumpEventQueue();
-        expect(
-          [for (final f in rig.resume.queue!.files!) f?.path],
-          ['t0.flac', null, 't2.flac'],
-        );
-        await c2.setShuffle(true);
-        await pumpEventQueue();
-        expect(rig.resume.queue!.files, hasLength(3));
-        expect(asked.first, ['t0', 't1', 't2']);
-        expect(
-          asked.skip(1).expand((a) => a),
-          everyElement('t1'),
-          reason: 'only the one not found is asked again',
-        );
-      },
-    );
+                i.id == 't1' ? null : ResumeFile(0, '${i.id}.flac'),
+            ],
+          );
+        },
+      );
+      addTearDown(c2.dispose);
+      await c2.play(_items(3), 0);
+      await pumpEventQueue();
+      // Stored, and the place too, while the library is still looked in.
+      expect(rig.resume.queue, isNotNull);
+      expect(rig.resume.queue!.places, isNull);
+      expect(rig.resume.place, isNotNull);
+      await c2.playPause();
+      await pumpEventQueue();
+      expect(rig.resume.place!.playing, isFalse, reason: 'not held up');
+
+      looking.single.complete();
+      await pumpEventQueue();
+      expect(
+        [for (final f in rig.resume.queue!.places!.files) f?.path],
+        ['t0.flac', null, 't2.flac'],
+      );
+      await c2.setShuffle(true);
+      await pumpEventQueue();
+      expect(rig.resume.queue!.places, isNotNull);
+      expect(asked, hasLength(1), reason: 'the same queue: not asked again');
+
+      // A new queue asks again; nothing is kept from the old one.
+      await c2.play(_items(2), 0);
+      await pumpEventQueue();
+      expect(asked, hasLength(2));
+      expect(rig.resume.queue!.places, isNull);
+      looking.last.complete();
+      await pumpEventQueue();
+      expect(rig.resume.queue!.places!.files, hasLength(2));
+    });
 
     test('records survive JSON, and a broken one does not load', () {
       final q = pq.PlayQueue()

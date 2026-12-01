@@ -58,9 +58,9 @@ import 'package:neupod/domain/playback/resume.dart';
 /// The size of [item]'s file in bytes, 0 when unknown.
 typedef TrackSize = Future<int> Function(QueueItem item);
 
-/// Where [items]' files are in the library ([ResumeFile]), as [items], null
-/// for one not known.
-typedef TrackPlaces = Future<List<ResumeFile?>> Function(List<QueueItem> items);
+/// Where [items]' files are in the library, with its folders
+/// ([ResumePlaces], files as [items], null for one not known).
+typedef TrackPlaces = Future<ResumePlaces> Function(List<QueueItem> items);
 
 /// A change to the queue other than playing a new one: Play Next, Add to
 /// Queue, reorder, clear. Their semantics are open owner questions (the
@@ -78,7 +78,7 @@ final class QueueController {
     required this.nowMs,
     this.resolve,
     this.sizeOf,
-    this.filesOf,
+    this.placesOf,
     this.resumeEvery = resumePeriod,
     void Function(String message)? log,
   }) : _log = log ?? _noLog;
@@ -108,7 +108,7 @@ final class QueueController {
   /// Where the queue's files are, for the resume record (decision 0017:
   /// finding them again under a new folder identity); without it the
   /// record finds songs by URI only.
-  final TrackPlaces? filesOf;
+  final TrackPlaces? placesOf;
 
   /// While playing, the place is saved this often (`RESUME_PERIOD_MS`): the
   /// engines send no state for the position alone, so without it a phone
@@ -190,8 +190,12 @@ final class QueueController {
   /// File sizes by URI, so a track's is read once.
   final Map<String, int> _sizes = {};
 
-  /// Where files are ([filesOf]), by URI, as found.
-  final Map<String, ResumeFile> _places = {};
+  /// The queue [_places] is for, or is being looked up for: a new queue
+  /// (a new [_items]) looks again, so nothing is kept from an old one.
+  List<QueueItem>? _placesFor;
+
+  /// Where [_placesFor]'s files are ([placesOf]), once found.
+  ResumePlaces? _places;
 
   /// The saved modes, as last set.
   PlaybackModes get modes => _modes;
@@ -780,45 +784,49 @@ final class QueueController {
 
   // ---- resume -------------------------------------------------------------
 
+  /// Stores the queue at once, with where its files are when that is
+  /// known for this queue; otherwise looks it up afterwards, outside the
+  /// command queue, and stores the queue again ([_lookUpPlaces]), so that a
+  /// Next or Pause right after a Play never waits for the library.
   Future<void> _saveQueue() async {
     final q = _session.queue;
     if (q.isEmpty) return;
     final items = _items;
-    final state = q.export();
-    final generation = _generation;
     await resume.saveQueue(
       ResumeQueue(
-        generation: generation,
+        generation: _generation,
         trackIds: [for (final i in items) i.id],
         uris: [for (final i in items) i.uri],
-        state: state,
-        files: await _placesOf(items),
+        state: q.export(),
+        places: identical(_placesFor, items) ? _places : null,
       ),
     );
+    _lookUpPlaces(items);
   }
 
-  /// Where [items]' files are, looked up once per file; null without
-  /// [filesOf]. A lookup that fails leaves those files unknown.
-  Future<List<ResumeFile?>?> _placesOf(List<QueueItem> items) async {
-    final find = filesOf;
-    if (find == null) return null;
-    final missing = [
-      for (final i in {for (final i in items) i.uri: i}.values)
-        if (!_places.containsKey(i.uri)) i,
-    ];
-    if (missing.isNotEmpty) {
+  /// Looks up where [items]' files are, once per queue, and stores the
+  /// queue again with them if it is still the queue. A lookup that fails
+  /// leaves the record finding its songs by URI only.
+  void _lookUpPlaces(List<QueueItem> items) {
+    final find = placesOf;
+    if (find == null || identical(_placesFor, items)) return;
+    _placesFor = items;
+    _places = null;
+    unawaited(() async {
       try {
-        final found = await find(missing);
-        if (found.length == missing.length) {
-          for (final (k, f) in found.indexed) {
-            if (f != null) _places[missing[k].uri] = f;
-          }
+        final found = await find(items);
+        if (!identical(_placesFor, items) ||
+            found.files.length != items.length) {
+          return;
         }
+        _places = found;
+        await _serial(() async {
+          if (identical(_items, items)) await _saveQueue();
+        });
       } on Object catch (e) {
         _log('where the files are not found for the resume record: $e');
       }
-    }
-    return [for (final i in items) _places[i.uri]];
+    }());
   }
 
   /// Stores the place: at once for an event (a track start, play or pause,

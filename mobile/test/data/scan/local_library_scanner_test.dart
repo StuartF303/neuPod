@@ -632,6 +632,40 @@ void main() {
         );
       },
     );
+
+    test('a folder found away is marked so (resume, decision 0017), and '
+        'unmarked once a walk of it runs to its end; access lost mid-walk '
+        'marks it too', () async {
+      put('a.flac', flac(['TITLE=A']));
+      put('b.flac', flac(['TITLE=B']));
+      Future<Map<String, int?>> away() async => {
+        for (final s in await db.select(db.sources).get())
+          s.uriOrBookmark: s.awaySince,
+      };
+      final access = FakeFolderAccess([
+        folder('m'),
+        folder('away', available: false),
+      ]);
+      final (api, _, scanner) = setUpScanner(access: access);
+      await scanner.scan().drain<void>();
+      final marks = await away();
+      expect(marks['m'], isNull, reason: 'walked to its end');
+      expect(marks['away'], isNotNull, reason: 'reported unavailable');
+      final since = marks['away'];
+
+      await scanner.scan().drain<void>();
+      expect((await away())['away'], since, reason: 'kept from the first');
+
+      api
+        ..pageSize = 1
+        ..loseRootAfterPages = 1;
+      await scanner.scan().drain<void>();
+      expect((await away())['m'], isNotNull, reason: 'lost mid-walk');
+
+      api.loseRootAfterPages = null;
+      await scanner.scan().drain<void>();
+      expect((await away())['m'], isNull, reason: 'walked again');
+    });
   });
 
   test('a transient failure is retried on the next scan', () async {
