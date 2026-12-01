@@ -55,6 +55,11 @@ android {
         getByName("test") {
             java.srcDirs("src/test/kotlin")
         }
+        // Unit tests of the debug-only code (the PCM capture's trim): compiled with the debug build only, so the
+        // release unit tests still compile without it.
+        getByName("testDebug") {
+            java.srcDirs("src/testDebug/kotlin")
+        }
         // The PCM capture and the engine test hooks (DebugTools) are in the debug build only; release and
         // profile get the empty DebugTools, so neither is in an APK a user installs.
         getByName("debug") {

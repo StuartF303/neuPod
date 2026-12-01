@@ -331,6 +331,7 @@ class PcmCapture {
     required this.isFloat,
     required this.frameCount,
     required this.marks,
+    required this.dropouts,
   });
 
   /// The WAV file written.
@@ -346,6 +347,17 @@ class PcmCapture {
   /// Where each entry's audio starts in the capture, in order. A join
   /// between two entries is at the second one's mark.
   List<PcmCaptureMark> marks;
+
+  /// Where the output dropped out while the capture ran, as capture frames
+  /// (approximate, to the render cycle), in order; empty when it ran
+  /// without a break. A dropout is an audio overload: the system's output
+  /// thread skipped a render cycle, the player's timeline moved on through
+  /// it, and that stretch of the entry was never rendered (the capture holds
+  /// silence there instead). A capture with a dropout is not the engine's
+  /// whole output, so a test that measures it sets the case up again.
+  /// iOS: a break in the output unit's sample time between two render
+  /// cycles. Android: always empty (no such signal is read there).
+  List<int> dropouts;
 }
 
 /// What the system media session shows (the lock screen and the

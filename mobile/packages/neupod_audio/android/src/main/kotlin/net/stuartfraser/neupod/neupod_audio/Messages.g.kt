@@ -844,7 +844,19 @@ data class PcmCapture (
    * Where each entry's audio starts in the capture, in order. A join
    * between two entries is at the second one's mark.
    */
-  val marks: List<PcmCaptureMark>
+  val marks: List<PcmCaptureMark>,
+  /**
+   * Where the output dropped out while the capture ran, as capture frames
+   * (approximate, to the render cycle), in order; empty when it ran
+   * without a break. A dropout is an audio overload: the system's output
+   * thread skipped a render cycle, the player's timeline moved on through
+   * it, and that stretch of the entry was never rendered (the capture holds
+   * silence there instead). A capture with a dropout is not the engine's
+   * whole output, so a test that measures it sets the case up again.
+   * iOS: a break in the output unit's sample time between two render
+   * cycles. Android: always empty (no such signal is read there).
+   */
+  val dropouts: List<Long>
 )
  {
   companion object {
@@ -856,7 +868,8 @@ data class PcmCapture (
       val isFloat = pigeonVar_list[4] as Boolean
       val frameCount = pigeonVar_list[5] as Long
       val marks = pigeonVar_list[6] as List<PcmCaptureMark>
-      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks)
+      val dropouts = pigeonVar_list[7] as List<Long>
+      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks, dropouts)
     }
   }
   fun toList(): List<Any?> {
@@ -868,6 +881,7 @@ data class PcmCapture (
       isFloat,
       frameCount,
       marks,
+      dropouts,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -878,7 +892,7 @@ data class PcmCapture (
       return true
     }
     val other = other as PcmCapture
-    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks)
+    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks) && MessagesPigeonUtils.deepEquals(this.dropouts, other.dropouts)
   }
 
   override fun hashCode(): Int {
@@ -890,10 +904,11 @@ data class PcmCapture (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.isFloat)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.frameCount)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.marks)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.dropouts)
     return result
   }
   override fun toString(): String {
-    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks)"
+    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks, dropouts=$dropouts)"
   }
 }
 
