@@ -59,7 +59,7 @@ class PlaybackService : MediaSessionService() {
             .setMaxSeekToPreviousPositionMs(SKIP_BACK_MAX_PREVIOUS_MS)
             .build()
         // The engine: the firmware's queue rules, the modes and the counters (NeupodPlayer.kt).
-        val neupod = NeupodPlayer(player)
+        val neupod = NeupodPlayer(player, getSharedPreferences(NeupodPlayer.PREFS, MODE_PRIVATE))
         // Debug builds only: the PCM capture's marks (DebugTools, src/debug).
         neupod.startListener = DebugTools.entryStarted
         routes = RouteMonitor(this, player) { neupod.notifyChanged() }

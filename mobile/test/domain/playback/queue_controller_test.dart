@@ -378,6 +378,26 @@ void main() {
       await expectNothingPlaying();
     });
 
+    test('after a remote Next ended the queue, a new queue plays', () async {
+      use(_Rig());
+      await c.play(_items(2), 1);
+      await rig.settle();
+      engine.stopAtEnd();
+      await rig.settle();
+      expect(c.hasQueue, isFalse);
+      engine.calls.clear();
+      await c.play(_items(3), 0);
+      await rig.settle();
+      expect(engine.calls.first, 'setQueue(0, 0)');
+      expect(engine.calls, contains('play'));
+      expect(c.hasQueue, isTrue);
+      expect(engine.state.stopReason, isNull);
+      expect(engine.state.playWhenReady, isTrue);
+      expect(rig.queue.position, 0);
+      expect(rig.resume.queue, isNotNull);
+      rig.expectInStep();
+    });
+
     test('the same Next with repeat one and shuffle on ends it too', () async {
       use(_Rig(settings: {'playback.repeat': 'one', 'playback.shuffle': true}));
       await c.play(_items(3), 0);
@@ -1142,6 +1162,35 @@ void main() {
       expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
       expect(rig.resume.queue, isNull);
       expect(rig.resume.place, isNull);
+    });
+
+    test('a queue Next ended while the app was gone, the process killed '
+        'since, is not restored: the record goes', () async {
+      var looked = false;
+      use(
+        _Rig(
+          resolve: (ids) async {
+            looked = true;
+            return [];
+          },
+        ),
+      );
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      engine.endedWhileAway = true;
+      await c.launch();
+      await rig.settle();
+      expect(looked, isFalse);
+      expect(c.hasQueue, isFalse);
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(engine.calls, contains('clear'));
+      expect(engine.endedWhileAway, isFalse, reason: 'clear forgets it');
+      expect(rig.resume.queue, isNull);
+      expect(rig.resume.place, isNull);
+      // The scan's later call finds nothing to restore.
+      await c.restoreSaved();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
     });
 
     test('an adopted queue that is the saved one keeps its state', () async {

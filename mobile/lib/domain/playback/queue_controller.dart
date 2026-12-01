@@ -226,14 +226,21 @@ final class QueueController {
   /// record.
   Future<void> launch() async {
     await start();
-    var adopted = false;
+    var settled = false;
     await _serial(() async {
       if (await player.adoptQueue()) {
         await _adopt();
-        adopted = true;
+        settled = true;
+      } else if (await player.queueEndedWhileAway()) {
+        // Next on the last song ended the queue with no Dart running, and
+        // the process died before it could say so: the record is of that
+        // queue. End it now (`rs_queue_clear`), rather than bring it back.
+        await player.clear();
+        await resume.clear();
+        settled = true;
       }
     });
-    if (adopted || _disposed) return;
+    if (settled || _disposed) return;
     await restoreSaved();
   }
 

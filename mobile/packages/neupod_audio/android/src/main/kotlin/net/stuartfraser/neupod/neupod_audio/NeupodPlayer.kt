@@ -2,6 +2,7 @@
 
 package net.stuartfraser.neupod.neupod_audio
 
+import android.content.SharedPreferences
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -44,7 +45,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  * is told shuffle is off ([getShuffleModeEnabled]): the shuffle order is a Dart rule.
  */
 @OptIn(UnstableApi::class)
-class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
+class NeupodPlayer(
+    private val exo: ExoPlayer,
+    /** Where [endedQueueId] is kept across the process's death; null keeps it in memory only. */
+    private val prefs: SharedPreferences? = null,
+) : ForwardingPlayer(exo) {
     /** The repeat mode (a `Player.REPEAT_MODE_*`), from the app or any controller. */
     private var repeat = Player.REPEAT_MODE_OFF
 
@@ -92,6 +97,19 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
      * while idle ([stopReason]).
      */
     private var stoppedBy: EngineStopReason? = null
+
+    /**
+     * `EngineQueue.endedQueueId`: the queue Next on its last entry ended, until a new queue, an
+     * insert into an empty one, a clear or a start of it again. On disk ([prefs]), so a launch after
+     * the process died (a Bluetooth Next with no Dart running, then the process killed) still learns
+     * that the saved record's queue was ended.
+     */
+    var endedQueueId: String? = prefs?.getString(ENDED_QUEUE_ID, null)
+        private set(id) {
+            if (field == id) return
+            field = id
+            prefs?.edit()?.apply { if (id == null) remove(ENDED_QUEUE_ID) else putString(ENDED_QUEUE_ID, id) }?.apply()
+        }
 
     /** Told of every start of an entry's audio, for the debug PCM capture's marks. */
     var startListener: ((String) -> Unit)? = null
@@ -170,6 +188,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     fun setQueue(id: String, items: List<MediaItem>, startIndex: Int, startPositionMs: Long) = batch {
         nextRound = null
         round = 0
+        endedQueueId = null
         if (items.isEmpty()) {
             clearQueue()
             emptyQueueId = id
@@ -185,7 +204,10 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     fun insert(index: Int, items: List<MediaItem>) = batch {
         nextRound = null
         val wasEmpty = exo.mediaItemCount == 0
-        if (wasEmpty) command()
+        if (wasEmpty) {
+            command()
+            endedQueueId = null
+        }
         exo.addMediaItems(index, items)
         if (wasEmpty && items.isNotEmpty()) {
             emptyQueueId = null
@@ -212,6 +234,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         round = 0
         emptyQueueId = null
         stoppedBy = null
+        endedQueueId = null
         command()
         exo.pause()
         exo.stop()
@@ -289,12 +312,16 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
      * default methods, and every `Player.Listener` method is one, so the session would hear nothing
      * else (no metadata, no state).
      */
+    private val commandsParameter = arrayOf<Class<*>>(Player.Commands::class.java)
+
     private fun commandsListener(inner: Player.Listener): Player.Listener {
         val type = Player.Listener::class.java
         return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
             val a = args ?: emptyArray()
             when {
-                method.name == "onAvailableCommandsChanged" && a.size == 1 ->
+                // Told apart by its one parameter's type, not its name, which R8 may rename in a
+                // release build (consumer-rules.pro keeps the name as well).
+                method.declaringClass == type && method.parameterTypes.contentEquals(commandsParameter) ->
                     inner.onAvailableCommandsChanged(availableCommands)
                 // Identity, so ForwardingPlayer's removeListener finds the wrapper it was given.
                 method.declaringClass == Any::class.java -> when (method.name) {
@@ -420,6 +447,9 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     private fun next() {
         val n = exo.mediaItemCount
         if (n == 0) return
+        // Stopped by a plain Stop: on the device the queue is gone after `player_stop`, so Next does
+        // nothing. The reason stays STOP (never NEXT_AT_END), and with it the saved place.
+        if (stopReason == EngineStopReason.STOP) return
         val index = exo.currentMediaItemIndex
         when {
             index < n - 1 -> moveTo(index + 1, 0)
@@ -434,6 +464,7 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
                 // `player_next` does at PQ_END.
                 command()
                 stoppedBy = EngineStopReason.NEXT_AT_END
+                endedQueueId = queueId
                 exo.pause()
                 exo.stop()
             }
@@ -652,7 +683,11 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
-            if (exo.playbackState != Player.STATE_IDLE) stoppedBy = null
+            if (exo.playbackState != Player.STATE_IDLE) {
+                stoppedBy = null
+                // The ended queue plays again (Play from Bluetooth): it is not ended any more.
+                if (exo.mediaItemCount > 0) endedQueueId = null
+            }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                 applyNavigation()
             }
@@ -664,6 +699,10 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         /** Where an entry carries its queue's id (the metadata extras live in the session). */
         const val QUEUE_ID = "net.stuartfraser.neupod.queueId"
         const val TRACK_ID = "net.stuartfraser.neupod.trackId"
+
+        /** The [SharedPreferences] file and key of [endedQueueId]. */
+        const val PREFS = "net.stuartfraser.neupod.neupod_audio"
+        private const val ENDED_QUEUE_ID = "endedQueueId"
     }
 }
 

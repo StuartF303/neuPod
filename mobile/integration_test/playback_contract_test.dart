@@ -270,8 +270,10 @@ void main() {
       expect(idle.queueLength, 2);
       expect(idle.errorMessage, isNull);
       expect(idle.playWhenReady, isFalse);
+      // Remembered on disk for a launch after the process died.
+      expect((await audio.getQueue()).endedQueueId, q, reason: '$mode');
 
-      // A start drops the reason.
+      // A start drops the reason, and the ended queue is not ended any more.
       await audio.play();
       final again = await reaches(
         q,
@@ -279,8 +281,26 @@ void main() {
         reason: 'loading again after play ($mode)',
       );
       expect(again.stopReason, isNull);
+      expect((await audio.getQueue()).endedQueueId, isNull, reason: '$mode');
       await audio.pause();
     }
+
+    // A new queue drops the ended one.
+    const next = 'it-next-end-new';
+    await audio.setRepeatMode(EngineRepeatMode.off);
+    await audio.setQueue(next, items(next), startIndex: 1);
+    await reaches(next, (e) => e.status == EngineStatus.ready, reason: 'ready');
+    await audio.skipToNext();
+    await reaches(next, (e) => e.status == EngineStatus.idle, reason: 'ended');
+    expect((await audio.getQueue()).endedQueueId, next);
+    const fresh = 'it-next-end-fresh';
+    await audio.setQueue(fresh, items(fresh));
+    expect((await audio.getQueue()).endedQueueId, isNull);
+    await audio.skipTo(1);
+    await audio.skipToNext();
+    await reaches(fresh, (e) => e.status == EngineStatus.idle, reason: 'ended');
+    await audio.clear();
+    expect((await audio.getQueue()).endedQueueId, isNull, reason: 'clear');
 
     // Repeat all: Next on the last entry wraps; no stop, no reason.
     const all = 'it-next-end-all';

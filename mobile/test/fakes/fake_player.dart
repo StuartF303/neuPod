@@ -20,6 +20,9 @@ class FakePlayer implements Player {
   /// What [adoptQueue] finds in the engine; null for nothing.
   PlayerState? engineQueue;
 
+  /// What [queueEndedWhileAway] says; [clear] forgets it, as the engines do.
+  bool endedWhileAway = false;
+
   @override
   PlayerState get state => _state;
 
@@ -47,15 +50,23 @@ class FakePlayer implements Player {
     Duration startPosition = Duration.zero,
   }) async {
     calls.add('setQueue(${items.map((i) => i.uri).join(', ')})');
-    state = _state.copyWith(queue: items, index: () => startIndex);
+    endedWhileAway = false;
+    state = _state.copyWith(
+      queue: items,
+      index: () => startIndex,
+      stopReason: () => null,
+    );
   }
 
   @override
   Future<void> insert(int index, List<QueueItem> items) async {
     calls.add('insert($index, ${items.map((i) => i.uri).join(', ')})');
+    final wasEmpty = _state.current == null;
+    if (wasEmpty) endedWhileAway = false;
     state = _state.copyWith(
       queue: insertedAt(_state.queue, index, items),
       index: () => indexAfterInsert(_state.index, index, items.length),
+      stopReason: wasEmpty ? () => null : null,
     );
   }
 
@@ -81,11 +92,13 @@ class FakePlayer implements Player {
   @override
   Future<void> clear() async {
     calls.add('clear');
+    endedWhileAway = false;
     state = _state.copyWith(
       queue: const [],
       index: () => null,
       status: PlaybackStatus.idle,
       playWhenReady: false,
+      stopReason: () => null,
     );
   }
 
@@ -117,9 +130,16 @@ class FakePlayer implements Player {
   }
 
   @override
+  Future<bool> queueEndedWhileAway() async {
+    calls.add('queueEndedWhileAway');
+    return endedWhileAway;
+  }
+
+  /// Play loads the entry again after a stop, which drops the stop reason.
+  @override
   Future<void> play() async {
     calls.add('play');
-    state = _state.copyWith(playWhenReady: true);
+    state = _state.copyWith(playWhenReady: true, stopReason: () => null);
   }
 
   @override

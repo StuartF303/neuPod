@@ -249,6 +249,7 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
             round = e.round,
             repeatMode = repeatOf(e.repeatMode),
             gapless = e.gapless,
+            endedQueueId = e.endedQueueId,
         )
     }
 

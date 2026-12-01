@@ -122,10 +122,17 @@ start. `PlayerState.gapless` shows it, read back from the engine when a queue is
   same, and the firmware does different things with the two. Next at the end clears the resume record and goes idle
   (`app/runtime/player.c:654-660`, `rs_queue_clear` and `go_idle`); Stop keeps the place for the next boot
   (`player.c:827-840`, which also goes idle but saves the place with `playing` false). The queue controller could not
-  tell them apart, so it left the queue alone in both cases (PROGRESS.md, 2026-12-01 Notes). The field is a state on the
-  event rather than a one-off event because Android's service can stop with no Flutter engine listening. A launch that
-  adopts that queue still reads the reason and ends the queue. iOS now offers the lock screen's Next on the last entry
-  too, as Android already did, so a headset's or Bluetooth's Next there reaches the rule.
+  tell them apart, so it left the queue alone in both cases (PROGRESS.md, 2026-12-01 Notes). What is covered: (1) the
+  app running, or the Android service alive with the app gone: `stopReason` is a state, so the controller sees it on the
+  next event or, at launch, in the queue it adopts, and ends the queue; (2) the process killed between the Next and the
+  next launch (Android: a Bluetooth Next with no Flutter engine, then the service and process gone): the engine writes
+  the ended queue's id to disk (`EngineQueue.endedQueueId`, SharedPreferences on Android, UserDefaults on iOS), and a
+  launch that finds no queue but that id clears the resume record instead of restoring it. The id is dropped by any new
+  queue, an insert into an empty queue, `clear`, or a start of that queue again. Next while already stopped by a plain
+  Stop does nothing and the reason stays `stop`, as on the device, where Stop has already cleared the queue. iOS now
+  offers the lock screen's Next on the last entry too, as Android already did, so a headset's or Bluetooth's Next there
+  reaches the rule. Android's session is also told the engine's own available commands, so a Media3 controller's Next on
+  the last entry is not refused.
 
 **PCM capture** (debug builds only) is `startPcmCapture(path, maxDurationMs)` and `stopPcmCapture() -> PcmCapture?`.
 It writes a WAV file of the engine's own rendered PCM (decoded, before the system mixer) to a path the test supplies.
@@ -198,7 +205,8 @@ where the app keeps more). The parts that depend on the library:
   handles differently (see "Ended versus idle").
 - **A one-off "queue ended" event instead of a state field.** Rejected: with no Flutter engine listening (Android's
   service lives on) the event would be lost, and the app at its next launch would bring back a queue the user had
-  ended. A field on the state is read again by `getState` and `adoptQueue`.
+  ended. A field on the state is read again by `getState` and `adoptQueue`, and `EngineQueue.endedQueueId` on disk
+  covers the process dying in between.
 - **PCM capture by recording the device's output (a loopback).** Rejected: not possible on iOS, and on Android it would
   record the system mixer's resampled output, not the engine's.
 

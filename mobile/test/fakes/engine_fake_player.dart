@@ -51,6 +51,7 @@ class EngineFakePlayer extends FakePlayer {
     error: () => null,
     duration: () => s.queue[index].duration,
     startCount: s.startCount + 1,
+    stopReason: () => null,
   );
 
   @override
@@ -61,6 +62,7 @@ class EngineFakePlayer extends FakePlayer {
   }) async {
     calls.add('setQueue($startIndex, ${startPosition.inMilliseconds})');
     if (failSetQueue) throw StateError('the engine refused the queue');
+    endedWhileAway = false;
     handed = null;
     state = state.copyWith(
       queue: List.unmodifiable(items),
@@ -71,6 +73,7 @@ class EngineFakePlayer extends FakePlayer {
       duration: () => items.isEmpty ? null : items[startIndex].duration,
       round: 0,
       startCount: state.startCount + 1,
+      stopReason: () => null,
     );
   }
 
@@ -90,7 +93,14 @@ class EngineFakePlayer extends FakePlayer {
   @override
   Future<void> seek(Duration position) async {
     calls.add('seek(${position.inMilliseconds})');
-    state = state.copyWith(position: position);
+    // A seek on an entry a command stopped loads it again (ready, paused),
+    // which drops the reason; a failed entry refuses it.
+    final stopped = state.stopReason != null && state.error == null;
+    state = state.copyWith(
+      position: position,
+      status: stopped ? PlaybackStatus.ready : null,
+      stopReason: stopped ? () => null : null,
+    );
   }
 
   @override

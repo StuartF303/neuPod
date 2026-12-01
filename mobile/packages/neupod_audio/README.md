@@ -56,11 +56,26 @@ The contract PR, and on iOS the engine package (items 1 to 7, 9 and 10 below).
 
 `EngineEvent.stopReason` says why the engine is `idle` with a queue and no error: `nextAtEnd` (Next on the last entry,
 repeat off or one, from any path) or `stop` (a plain Stop, Android only). It is null at every other time, and any
-start, play, new queue or `clear` drops it. It is a state, not a one-off event, so a Dart side that starts later
-(Android's service lives on without one) still reads it. The queue controller ends the queue on `nextAtEnd`, as the
-firmware's `player_next` does at `PQ_END`, and keeps it on `stop` (decision 0014, "Ended versus idle"). Tested in
-`playback_contract_test.dart` (both engines, the app's Next), `playback_android_engine_test.dart` (a media key's Next
-and Stop, a controller's Next and stop) and `playback_ios_engine_test.dart` (the remote command's Next).
+start, play, new queue or `clear` drops it. A Next while stopped by `stop` does nothing and the reason stays `stop`. The
+queue controller ends the queue on `nextAtEnd`, as the firmware's `player_next` does at `PQ_END`, and keeps it on
+`stop` (decision 0014, "Ended versus idle").
+
+What is covered:
+- The app running, or Android's service alive with the app gone: `stopReason` is a state, so the controller reads it
+  on the next event, or at launch in the queue it adopts.
+- The process killed in between (a Bluetooth Next with no Flutter engine, then the process gone):
+  `EngineQueue.endedQueueId` is kept on disk (SharedPreferences on Android, UserDefaults on iOS). A launch that finds
+  no queue but that id clears the resume record instead of restoring it. The id goes with any new queue, an insert
+  into an empty queue, `clear`, or a start of that queue again.
+
+Android's session keeps the available commands it is told in `onAvailableCommandsChanged`, so `NeupodPlayer` wraps
+each listener in a proxy that gives the engine's own set (Next on the last entry included). The proxy finds that
+method by its parameter type, and `consumer-rules.pro` keeps its name in release builds.
+
+Tested in `playback_contract_test.dart` (both engines: the app's Next, the reason and `endedQueueId`),
+`playback_android_engine_test.dart` (a media key's Next and Stop, a controller's Next and stop, Next after Stop) and
+`playback_ios_engine_test.dart` (the remote command's Next). The process dying is covered by the queue controller's
+unit tests only.
 
 ### Android engine: what it does now (#191)
 

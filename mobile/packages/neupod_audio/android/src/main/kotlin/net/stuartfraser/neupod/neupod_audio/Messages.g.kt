@@ -207,7 +207,7 @@ enum class EngineStatus(val raw: Int) {
   /**
    * Nothing loaded, stopped after an error, or stopped by a command with
    * the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
-   * on the last entry with repeat off ([EngineEvent.stopReason] says
+   * on the last entry with repeat off or one ([EngineEvent.stopReason] says
    * which).
    */
   IDLE(0),
@@ -248,7 +248,9 @@ enum class EngineStopReason(val raw: Int) {
    * the lock screen, the notification, a headset, Bluetooth, a car): the
    * firmware's `player_next` at `PQ_END`, which ends the queue
    * (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
-   * the Dart side ends it.
+   * the Dart side ends it. A Next while already stopped by [stop] changes
+   * nothing: the reason stays [stop] (on the device the queue is gone after
+   * a Stop, so Next does nothing).
    */
   NEXT_AT_END(1);
 
@@ -713,7 +715,17 @@ data class EngineQueue (
   val index: Long? = null,
   val round: Long,
   val repeatMode: EngineRepeatMode,
-  val gapless: Boolean
+  val gapless: Boolean,
+  /**
+   * The id of a queue that Next on its last entry ended
+   * ([EngineStopReason.nextAtEnd]) and that nothing has replaced or played
+   * since, kept on disk, so it outlives the process: when the engine has
+   * no queue at launch (the process died after a Bluetooth Next with no
+   * Dart running), it says the queue the saved record describes was ended.
+   * Null otherwise. Any new queue, insert into an empty queue, [clear], or
+   * start of that queue again drops it.
+   */
+  val endedQueueId: String? = null
 )
  {
   companion object {
@@ -724,7 +736,8 @@ data class EngineQueue (
       val round = pigeonVar_list[3] as Long
       val repeatMode = pigeonVar_list[4] as EngineRepeatMode
       val gapless = pigeonVar_list[5] as Boolean
-      return EngineQueue(queueId, items, index, round, repeatMode, gapless)
+      val endedQueueId = pigeonVar_list[6] as String?
+      return EngineQueue(queueId, items, index, round, repeatMode, gapless, endedQueueId)
     }
   }
   fun toList(): List<Any?> {
@@ -735,6 +748,7 @@ data class EngineQueue (
       round,
       repeatMode,
       gapless,
+      endedQueueId,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -745,7 +759,7 @@ data class EngineQueue (
       return true
     }
     val other = other as EngineQueue
-    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.items, other.items) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.gapless, other.gapless)
+    return MessagesPigeonUtils.deepEquals(this.queueId, other.queueId) && MessagesPigeonUtils.deepEquals(this.items, other.items) && MessagesPigeonUtils.deepEquals(this.index, other.index) && MessagesPigeonUtils.deepEquals(this.round, other.round) && MessagesPigeonUtils.deepEquals(this.repeatMode, other.repeatMode) && MessagesPigeonUtils.deepEquals(this.gapless, other.gapless) && MessagesPigeonUtils.deepEquals(this.endedQueueId, other.endedQueueId)
   }
 
   override fun hashCode(): Int {
@@ -756,10 +770,11 @@ data class EngineQueue (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.round)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatMode)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.gapless)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.endedQueueId)
     return result
   }
   override fun toString(): String {
-    return "EngineQueue(queueId=$queueId, items=$items, index=$index, round=$round, repeatMode=$repeatMode, gapless=$gapless)"
+    return "EngineQueue(queueId=$queueId, items=$items, index=$index, round=$round, repeatMode=$repeatMode, gapless=$gapless, endedQueueId=$endedQueueId)"
   }
 }
 

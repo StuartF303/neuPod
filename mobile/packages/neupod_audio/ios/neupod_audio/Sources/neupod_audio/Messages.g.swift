@@ -193,7 +193,7 @@ private func nilOrValue<T>(_ value: Any?) -> T? {
 enum EngineStatus: Int, CaseIterable {
   /// Nothing loaded, stopped after an error, or stopped by a command with
   /// the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
-  /// on the last entry with repeat off ([EngineEvent.stopReason] says
+  /// on the last entry with repeat off or one ([EngineEvent.stopReason] says
   /// which).
   case idle = 0
   /// Opening or buffering the current item.
@@ -218,7 +218,9 @@ enum EngineStopReason: Int, CaseIterable {
   /// the lock screen, the notification, a headset, Bluetooth, a car): the
   /// firmware's `player_next` at `PQ_END`, which ends the queue
   /// (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
-  /// the Dart side ends it.
+  /// the Dart side ends it. A Next while already stopped by [stop] changes
+  /// nothing: the reason stays [stop] (on the device the queue is gone after
+  /// a Stop, so Next does nothing).
   case nextAtEnd = 1
 }
 
@@ -642,6 +644,14 @@ struct EngineQueue: Hashable, CustomStringConvertible {
   var round: Int64
   var repeatMode: EngineRepeatMode
   var gapless: Bool
+  /// The id of a queue that Next on its last entry ended
+  /// ([EngineStopReason.nextAtEnd]) and that nothing has replaced or played
+  /// since, kept on disk, so it outlives the process: when the engine has
+  /// no queue at launch (the process died after a Bluetooth Next with no
+  /// Dart running), it says the queue the saved record describes was ended.
+  /// Null otherwise. Any new queue, insert into an empty queue, [clear], or
+  /// start of that queue again drops it.
+  var endedQueueId: String? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -652,6 +662,7 @@ struct EngineQueue: Hashable, CustomStringConvertible {
     let round = pigeonVar_list[3] as! Int64
     let repeatMode = pigeonVar_list[4] as! EngineRepeatMode
     let gapless = pigeonVar_list[5] as! Bool
+    let endedQueueId: String? = nilOrValue(pigeonVar_list[6])
 
     return EngineQueue(
       queueId: queueId,
@@ -659,7 +670,8 @@ struct EngineQueue: Hashable, CustomStringConvertible {
       index: index,
       round: round,
       repeatMode: repeatMode,
-      gapless: gapless
+      gapless: gapless,
+      endedQueueId: endedQueueId
     )
   }
   func toList() -> [Any?] {
@@ -670,13 +682,14 @@ struct EngineQueue: Hashable, CustomStringConvertible {
       round,
       repeatMode,
       gapless,
+      endedQueueId,
     ]
   }
   static func == (lhs: EngineQueue, rhs: EngineQueue) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.items, rhs.items) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.gapless, rhs.gapless)
+    return MessagesPigeonInternal.deepEquals(lhs.queueId, rhs.queueId) && MessagesPigeonInternal.deepEquals(lhs.items, rhs.items) && MessagesPigeonInternal.deepEquals(lhs.index, rhs.index) && MessagesPigeonInternal.deepEquals(lhs.round, rhs.round) && MessagesPigeonInternal.deepEquals(lhs.repeatMode, rhs.repeatMode) && MessagesPigeonInternal.deepEquals(lhs.gapless, rhs.gapless) && MessagesPigeonInternal.deepEquals(lhs.endedQueueId, rhs.endedQueueId)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -687,10 +700,11 @@ struct EngineQueue: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: round, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: repeatMode, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: gapless, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: endedQueueId, hasher: &hasher)
   }
 
   public var description: String {
-    return "EngineQueue(queueId: \(String(describing: queueId)), items: \(String(describing: items)), index: \(String(describing: index)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), gapless: \(String(describing: gapless)))"
+    return "EngineQueue(queueId: \(String(describing: queueId)), items: \(String(describing: items)), index: \(String(describing: index)), round: \(String(describing: round)), repeatMode: \(String(describing: repeatMode)), gapless: \(String(describing: gapless)), endedQueueId: \(String(describing: endedQueueId)))"
   }
 }
 

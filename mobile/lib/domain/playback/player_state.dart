@@ -6,7 +6,8 @@ import 'package:neupod/domain/playback/queue_item.dart';
 enum PlaybackStatus {
   /// Nothing loaded, stopped after an error ([PlayerState.error]), or
   /// stopped by a command with the queue kept: a plain Stop, or Next on the
-  /// last entry with repeat off ([PlayerState.stopReason] says which).
+  /// last entry with repeat off or one ([PlayerState.stopReason] says
+  /// which).
   idle,
 
   /// Opening or buffering the current item.

@@ -167,6 +167,32 @@ void main() {
     expect(idle.queueLength, 2);
   }, skip: skip != null);
 
+  testWidgets('Next after a plain Stop does nothing: the reason stays stop', (
+    tester,
+  ) async {
+    const q = 'android-stop-then-next';
+    await audio.setQueue(q, items(q, 2), startIndex: 1);
+    await audio.play();
+    await reaches(q, (e) => e.isPlaying && e.index == 1, reason: 'playing');
+    await _hooks.invokeMethod<void>('transport', 'stop');
+    final stopped = await reaches(
+      q,
+      (e) => e.stopReason == EngineStopReason.stop,
+      reason: 'stopped',
+    );
+    // A Bluetooth Next, then the app's (with no queue of Dart's own).
+    await _hooks.invokeMethod<void>('transport', 'next');
+    await audio.skipToNext();
+    // Nothing should happen: give the media key time to arrive first.
+    await Future<void>.delayed(const Duration(seconds: 1));
+    final after = await audio.getState();
+    expect(after.stopReason, EngineStopReason.stop);
+    expect(after.status, EngineStatus.idle);
+    expect(after.index, 1);
+    expect(after.startCount, stopped.startCount);
+    expect((await audio.getQueue()).endedQueueId, isNull);
+  }, skip: skip != null);
+
   testWidgets('a plain Stop keeps the queue and says stop, not nextAtEnd', (
     tester,
   ) async {

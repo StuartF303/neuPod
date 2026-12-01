@@ -116,7 +116,7 @@ int _deepHash(Object? value) {
 enum EngineStatus {
   /// Nothing loaded, stopped after an error, or stopped by a command with
   /// the queue kept and no [EngineEvent.errorMessage]: a plain Stop, or Next
-  /// on the last entry with repeat off ([EngineEvent.stopReason] says
+  /// on the last entry with repeat off or one ([EngineEvent.stopReason] says
   /// which).
   idle,
 
@@ -145,7 +145,9 @@ enum EngineStopReason {
   /// the lock screen, the notification, a headset, Bluetooth, a car): the
   /// firmware's `player_next` at `PQ_END`, which ends the queue
   /// (`rs_queue_clear`, `go_idle`). The engine keeps the queue all the same;
-  /// the Dart side ends it.
+  /// the Dart side ends it. A Next while already stopped by [stop] changes
+  /// nothing: the reason stays [stop] (on the device the queue is gone after
+  /// a Stop, so Next does nothing).
   nextAtEnd,
 }
 
@@ -637,6 +639,7 @@ class EngineQueue {
     required this.round,
     required this.repeatMode,
     required this.gapless,
+    this.endedQueueId,
   });
 
   /// As in [EngineEvent.queueId].
@@ -653,8 +656,25 @@ class EngineQueue {
 
   bool gapless;
 
+  /// The id of a queue that Next on its last entry ended
+  /// ([EngineStopReason.nextAtEnd]) and that nothing has replaced or played
+  /// since, kept on disk, so it outlives the process: when the engine has
+  /// no queue at launch (the process died after a Bluetooth Next with no
+  /// Dart running), it says the queue the saved record describes was ended.
+  /// Null otherwise. Any new queue, insert into an empty queue, [clear], or
+  /// start of that queue again drops it.
+  String? endedQueueId;
+
   List<Object?> _toList() {
-    return <Object?>[queueId, items, index, round, repeatMode, gapless];
+    return <Object?>[
+      queueId,
+      items,
+      index,
+      round,
+      repeatMode,
+      gapless,
+      endedQueueId,
+    ];
   }
 
   Object encode() {
@@ -670,6 +690,7 @@ class EngineQueue {
       round: result[3]! as int,
       repeatMode: result[4]! as EngineRepeatMode,
       gapless: result[5]! as bool,
+      endedQueueId: result[6] as String?,
     );
   }
 
@@ -687,7 +708,8 @@ class EngineQueue {
         _deepEquals(index, other.index) &&
         _deepEquals(round, other.round) &&
         _deepEquals(repeatMode, other.repeatMode) &&
-        _deepEquals(gapless, other.gapless);
+        _deepEquals(gapless, other.gapless) &&
+        _deepEquals(endedQueueId, other.endedQueueId);
   }
 
   @override
@@ -696,7 +718,7 @@ class EngineQueue {
 
   @override
   String toString() {
-    return 'EngineQueue(queueId: $queueId, items: $items, index: $index, round: $round, repeatMode: $repeatMode, gapless: $gapless)';
+    return 'EngineQueue(queueId: $queueId, items: $items, index: $index, round: $round, repeatMode: $repeatMode, gapless: $gapless, endedQueueId: $endedQueueId)';
   }
 }
 

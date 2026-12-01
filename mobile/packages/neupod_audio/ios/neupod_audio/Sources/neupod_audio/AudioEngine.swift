@@ -42,8 +42,30 @@ final class AudioEngine {
 
   /// Set by the command that stopped the engine with the queue kept
   /// ([stopAtEnd]: Next on the last entry), dropped by anything that loads
-  /// or clears. Reported only while idle ([stopReason]).
-  private var stoppedBy: EngineStopReason?
+  /// or clears. Reported only while idle ([stopReason]). iOS registers no
+  /// stop command, so it is never `.stop` here.
+  private var stoppedBy: EngineStopReason? {
+    didSet { endedQueueId = stoppedBy == .nextAtEnd ? queueId : nil }
+  }
+
+  /// EngineQueue.endedQueueId: the queue Next on its last entry ended, until
+  /// anything loads or clears. Kept in UserDefaults, so a launch after the
+  /// process died in between still learns that the saved record's queue was
+  /// ended.
+  private(set) var endedQueueId: String? = UserDefaults.standard.string(
+    forKey: AudioEngine.endedQueueIdKey)
+  {
+    didSet {
+      guard endedQueueId != oldValue else { return }
+      if let id = endedQueueId {
+        UserDefaults.standard.set(id, forKey: Self.endedQueueIdKey)
+      } else {
+        UserDefaults.standard.removeObject(forKey: Self.endedQueueIdKey)
+      }
+    }
+  }
+
+  private static let endedQueueIdKey = "net.stuartfraser.neupod.neupod_audio.endedQueueId"
 
   /// EngineEvent.stopReason: why a command stopped the engine, while it is
   /// idle with a queue and no error; nil otherwise.
@@ -566,6 +588,10 @@ final class AudioEngine {
   func skipToNext() {
     settle()
     guard let index else { return }
+    // Stopped by a plain Stop: on the device the queue is gone after
+    // `player_stop`, so Next does nothing and the reason stays `.stop`. (No
+    // stop command reaches this engine today; kept as on Android.)
+    if stopReason == .stop { return }
     guard let follow = nextMove(from: index) else {
       stopAtEnd()
       return

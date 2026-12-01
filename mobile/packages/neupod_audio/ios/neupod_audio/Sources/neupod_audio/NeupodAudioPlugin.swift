@@ -102,7 +102,8 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       index: engine.index.map(Int64.init),
       round: Int64(engine.round),
       repeatMode: engine.repeatMode,
-      gapless: engine.gapless)
+      gapless: engine.gapless,
+      endedQueueId: engine.endedQueueId)
   }
 
   @MainActor
