@@ -33,7 +33,10 @@ class _View implements LibraryView {
 }
 
 class _Files implements TrackFiles {
-  _Files(this.files, {this.complete = true});
+  _Files(this.files, {this.complete = true, this.roots = const []});
+
+  /// The roots of the sources listed in full.
+  final List<String> roots;
 
   final Map<String, TrackFile> files;
 
@@ -50,6 +53,7 @@ class _Files implements TrackFiles {
           if (files[u] != null) u: files[u]!,
       },
       everySourceComplete: complete,
+      completeRoots: roots,
     );
   }
 
@@ -155,4 +159,20 @@ void main() {
       expect(after[2], isNull);
     },
   );
+
+  test('with another folder not listed yet, a song missing from a folder '
+      'that was listed in full is gone', () async {
+    final view = _View([_song('11', 'file:///a.flac')]);
+    final c = _container(
+      view,
+      _Files(
+        {'file:///a.flac': (id: '11', size: 100)},
+        complete: false,
+        roots: ['file:///b'],
+      ),
+    );
+    final now = (await c.read(resumeResolverProvider)(_entries))!;
+    expect(now[1], isNull, reason: 'b.flac lies under a listed root');
+    expect(now[2]!.known, isFalse, reason: 'c.flac does not');
+  });
 }

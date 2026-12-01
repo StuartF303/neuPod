@@ -152,14 +152,16 @@ final class LocalLibraryScanner implements LibraryScanner {
       _db.sources,
     )..where((s) => s.kind.isIn(_kinds) & s.uriOrBookmark.isNotIn(held))).go();
 
-    // Every folder listed in full (none unavailable, no walk cut short).
-    var everyFolder = true;
+    // A row for every folder held, available or not, before any is walked:
+    // a folder without a complete scan (`last_complete_scan` null) then
+    // shows as such, even one never available or one a kill cut off before
+    // its turn (resume does not take its songs for gone).
+    for (final folder in folders) {
+      await _sourceFor(folder);
+    }
     var firstComplete = false;
     for (final folder in folders) {
-      if (!folder.available) {
-        everyFolder = false;
-        continue; // its tracks stay until it is removed
-      }
+      if (!folder.available) continue; // its tracks stay until it is removed
       final sourceId = await _sourceFor(folder);
       final collection = folder.kind == FolderKind.sharedCollection;
       final known = {
@@ -207,7 +209,6 @@ final class LocalLibraryScanner implements LibraryScanner {
 
       await _storeCovers(sourceId, covers, complete: complete);
 
-      if (!complete) everyFolder = false;
       if (complete) {
         // Listed in full: its tracks are now the whole folder.
         final before = await (_db.select(
@@ -257,7 +258,6 @@ final class LocalLibraryScanner implements LibraryScanner {
       filesFound: found,
       filesRead: read,
       done: true,
-      complete: everyFolder,
       firstComplete: firstComplete,
     );
   }

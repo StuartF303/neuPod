@@ -987,6 +987,31 @@ void main() {
       expect(c.hasQueue, isTrue);
     });
 
+    test('a queue cleared on purpose by other code (start count kept) is '
+        'not brought back; its record goes', () async {
+      use(_Rig(resolve: library()));
+      await c.play(_items(5), 2);
+      await rig.settle();
+      engine.calls.clear();
+      await engine.clear(); // the player debug screen's Clear
+      await rig.settle();
+      await rig.settle();
+      expect(engine.calls.where((s) => s.startsWith('setQueue')), isEmpty);
+      expect(c.hasQueue, isFalse);
+      expect(rig.resume.queue, isNull);
+    });
+
+    test('a restore the player refuses leaves no queue behind', () async {
+      use(_Rig(resolve: library()));
+      rig.resume
+        ..queue = savedQueue()
+        ..place = savedPlace();
+      engine.failSetQueue = true;
+      await expectLater(c.launch(), throwsA(isA<StateError>()));
+      expect(c.hasQueue, isFalse);
+      expect(rig.resume.clears, 0);
+    });
+
     test('never restored over a queue the player already holds', () async {
       use(
         _Rig(

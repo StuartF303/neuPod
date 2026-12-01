@@ -17,7 +17,6 @@ final class ScanProgress {
     this.filesRead = 0,
     this.done = false,
     this.error,
-    this.complete = false,
     this.firstComplete = false,
   });
 
@@ -32,10 +31,6 @@ final class ScanProgress {
   /// Set when the scan stopped early.
   final String? error;
 
-  /// Done, and every folder was listed in full: none unavailable, no walk
-  /// cut short. Only then is the library the whole of what the folders hold.
-  final bool complete;
-
   /// Done, and a folder was listed in full for the first time (its first
   /// complete scan): songs not found before may be there now.
   final bool firstComplete;
@@ -47,17 +42,15 @@ final class ScanProgress {
       other.filesRead == filesRead &&
       other.done == done &&
       other.error == error &&
-      other.complete == complete &&
       other.firstComplete == firstComplete;
 
   @override
   int get hashCode =>
-      Object.hash(filesFound, filesRead, done, error, complete, firstComplete);
+      Object.hash(filesFound, filesRead, done, error, firstComplete);
 
   @override
   String toString() =>
       'ScanProgress(found: $filesFound, read: $filesRead, done: $done'
-      '${complete ? ', complete' : ''}'
       '${firstComplete ? ', first complete' : ''}'
       '${error == null ? '' : ', error: $error'})';
 }

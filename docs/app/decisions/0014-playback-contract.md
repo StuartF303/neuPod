@@ -150,11 +150,17 @@ The resume rules are written down in `mobile/lib/domain/playback/resume.dart` (t
 where the app keeps more). The parts that depend on the library:
 
 - The record keeps each entry's file; songs are found again by file, not by library id.
-- `sources.last_complete_scan` (library schema 6) is set when a scan lists that folder in full. Until every folder has
-  one, a song not found is not known yet, never gone; `ScanProgress.complete` is true only when every folder was listed
-  in full, and `firstComplete` marks a folder's first complete scan, after which the app tries the restore again if
+- `sources.last_complete_scan` (library schema 6) is set when a scan lists that folder in full. Every folder held gets
+  its row at the start of each scan, available or not, so a folder never listed (unavailable, or cut off by a kill)
+  shows as such. A song not found is gone when its file lies under the root of a folder listed in full (the root its
+  tracks share), or when every folder has been (a removed folder's songs then too); otherwise it is not known yet.
+  `ScanProgress.firstComplete` marks a folder's first complete scan, after which the app tries the restore again if
   nothing is playing.
 - A song there but unplayable for now (an iCloud file not on the phone) is not gone either.
+- Songs not known yet, like unplayable ones, are left out of a restored queue, and the record is then rewritten without
+  them (the restored queue saves its own). If the saved song is one of them, nothing is restored and the record is kept.
+- An engine that comes back empty with its start count dropped (Android's service recreated under the live app) is not
+  an end: the queue is restored from the record. Emptied with the count kept (a Clear from other code), the record goes.
 - The record is cleared when the queue runs out, when every song in it is gone, or when its two parts do not match;
   never because the library could not be read.
 

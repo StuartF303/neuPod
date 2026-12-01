@@ -68,12 +68,13 @@ final trackFilesProvider = Provider<TrackFiles>(
 /// database is not backed up, and a rebuild gives new ids): one query for
 /// every file's id and size, then the library's songs once. A song found
 /// that cannot play now is given as not playable, not gone. A song not
-/// found is gone only when every folder has been listed in full at least
-/// once (`sources.last_complete_scan`): otherwise it may be in one not
-/// listed yet (the first scan after a phone restore, a folder never
-/// available), and it is given as not known yet. A removed folder's songs
-/// are gone. Null (nothing is gone) when the library could not be read or
-/// holds no songs.
+/// found is gone when its file lies under a folder that has been listed in
+/// full (`sources.last_complete_scan`, the folder found by the root its
+/// tracks share), or when every folder has been (a removed folder's songs
+/// then too); otherwise it may be in a folder not listed yet (the first
+/// scan after a phone restore, a folder never available), and it is given
+/// as not known yet. Null (nothing is gone) when the library could not be
+/// read or holds no songs.
 final resumeResolverProvider = Provider<ResumeResolver>((ref) {
   return (entries) async {
     try {
@@ -81,9 +82,10 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       final all = await view.songs();
       if (all.isEmpty) return null;
       final songs = {for (final s in all) s.id: s};
-      final (:files, :everySourceComplete) = await ref
-          .read(trackFilesProvider)
-          .byUris([for (final e in entries) e.uri]);
+      final lookup = await ref.read(trackFilesProvider).byUris([
+        for (final e in entries) e.uri,
+      ]);
+      final files = lookup.files;
       final found = <Song?>[for (final e in entries) songs[files[e.uri]?.id]];
       final playable = [
         for (final s in found)
@@ -95,7 +97,9 @@ final resumeResolverProvider = Provider<ResumeResolver>((ref) {
       return [
         for (final (k, s) in found.indexed)
           s == null
-              ? (everySourceComplete ? null : ResumeTrack.unknown(entries[k]))
+              ? (goneIfMissing(lookup, entries[k].uri)
+                    ? null
+                    : ResumeTrack.unknown(entries[k]))
               : ResumeTrack(
                   byId[s.id] ?? QueueItem(id: s.id, uri: s.uri),
                   size: files[entries[k].uri]?.size ?? 0,
