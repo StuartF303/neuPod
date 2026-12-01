@@ -261,6 +261,31 @@ class NeupodPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
 
+    /** Every listener added, by the wrapper that reports our commands ([CommandsListener]). */
+    private val listeners = HashMap<Player.Listener, Player.Listener>()
+
+    /**
+     * Listeners (the session among them) are told of a change of the available commands with this
+     * player's set, not the ExoPlayer's. The session keeps the set it is told and checks a Media3
+     * controller's commands against it (MediaSessionImpl's `onAvailableCommandsChanged`): with the
+     * ExoPlayer's set a car's or a watch's Next on the last entry would be refused, never reaching
+     * [next].
+     */
+    override fun addListener(listener: Player.Listener) {
+        val wrapper = CommandsListener(listener)
+        listeners.put(listener, wrapper)?.let { super.removeListener(it) }
+        super.addListener(wrapper)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        listeners.remove(listener)?.let { super.removeListener(it) }
+    }
+
+    private inner class CommandsListener(private val inner: Player.Listener) : Player.Listener by inner {
+        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) =
+            inner.onAvailableCommandsChanged(this@NeupodPlayer.availableCommands)
+    }
+
     /** Play after the end starts the last entry again; after an error or a stop, loads it again. */
     override fun play() = batch {
         if (exo.mediaItemCount > 0) {
