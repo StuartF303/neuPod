@@ -39,6 +39,15 @@ import 'package:neupod_audio/neupod_audio.dart';
 import 'support/engine_driver.dart';
 import 'support/fixtures.dart';
 
+/// The engine's off-main prepare counts (debugEngine `prepareStats`).
+typedef Stats = ({
+  int started,
+  int scheduled,
+  int dropped,
+  List<String> reasons,
+  String line,
+});
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -54,16 +63,77 @@ void main() {
   final driver = EngineDriver(audio);
   late AudioFixtures fixtures;
 
-  setUpAll(() async => fixtures = await AudioFixtures.load());
+  setUpAll(() async {
+    fixtures = await AudioFixtures.load();
+    // An untimed warm-up: the first Ogg open of a run (the Xiph decoders,
+    // unoptimised in a debug build, on a simulator just booted) is the
+    // slowest, and the first case's join has 0.75 s to prepare in.
+    const q = 'prep-warm-up';
+    await driver.reset();
+    await driver.playToEnd(q, [
+      EngineItem(id: '$q:a', uri: await fixtures.uri('gapless_vorbis_a.ogg')),
+      EngineItem(id: '$q:o', uri: await fixtures.uri('opus_48k_st.opus')),
+    ]);
+    await audio.debugEngine('prepareStats');
+  });
   setUp(driver.reset);
   tearDownAll(driver.reset);
 
-  /// The off-main prepare counts since the last call (then zeroed).
-  Future<({int started, int scheduled, int dropped})> stats() async {
+  /// The off-main prepare counts since the last call (then zeroed), with
+  /// each drop's reason and the engine's line as it gave it.
+  Future<Stats> stats() async {
     final line = await audio.debugEngine('prepareStats');
-    final n = RegExp(r'\d+').allMatches(line).map((m) => int.parse(m[0]!));
-    final v = n.toList();
-    return (started: v[0], scheduled: v[1], dropped: v[2]);
+    final v = RegExp(
+      r'offMain (\d+) scheduled (\d+) dropped (\d+) reasons \[([a-z,]*)\]',
+    ).firstMatch(line)!;
+    // ignore: avoid_print
+    print('PREPARE $line');
+    return (
+      started: int.parse(v[1]!),
+      scheduled: int.parse(v[2]!),
+      dropped: int.parse(v[3]!),
+      reasons: v[4]!.isEmpty ? const <String>[] : v[4]!.split(','),
+      line: line,
+    );
+  }
+
+  /// Runs [attempt] (a captured play whose joins must be prepared off main;
+  /// it returns the capture and the prepare counts) until no prepare was
+  /// dropped late or stale, and returns that capture and those counts; at most
+  /// [maxAttempts] times. A prepare dropped as `late` (it came back within
+  /// 100 ms of the current entry's end: a loaded simulator, the 0.75 s
+  /// fixtures) or `stale` (the system stopped the engine, which reloads)
+  /// means the off-main join was not what played, so the case is set up
+  /// again, as for an output dropout ([EngineDriver.undisturbed], which
+  /// each attempt also runs under). Any other outcome is returned for the
+  /// caller's checks, so a prepare dropped as `changed` (nothing changed in
+  /// these cases: an engine bug) fails them.
+  Future<(CapturedPcm, Stats)> preparedOffMain(
+    String what,
+    Future<(CapturedPcm, Stats)> Function() attempt,
+  ) async {
+    final seen = <String>[];
+    for (var i = 1; i <= maxAttempts; i++) {
+      late Stats s;
+      final cap = await driver.undisturbed(what, () async {
+        final (c, st) = await attempt();
+        s = st;
+        return c;
+      });
+      final environmental =
+          s.reasons.isNotEmpty &&
+          s.reasons.every((r) => r == 'late' || r == 'stale');
+      if (!environmental) return (cap, s);
+      final line = 'attempt $i of $maxAttempts: ${s.line}';
+      // ignore: avoid_print
+      print('PREPARE DROPPED $what: $line; setting the case up again');
+      seen.add(line);
+      await driver.reset();
+    }
+    throw StateError(
+      '$what: the off-main prepare was dropped in every attempt: '
+      '${seen.join('; ')}',
+    );
   }
 
   List<int> marksOf(CapturedPcm cap, String id) => [
@@ -105,8 +175,7 @@ void main() {
       final b = await fixtures.uri('gapless_vorbis_b.ogg');
       final lengthA = fixtures.file('gapless_vorbis_a.ogg')['frames'] as int;
       final lengthB = fixtures.file('gapless_vorbis_b.ogg')['frames'] as int;
-      late ({int started, int scheduled, int dropped}) seen;
-      final cap = await driver.undisturbed(q, () async {
+      final (cap, seen) = await preparedOffMain(q, () async {
         await stats();
         // The fixtures are under the 1 s below which a join prepares on the
         // main thread: force the off-main path (no delay).
@@ -116,8 +185,7 @@ void main() {
           EngineItem(id: '$q:b', uri: b),
           EngineItem(id: '$q:a2', uri: a),
         ]);
-        seen = await stats();
-        return c;
+        return (c, await stats());
       });
       expect(seen.started, 1, reason: 'the join into B prepares the second A');
       expect(seen.scheduled, 1, reason: '$seen');
@@ -143,12 +211,12 @@ void main() {
       const name = 'opus_48k_st.opus';
       final uri = await fixtures.uri(name);
       final length = fixtures.file(name)['frames'] as int;
-      late ({int started, int scheduled, int dropped}) seen;
-      final cap = await driver.undisturbed(q, () async {
+      final (cap, seen) = await preparedOffMain(q, () async {
         await stats();
+        late Stats s;
         // No hook: 48000 frames at 48 kHz is the 1 s from which a join
         // prepares off the main thread.
-        return driver.capture(q, () async {
+        final c = await driver.capture(q, () async {
           await audio.setRepeatMode(EngineRepeatMode.one);
           await audio.setQueue(q, [EngineItem(id: '$q:o', uri: uri)]);
           await audio.play();
@@ -159,9 +227,10 @@ void main() {
             reason: 'the third round started',
           );
           await Future<void>.delayed(const Duration(milliseconds: 500));
-          seen = await stats();
+          s = await stats();
           await audio.clear();
         });
+        return (c, s);
       });
       expect(seen.scheduled, greaterThanOrEqualTo(1), reason: '$seen');
       expect(seen.dropped, 0, reason: '$seen');
@@ -287,8 +356,8 @@ void main() {
         late int atJoin;
         late EngineEvent held;
         late EngineEvent restarted;
-        late ({int started, int scheduled, int dropped}) s;
-        late ({int started, int scheduled, int dropped}) afterRestart;
+        late Stats s;
+        late Stats afterRestart;
         final cap = await driver.undisturbed(
           q,
           () => driver.capture(q, () async {

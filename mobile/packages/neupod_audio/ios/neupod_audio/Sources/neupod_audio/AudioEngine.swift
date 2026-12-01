@@ -136,7 +136,18 @@ final class AudioEngine {
     private var prepareDelayMs: Int?
 
     /// debugEngine `prepareStats`.
-    private var prepareStats = (started: 0, scheduled: 0, dropped: 0)
+    private var prepareStats = PrepareStats()
+
+    struct PrepareStats {
+      var started = 0
+      var scheduled = 0
+      var dropped = 0
+      /// Why each was dropped: `stale` (a flush), `changed` (the queue or
+      /// mode wants something else, or it was already scheduled), `late`.
+      var reasons: [String] = []
+      /// Milliseconds from the last prepare's start to its return.
+      var lastMs: Int?
+    }
   #endif
 
   /// Rebuilt when the media services are reset (every AVAudioEngine object
@@ -373,9 +384,11 @@ final class AudioEngine {
     ///   its follower off the main thread (short entries too) and the
     ///   prepare queue sleeps that long before handing the source back, so a
     ///   test can act while the result is in flight.
-    /// - `prepareStats`: `offMain <n> scheduled <n> dropped <n>` since the
-    ///   last call: off-main prepares started, scheduled on the node, and
-    ///   dropped (stale, or too late), then zeroes them.
+    /// - `prepareStats`: `offMain <n> scheduled <n> dropped <n> reasons
+    ///   [..] lastMs <n>` since the last call: off-main prepares started,
+    ///   scheduled on the node, and dropped (each drop's reason: stale,
+    ///   changed or late), and how long the last one took to come back;
+    ///   then zeroes them.
     /// - `liveOggFeeds`: how many Ogg feeds (OggTrackSource.swift) exist.
     func debugEngine(_ action: String) throws -> String {
       switch action {
@@ -384,9 +397,10 @@ final class AudioEngine {
         prepareDelayMs = ms
         return "off-main prepare forced, handed back after \(ms) ms"
       case "prepareStats":
-        defer { prepareStats = (0, 0, 0) }
-        return "offMain \(prepareStats.started) scheduled \(prepareStats.scheduled) "
-          + "dropped \(prepareStats.dropped)"
+        defer { prepareStats = PrepareStats() }
+        let s = prepareStats
+        return "offMain \(s.started) scheduled \(s.scheduled) dropped \(s.dropped) "
+          + "reasons [\(s.reasons.joined(separator: ","))] lastMs \(s.lastMs.map(String.init) ?? "-")"
       case "liveOggFeeds":
         return "\(OggTrackSource.liveFeeds)"
       case "configurationChange":
@@ -908,6 +922,7 @@ final class AudioEngine {
       delayMs = prepareDelayMs ?? 0
       prepareStats.started += 1
     #endif
+    let startedAt = CACurrentMediaTime()
     prepareQueue.async { [weak self] in
       // Failures are reported when the entry becomes current.
       var source: TrackSource?
@@ -924,7 +939,7 @@ final class AudioEngine {
         MainActor.assumeIsolated {
           self?.prepared(
             source, generation: generation, serial: currentSegment.serial, id: wanted.id,
-            kind: wanted.kind)
+            kind: wanted.kind, startedAt: startedAt)
         }
       }
     }
@@ -934,24 +949,41 @@ final class AudioEngine {
   /// nothing changed and the current segment is not about to end, else
   /// drop it.
   private func prepared(
-    _ source: TrackSource?, generation: Int, serial: Int, id: String, kind: Kind
+    _ source: TrackSource?, generation: Int, serial: Int, id: String, kind: Kind,
+    startedAt: CFTimeInterval
   ) {
     if preparing?.serial == serial { preparing = nil }
     guard let source else {
       // Not opened: unplayable (reported when it becomes current), or the
       // queue saw the schedule had gone and stopped early.
       #if DEBUG
-        if generation != self.generation { prepareStats.dropped += 1 }
+        if generation != self.generation {
+          prepareStats.dropped += 1
+          prepareStats.reasons.append("stale")
+        }
       #endif
       return
     }
-    guard self.generation == generation, scheduled.count == 1, scheduled[0].serial == serial,
-      let now = wantedNext(), now.id == id, now.kind == kind, let format = connectedFormat,
-      Self.sameStream(source.processingFormat, format), !nearEnd(scheduled[0])
-    else {
+    #if DEBUG
+      prepareStats.lastMs = Int((CACurrentMediaTime() - startedAt) * 1000)
+    #endif
+    var why: String?
+    if self.generation != generation {
+      why = "stale"
+    } else if scheduled.count != 1 || scheduled[0].serial != serial {
+      why = "changed"
+    } else if let now = wantedNext(), now.id == id, now.kind == kind, let format = connectedFormat,
+      Self.sameStream(source.processingFormat, format)
+    {
+      if nearEnd(scheduled[0]) { why = "late" }
+    } else {
+      why = "changed"
+    }
+    if let why {
       source.cancel()
       #if DEBUG
         prepareStats.dropped += 1
+        prepareStats.reasons.append(why)
       #endif
       return
     }
