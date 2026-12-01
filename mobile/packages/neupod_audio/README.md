@@ -70,7 +70,7 @@ calls the engine directly.
 | `output` | route: `getAudioDevicesForAttributes` on API 33+, inferred on 29-32 (newest external output, hearing aid before A2DP); rate and depth: the AudioTrack's |
 | Audio sink | float output on: 24-bit FLAC and ALAC reach the AudioTrack whole |
 | Lossy delay and padding | trimmed by the sink as the file declares (`NeupodExtractorsFactory.kt`). Ogg Vorbis and Opus: `OggGaplessExtractor` reads the stream's head and tail before playing (the header pages and the first audio page; the last pages, from up to 1 MB before the end) and sets the Format's end padding (and, for Vorbis, a start trim if the first granule declares one); Media3's OggExtractor sets neither. MP3: `Mp3GaplessExtractor` gives the sink the LAME header's own delay and padding, because Android's MP3 decoders remove their 529-sample decoder delay themselves and Media3 assumes they do not. AAC: Media3's iTunSMPB handling as it is |
-| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM, with the delay and padding the Format declares dropped by Media3's trimming rules (`DirectTrim`), as the sink drops them |
+| PCM capture | debug build only (`src/debug`, `DebugTools`): a TeeAudioProcessor for 16-bit PCM, the sink's input for high-resolution PCM, with the delay and padding the Format declares dropped by Media3's trimming rules (`DirectTrim`), as the sink drops them. `dropouts` is always empty: the capture is taken before the AudioTrack, where an underrun takes nothing out |
 
 Known limits:
 - Bit-perfect output: Android 10-13 resample in the system mixer. Asking the mixer for the track's format on a USB DAC
@@ -140,6 +140,11 @@ do.
    - While a capture runs, the end of the queue leaves the engine running. `stopPcmCapture` waits (at most 1 s) for
      two more tap buffers so the tail is written, stops the engine, removes the tap and returns the `PcmCapture`.
    - Only into the app's temporary folder; any other path is refused.
+   - Dropouts (`PcmCapture.dropouts`): a render notify on the output unit compares each cycle's sample time with the
+     end of the one before. A break is an overload that skipped a cycle (the simulator logs `IOWorkLoop: skipping
+     cycle due to overload`); the player's timeline moves on through it, so the tap holds silence where that stretch
+     should be. Placed in the file by host time. The unit's running state is watched, so a stop and start (a
+     reconnect for another format) is not a break.
    - A second debug hook, `debugEngine(action)` (iOS only): `configurationChange` stops the engine under the node
      as a route or hardware-format change does, then posts the configuration change once the node's completions
      have reached the main thread; `stopOnly` stops it with no notification; `earlyCompletion` delivers the current

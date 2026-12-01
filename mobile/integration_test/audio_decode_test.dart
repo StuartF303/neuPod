@@ -26,6 +26,10 @@
 //    codec's delay and padding trimmed), the RMS within `rms_tolerance_db`,
 //    and the alignment window: best lag 0 and a correlation of at least
 //    `min_correlation`.
+//
+// A play during which the output dropped out (an audio overload, see
+// EngineDriver.undisturbed) is not measured: the fixture is played again,
+// up to three times. A play without a dropout is checked as above.
 
 import 'dart:io';
 import 'dart:math';
@@ -81,10 +85,13 @@ void main() {
   Future<_Decoded> decode(String name) async {
     final uri = await fixtures.uri(name);
     final q = 'dec-${name.replaceAll('.', '-')}';
-    final cap = await driver.playToEnd(q, [
-      EngineItem(id: '$q:0', uri: uri),
-      EngineItem(id: '$q:1', uri: uri),
-    ]);
+    final cap = await driver.undisturbed(
+      name,
+      () => driver.playToEnd(q, [
+        EngineItem(id: '$q:0', uri: uri),
+        EngineItem(id: '$q:1', uri: uri),
+      ]),
+    );
     final m0 = cap.markOf('$q:0');
     final m1 = cap.markOf('$q:1');
     expect(

@@ -19,6 +19,10 @@
 //    least `min_correlation`, and lag 0 is the best of -16 .. +16.
 // The mismatched pair (44.1 kHz then 48 kHz, `gapless: false`) may have a
 // gap, but both tracks must play, in order, to their ends.
+//
+// A play during which the output dropped out (an audio overload, see
+// EngineDriver.undisturbed) is not measured: the pair is played again, up
+// to three times. A play without a dropout is checked as above.
 
 import 'dart:io';
 
@@ -71,10 +75,15 @@ void main() {
       final total = p['total_frames'] as int;
       final lossless = p['format'] == 'FLAC';
       final q = 'join-$name';
-      final cap = await driver.playToEnd(q, [
-        EngineItem(id: '$q:a', uri: await fixtures.uri(p['a'] as String)),
-        EngineItem(id: '$q:b', uri: await fixtures.uri(p['b'] as String)),
-      ]);
+      final a = await fixtures.uri(p['a'] as String);
+      final b = await fixtures.uri(p['b'] as String);
+      final cap = await driver.undisturbed(
+        name,
+        () => driver.playToEnd(q, [
+          EngineItem(id: '$q:a', uri: a),
+          EngineItem(id: '$q:b', uri: b),
+        ]),
+      );
       final wav = cap.wav;
       final markA = cap.markOf('$q:a');
       final markB = cap.markOf('$q:b');

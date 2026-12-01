@@ -12,6 +12,10 @@ import 'wav.dart';
 
 const defaultTimeout = Duration(seconds: 30);
 
+/// How many times a measured play is set up when the output dropped out
+/// ([PcmCapture.dropouts]) while it played.
+const maxAttempts = 3;
+
 /// Every event about [queueId] from creation on, in order.
 class EventLog {
   EventLog(NeupodAudio audio, this.queueId) {
@@ -159,6 +163,43 @@ extension PlayCaptured on EngineDriver {
       timeout: timeout,
     );
   });
+}
+
+extension Undisturbed on EngineDriver {
+  /// Runs [attempt] (which plays the case with capture on and returns the
+  /// capture) until a capture has no dropout, and returns that one; at most
+  /// [maxAttempts] times.
+  ///
+  /// A dropout is an audio overload: the system's output thread skipped a
+  /// render cycle and that stretch of the entry was never rendered
+  /// ([PcmCapture.dropouts], iOS; a loaded CI simulator logs "IOWorkLoop:
+  /// skipping cycle due to overload"). Such a capture is not the engine's
+  /// whole output, so it is not measured: the case is set up again. A
+  /// capture with no dropout is returned for the caller's checks, which
+  /// fail the test as they would on the first attempt. Every attempt with
+  /// a dropout is printed (`DROPOUT`), and if all of them had one the test
+  /// fails.
+  Future<CapturedPcm> undisturbed(
+    String what,
+    Future<CapturedPcm> Function() attempt,
+  ) async {
+    final seen = <String>[];
+    for (var i = 1; i <= maxAttempts; i++) {
+      final cap = await attempt();
+      if (cap.info.dropouts.isEmpty) return cap;
+      final line =
+          'attempt $i of $maxAttempts: the output dropped out at capture '
+          'frame(s) ${cap.info.dropouts}';
+      // ignore: avoid_print
+      print('DROPOUT $what: $line; setting the case up again');
+      seen.add(line);
+      await reset();
+    }
+    throw StateError(
+      '$what: the output dropped out in every attempt, nothing measured: '
+      '${seen.join('; ')}',
+    );
+  }
 }
 
 class CapturedPcm {

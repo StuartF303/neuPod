@@ -25,6 +25,13 @@
   /// timelineStart, which falls in one recorded buffer. So a gapless join's
   /// mark is exact.
   ///
+  /// Dropouts. An audio overload (the IO thread skipping a render cycle,
+  /// common on a loaded simulator) loses a stretch of the entry: the tap
+  /// then holds silence where it should have been, with the file's length
+  /// and the marks unchanged. [OutputBreaks] sees each one as a break in the
+  /// output unit's sample time; the capture reports where they fell
+  /// (`dropouts`), placed in the file by host time.
+  ///
   /// The tap block never calls the engine or the node: AVAudioEngine.stop()
   /// waits for a running tap block while holding the engine's lock, and
   /// `playerTime(forNodeTime:)` takes that lock (a deadlock, seen on the
@@ -44,8 +51,8 @@
       let frame: Int64
       /// File frames per node frame (1 unless converted).
       let ratio: Double
-      /// CAPDIAG (temporary): the render's host time.
-      var hostTime: UInt64 = 0
+      /// Host time of its render (0 if not valid), to place a dropout.
+      let hostTime: UInt64
     }
 
     /// CAPDIAG (temporary): node-to-player offsets sampled on the main thread.
@@ -70,7 +77,7 @@
       for i in 1..<max(written.count, 1) where written[i].epoch == written[i - 1].epoch {
         let expected = written[i - 1].nodeTime + written[i - 1].nodeFrames
         if written[i].nodeTime != expected {
-          let hostGap = Double(written[i].hostTime &- written[i - 1].hostTime) / 24_000_000
+          let hostGap = Self.seconds(written[i].hostTime &- written[i - 1].hostTime)
           gaps.append(
             "file \(written[i].frame): node \(written[i].nodeTime - expected) frames "
               + "(host step \(String(format: "%.4f", hostGap)) s for \(written[i - 1].nodeFrames) frames)")
@@ -79,10 +86,48 @@
       NSLog(
         "NEUPOD_CAPDIAG %@: %d buffers, %d node gaps: %@", (path as NSString).lastPathComponent,
         written.count, gaps.count, gaps.prefix(20).joined(separator: "; "))
+      if let first = written.first, let last = written.last {
+        NSLog(
+          "NEUPOD_CAPDIAG %@: tap node %lld..%lld, file 0..%lld", (path as NSString).lastPathComponent,
+          first.nodeTime, last.nodeTime + last.nodeFrames, frames)
+      }
+      NSLog("NEUPOD_CAPDIAG %@: zero runs %@", (path as NSString).lastPathComponent, zeroRuns())
       let changes = offsetSamples.map { "e\($0.epoch)@\($0.nodeTime):\($0.offset)" }
       NSLog(
         "NEUPOD_CAPDIAG %@: offsets %@", (path as NSString).lastPathComponent,
         changes.prefix(40).joined(separator: " "))
+    }
+
+    /// CAPDIAG2 (temporary): interior runs of >= 32 exact-zero frames, with the node time of each.
+    private func zeroRuns() -> String {
+      guard let format, let data = FileManager.default.contents(atPath: path), data.count > 44 else { return "?" }
+      let ch = Int(format.channelCount)
+      let n = (data.count - 44) / (4 * ch)
+      var runs: [String] = []
+      data.withUnsafeBytes { raw in
+        let f = raw.baseAddress!.advanced(by: 44).assumingMemoryBound(to: Float32.self)
+        func silent(_ i: Int) -> Bool { (0..<ch).allSatisfy { f[i * ch + $0] == 0 } }
+        var first = 0
+        while first < n, silent(first) { first += 1 }
+        var last = n - 1
+        while last > first, silent(last) { last -= 1 }
+        var i = first
+        while i <= last {
+          if silent(i) {
+            var j = i
+            while j <= last, silent(j) { j += 1 }
+            if j - i >= 32 {
+              let w = written.last(where: { $0.frame <= Int64(i) })
+              let node = w.map { $0.nodeTime + AVAudioFramePosition(Int64(i) - $0.frame) } ?? -1
+              runs.append("file \(i) x\(j - i) (node \(node))")
+            }
+            i = j
+          } else {
+            i += 1
+          }
+        }
+      }
+      return runs.isEmpty ? "none" : runs.joined(separator: "; ")
     }
 
     // All below under [lock].
@@ -98,6 +143,8 @@
     private var buffers = 0
     private var finished = false
     private weak var node: AVAudioPlayerNode?
+    /// The output unit's render cycles, for dropouts. Main thread.
+    private var output: OutputBreaks?
 
     /// Creates the file at [path] (replacing any) and taps [node].
     /// [currentId] is the entry playing now, marked at frame 0.
@@ -124,6 +171,7 @@
       maxFrames = maxDurationMs > 0 && rate > 0 ? maxDurationMs * Int64(rate) / 1000 : nil
       initialMark = currentId.map { PcmCaptureMark(itemId: $0, frame: 0) }
       install(on: node)
+      output = OutputBreaks(unit: node.engine?.outputNode.audioUnit)
       // CAPDIAG (temporary)
       let timer = DispatchSource.makeTimerSource(queue: .main)
       timer.schedule(deadline: .now(), repeating: .milliseconds(10))
@@ -212,6 +260,9 @@
       }
       sampler?.cancel()
       sampler = nil
+      let diag = output?.diag ?? "no output unit"  // CAPDIAG (temporary)
+      let seen = output?.stop()
+      output = nil
       if let node {
         noteOffset(node: node)
         node.removeTap(onBus: 0)
@@ -219,6 +270,16 @@
       lock.lock()
       defer { lock.unlock() }
       finished = true
+      let dropouts = (seen?.breaks ?? []).map { frame(atHost: $0.before) }
+      // CAPDIAG (temporary)
+      NSLog(
+        "NEUPOD_CAPDIAG %@: output %@; %d breaks: %@", (path as NSString).lastPathComponent, diag,
+        seen?.count ?? 0,
+        (seen?.breaks ?? []).map {
+          String(
+            format: "skip %.0f frames, host step %.4f s, file ~%lld", $0.frames,
+            Self.seconds($0.after &- $0.before), frame(atHost: $0.before))
+        }.joined(separator: "; "))
       logTiming()
       let rate = format?.sampleRate ?? 0
       let channels = Int(format?.channelCount ?? 0)
@@ -228,8 +289,28 @@
       try? handle.close()
       return PcmCapture(
         path: path, sampleRate: Int64(rate), channelCount: Int64(channels), bitsPerSample: 32,
-        isFloat: true, frameCount: frames, marks: marks())
+        isFloat: true, frameCount: frames, marks: marks(), dropouts: dropouts)
     }
+
+    /// The file frame rendered at host time [host]: the frame of the last
+    /// buffer rendered at or before it, plus the time since. Under [lock].
+    private func frame(atHost host: UInt64) -> Int64 {
+      guard let rate = format?.sampleRate,
+        let w = written.last(where: { $0.hostTime != 0 && $0.hostTime <= host })
+      else { return 0 }
+      return min(frames, w.frame + Int64(Self.seconds(host &- w.hostTime) * rate))
+    }
+
+    /// Host time ticks in seconds.
+    private static func seconds(_ ticks: UInt64) -> Double {
+      Double(ticks) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+    }
+
+    private static let timebase: mach_timebase_info_data_t = {
+      var info = mach_timebase_info_data_t()
+      mach_timebase_info(&info)
+      return info
+    }()
 
     /// Each registered segment at the file frame where its first sample
     /// went, in file order. Under [lock].
@@ -261,7 +342,7 @@
     }
 
     private func append(
-      _ buffer: AVAudioPCMBuffer, nodeTime: AVAudioFramePosition?, hostTime: UInt64 = 0
+      _ buffer: AVAudioPCMBuffer, nodeTime: AVAudioFramePosition?, hostTime: UInt64
     ) {
       lock.lock()
       defer { lock.unlock() }
@@ -369,6 +450,115 @@
       u32(dataBytes)
       return d
     }
+  }
+
+  /// Watches the output unit's render cycles for a dropout (PcmCapture.dropouts):
+  /// an audio overload, where the system's IO thread skips a render cycle
+  /// (the simulator logs "IOWorkLoop: skipping cycle due to overload"). The
+  /// output's sample time then moves on past the skipped cycle; so does the
+  /// player node's timeline, so that stretch of the entry is never rendered
+  /// and the tap's buffers hold silence in its place. Each render cycle's
+  /// timestamp is compared with the end of the one before; a break is a
+  /// dropout. An output stopped and started again (the engine reconnecting
+  /// for another format, or stopping at an error) is not one: the unit's
+  /// running state is watched, and the cycle after a start begins afresh.
+  ///
+  /// The render notify runs on the IO thread: it only writes into memory
+  /// allocated here, never locks or allocates. It is read once the notify
+  /// is removed ([stop]).
+  final class OutputBreaks: @unchecked Sendable {
+    struct Break {
+      /// Host time of the cycle before the break, and of the one after it.
+      var before: UInt64 = 0
+      var after: UInt64 = 0
+      /// Output frames skipped.
+      var frames: Double = 0
+    }
+
+    struct State {
+      var seen = false
+      var lastSample: Double = 0
+      var lastFrames: UInt32 = 0
+      var lastHost: UInt64 = 0
+      var count = 0
+      var breaks: UnsafeMutablePointer<Break>
+      /// CAPDIAG (temporary): cycles seen, and the first cycle's sample time.
+      var cycles = 0
+      var firstSample: Double = 0
+    }
+
+    /// Breaks kept (more are counted).
+    static let capacity = 64
+    private let unit: AudioUnit
+    private let state: UnsafeMutablePointer<State>
+    private let breaks: UnsafeMutablePointer<Break>
+
+    init?(unit: AudioUnit?) {
+      guard let unit else { return nil }
+      self.unit = unit
+      breaks = .allocate(capacity: Self.capacity)
+      breaks.initialize(repeating: Break(), count: Self.capacity)
+      state = .allocate(capacity: 1)
+      state.initialize(to: State(breaks: breaks))
+      AudioUnitAddPropertyListener(
+        unit, kAudioOutputUnitProperty_IsRunning, outputRunningChanged, UnsafeMutableRawPointer(state))
+      AudioUnitAddRenderNotify(unit, outputRendered, UnsafeMutableRawPointer(state))
+    }
+
+    deinit {
+      state.deinitialize(count: 1)
+      state.deallocate()
+      breaks.deinitialize(count: Self.capacity)
+      breaks.deallocate()
+    }
+
+    /// Stops watching; the breaks seen (at most [capacity]) and how many
+    /// there were in all.
+    func stop() -> (breaks: [Break], count: Int) {
+      AudioUnitRemoveRenderNotify(unit, outputRendered, UnsafeMutableRawPointer(state))
+      AudioUnitRemovePropertyListenerWithUserData(
+        unit, kAudioOutputUnitProperty_IsRunning, outputRunningChanged, UnsafeMutableRawPointer(state))
+      let count = state.pointee.count
+      return ((0..<min(count, Self.capacity)).map { breaks[$0] }, count)
+    }
+
+    /// CAPDIAG (temporary).
+    var diag: String {
+      let s = state.pointee
+      return "\(s.cycles) cycles from \(Int(s.firstSample)) to \(Int(s.lastSample)), last \(s.lastFrames) frames"
+    }
+  }
+
+  /// The output unit rendered a cycle (IO thread): see [OutputBreaks].
+  private let outputRendered: AURenderCallback = { refCon, flags, timeStamp, _, frames, _ in
+    guard flags.pointee.contains(.unitRenderAction_PostRender) else { return noErr }
+    let s = refCon.assumingMemoryBound(to: OutputBreaks.State.self)
+    let t = timeStamp.pointee
+    guard t.mFlags.contains(.sampleTimeValid) else { return noErr }
+    if s.pointee.seen {
+      let expected = s.pointee.lastSample + Double(s.pointee.lastFrames)
+      if t.mSampleTime != expected {
+        if s.pointee.count < OutputBreaks.capacity {
+          s.pointee.breaks[s.pointee.count] = OutputBreaks.Break(
+            before: s.pointee.lastHost, after: t.mHostTime, frames: t.mSampleTime - expected)
+        }
+        s.pointee.count += 1
+      }
+    } else if s.pointee.cycles == 0 {
+      s.pointee.firstSample = t.mSampleTime
+    }
+    s.pointee.seen = true
+    s.pointee.cycles += 1
+    s.pointee.lastSample = t.mSampleTime
+    s.pointee.lastFrames = frames
+    s.pointee.lastHost = t.mHostTime
+    return noErr
+  }
+
+  /// The output unit started or stopped: the next cycle begins afresh (the
+  /// unit renders no cycle while stopped, so this does not race the notify).
+  private let outputRunningChanged: AudioUnitPropertyListenerProc = { refCon, _, _, _, _ in
+    refCon.assumingMemoryBound(to: OutputBreaks.State.self).pointee.seen = false
   }
 
   extension AudioEngine {

@@ -206,6 +206,9 @@ object PcmRecorder {
             isFloat = encoding == C.ENCODING_PCM_FLOAT,
             frameCount = frames,
             marks = starts.zip(entries) { frame, id -> PcmCaptureMark(itemId = id, frame = frame) },
+            // The capture is taken before the AudioTrack, so an output underrun (the AudioTrack
+            // starved) never takes frames out of it: there is no dropout to report here.
+            dropouts = emptyList(),
         )
     }
 
