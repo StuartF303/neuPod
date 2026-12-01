@@ -62,7 +62,7 @@ Android: `flutter build apk --profile` (or `--release`) and `adb install -r`. Fi
   test` or a build (CI now prefetches it with retries, #192). Maven Central sometimes answers 429. Retry; nothing is
   wrong with the code.
 - **iOS CI.** The `ios` job is 60 minutes; slow macOS runners take 17 minutes to build. Read step times before raising
-  a timeout. Macro runner capacity can cancel the job ("not acquired"): rerun with `gh run rerun <id> --failed`.
+  a timeout. macOS runner capacity can cancel the job ("not acquired"): rerun with `gh run rerun <id> --failed`.
 - **Local iOS integration tests.** A failing test makes `xcodebuild` copy gigabytes of simulator logs into the
   `.xcresult`. Pass `-collect-test-diagnostics never` locally.
 - **Load.** Keep about 3 heavy engineers at once and watch disk.
