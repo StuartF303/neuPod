@@ -427,18 +427,38 @@ void main() {
       return e;
     }
 
+    /// Polls the position until it passes [ms]: the output really plays
+    /// (and renders) again; returns the first read.
+    Future<int> playsPast(int ms) async {
+      final first = (await audio.getState()).positionMs;
+      final deadline = DateTime.now().add(_timeout);
+      var now = first;
+      while (now <= ms && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        now = (await audio.getState()).positionMs;
+      }
+      expect(now, greaterThan(ms), reason: 'never played past $ms ms');
+      return first;
+    }
+
     await send('play', true);
     // Played a little first, so the pause has a position to hold.
-    final deadline = DateTime.now().add(_timeout);
-    while ((await audio.getState()).positionMs < 200 &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await playsPast(200);
     final paused = await send('pause', false);
     expect(paused.positionMs, greaterThan(0));
     await send('togglePlayPause', true);
+    // A pause sent at once after a resume held a position 22 ms behind the
+    // first one (CI: paused at 213 ms, again at 191 ms): before the
+    // output's first render the node's time seems to read one IO buffer
+    // back. So the second pause comes once the position has moved on.
+    final first = await playsPast(paused.positionMs);
+    // ignore: avoid_print
+    print(
+      'IOS resumed: first read $first ms, paused at '
+      '${paused.positionMs} ms',
+    );
     final again = await send('togglePlayPause', false);
-    expect(again.positionMs, greaterThanOrEqualTo(paused.positionMs));
+    expect(again.positionMs, greaterThan(paused.positionMs));
     expect(again.positionMs, lessThan(6000));
   });
 

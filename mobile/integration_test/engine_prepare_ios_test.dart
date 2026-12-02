@@ -247,7 +247,7 @@ void main() {
   });
 
   group('a prepare overtaken by a command is dropped', () {
-    // a (0.4 s), b (3 s; 1.5 s for gapless off), c (0.4 s, or the 1 s Opus
+    // a (0.4 s), b (3 s; 2 s for gapless off), c (0.4 s, or the 1 s Opus
     // fixture); the join into b prepares c off main and holds it back
     // 800 ms. Right after the join, one command; then the outcome is checked
     // and c must play only as the command says.
@@ -422,10 +422,10 @@ void main() {
         late EngineEvent end;
         final cap = await driver.undisturbed(q, () async {
           final cap = await driver.capture(q, () async {
-            // A 1.5 s b: the held prepare is back 0.8 s in (and dropped as
+            // A 2 s b: the held prepare is back 0.8 s in (and dropped as
             // "changed": no follower is wanted), and the play an overload
-            // can disturb is 1.5 s shorter (4.4 s with the Opus c).
-            atJoin = await toTheJoin(q, b: 1.5);
+            // can disturb is 1 s shorter (4.4 s with the Opus c).
+            atJoin = await toTheJoin(q, b: 2.0);
             await audio.setGapless(false);
             end = await driver.reaches(
               q,
