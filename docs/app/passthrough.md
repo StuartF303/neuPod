@@ -99,10 +99,14 @@ attributes (section 2).
 
 No resampling, EQ, volume scaling, dither or effect is applied by app code on either platform.
 
-One in-app gain is left, on Android: Media3's duck multiplier (0.2) when focus is lost with
-`AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`. On API 26 and later, with `willPauseWhenDucked` false, the platform usually
-ducks in its own mixer instead. It is only during a duck (a navigation prompt, a notification sound); the interruptions
-work (phase 4) checks it.
+One in-app gain is left, on Android: Media3's duck multiplier, 0.2 (`VOLUME_MULTIPLIER_DUCK`,
+[AudioFocusManager at 1.11.1][m3-focus] line 129), applied as the track's volume only while Media3's focus listener has
+been told `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`. Media3 asks for focus with `willPauseWhenDucked` false for music, so on
+API 26 and later (minSdk is 29) the system tells it that only when the duck comes from this app's own uid; another
+app's duck (a navigation prompt, a notification sound) the system applies in its own mixer, a 0.2 volume shaper on the
+track, and does not tell the app (AOSP `FocusRequester.handleFocusLoss` and `PlaybackActivityMonitor.DUCK_VSHAPE`,
+android-10.0.0_r47). No other code in the app requests audio focus, so in real use a duck comes from another uid and the system applies it.
+`playback_android_engine_test.dart` checks the in-app case (0.2, playing on).
 
 ## 2. What each platform allows
 
@@ -272,6 +276,7 @@ All read on 2026-12-01. Apple's pages render with JavaScript; their text was rea
 [m3-sink]: https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/DefaultAudioSink.java
 [m3-mcar]: https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/MediaCodecAudioRenderer.java
 [m3-output]: https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/AudioTrackAudioOutputProvider.java
+[m3-focus]: https://github.com/androidx/media/blob/1.11.1/libraries/common/src/main/java/androidx/media3/common/audio/AudioFocusManager.java
 [sony-ldac]: https://www.sony.co.jp/en/Products/LDAC/
 
 - [Apple Music lossless][apple-lossless], [Accessory Design Guidelines][apple-adg], [QA1631][apple-qa1631] and the
