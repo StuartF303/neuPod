@@ -141,6 +141,17 @@ void main() {
       if (m.itemId == id) m.frame,
   ];
 
+  /// The first of [frames] frames of [cap] from [b] that differs from the
+  /// same frame from [a] (by over 1e-6), or -1.
+  int firstOff(CapturedPcm cap, int a, int b, int frames) {
+    final s = cap.wav.samples;
+    final ch = cap.wav.channels;
+    for (var i = 0; i < frames * ch; i++) {
+      if ((s[a * ch + i] - s[b * ch + i]).abs() > 1e-6) return i ~/ ch;
+    }
+    return -1;
+  }
+
   /// Largest sample difference between [frames] frames of [cap] from [a]
   /// and from [b].
   double maxDiff(CapturedPcm cap, int a, int b, int frames) {
@@ -228,8 +239,13 @@ void main() {
           );
           await Future<void>.delayed(const Duration(milliseconds: 500));
           s = await stats();
-          await audio.clear();
         });
+        // Cleared once the capture has stopped, with round 3 still
+        // playing: clear() stops the node, then the engine, and a render
+        // cycle between the two would put silence at the end of round 3
+        // in the file: the likely cause of one CI failure (0.4996 off round
+        // 1, no dropout). If it comes back, the reason names the frame.
+        await audio.clear();
         return (c, s);
       });
       expect(seen.scheduled, greaterThanOrEqualTo(1), reason: '$seen');
@@ -241,7 +257,13 @@ void main() {
       expect(maxDiff(cap, m[0], m[1], length), lessThanOrEqualTo(1e-6));
       final third = min(length, cap.wav.frames - m[2]);
       expect(third, greaterThanOrEqualTo(12000), reason: 'captured of round 3');
-      expect(maxDiff(cap, m[0], m[2], third), lessThanOrEqualTo(1e-6));
+      expect(
+        maxDiff(cap, m[0], m[2], third),
+        lessThanOrEqualTo(1e-6),
+        reason:
+            'round 3 is round 1; first frame off: '
+            '${firstOff(cap, m[0], m[2], third)} of $third captured',
+      );
       await noOggFeedsLeft(q);
     });
   });
