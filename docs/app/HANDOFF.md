@@ -12,12 +12,11 @@ _Last updated 2026-12-02, closing phase 4. The project record is [PROGRESS.md](P
 ## State of main
 
 - **Phases 0 to 3 built; gates 1 and 2 closed.** The phase 3 device check is deferred by the owner (2026-11-30).
-- **Phase 4 (playback): build work done, #183 to #209.** Ticked: gapless, shuffle and repeat, seek and skip-back, the
-  route icon, resume, every format decodes, no processing and passthrough (simulator and emulator, `passthrough.md`).
+- **Phase 4 (playback): build work done, #183 to #211.** Ticked: gapless, shuffle and repeat, seek and skip-back, the
+  route icon, resume, every format decodes, no processing and passthrough (simulator and emulator, `passthrough.md`),
+  interruptions and transport buttons (Android #209, iOS #210, pinned as they behave today).
   PROGRESS.md has the PR numbers; its 2026-12-02 Note has what the last round fixed and found.
 - **Open in phase 4:**
-  - Interruptions and transport buttons: Android pinned as it behaves today (#209); iOS in an open PR by another
-    engineer (TODO-IOS-PR). Tick both items when it merges.
   - Waiting for the owner's device check (list below).
   - Blocked on owner questions: Play Next, Add to Queue, reorder, clear (the rest of the queue item).
 - **Phase 5 (screens) has not started.** Start it once the queue questions are answered, or start screens that do not
@@ -61,6 +60,10 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 - A debug comment in `PlaybackService.kt` about `Mp3GaplessExtractor` is slightly stale since #203.
 - `DirectTrim` keeps one transient copy per lossy hi-res buffer (garbage, not retained; #207).
 - An Ogg file without an end-of-stream flag and with trailing junk plays untrimmed.
+- iOS pauses on every interruption "began", including the stale one iOS sends when a suspended app wakes
+  (`wasSuspended` is not checked): it marks the session inactive even if nothing was playing (#210).
+- iOS: right after a resume, before the first render, the reported position reads about 22 ms behind the pause point
+  (CI: 213 then 191 ms). Harmless today; the remote-commands test waits for the position to move on (#210).
 - iOS damaged ALAC: damage after the first 8 packets is not caught at open (decision 0016).
 
 ## How the team worked this phase
