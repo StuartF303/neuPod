@@ -69,7 +69,9 @@ test-without-building`, one at a time, with no retry. To see which files a shard
 
 A shard fails when it has no files, and when a file passes no Dart test. XCTest sees one test per file, so the script
 counts the Dart tests from the flutter test reporter's lines in the app's output (`(setUpAll)` and `(tearDownAll)` are
-not counted) and writes a table per shard (file, passed, skipped, minutes) to the job's summary.
+not counted) and writes a table per shard (file, result, passed, skipped, minutes) to the job's summary. A file
+whose build or xcodebuild run fails still gets its row (`build failed` or `failed`, with the exit code) before the
+shard stops.
 
 Timing, from the runs before the split: a file takes 1.4 to 3.0 min, and a shard's first file 4.9 to 6.0 min because it
 pays the first native build. One job running everything took 30.4 min for 13 files (run 46601981618) and 41.2 min for
