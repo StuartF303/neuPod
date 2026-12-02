@@ -1,0 +1,2449 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Replacement logic board and firmware for the iPod Classic 6G">
+      
+      
+      
+        <link rel="canonical" href="https://stuartf303.github.io/neuPod/app/passthrough/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Sample-rate passthrough and no processing: what each platform allows - neuPod</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#sample-rate-passthrough-and-no-processing-what-each-platform-allows" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="neuPod" class="md-header__button md-logo" aria-label="neuPod" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            neuPod
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Sample-rate passthrough and no processing: what each platform allows
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/StuartF303/neuPod" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    StuartF303/neuPod
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="neuPod" class="md-nav__button md-logo" aria-label="neuPod" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    neuPod
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/StuartF303/neuPod" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    StuartF303/neuPod
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../constitution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Constitution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../requirements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Requirements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Firmware
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Firmware
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime (RTOS, tasks, boot)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../audio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audio (I2S, tones, WAV)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../bluetooth/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bluetooth (BTstack, settings store)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wifi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wi-Fi (lwIP, clock, secrets)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ui-input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wheel input widgets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Touch input (600x450 boards)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../y2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Innioasis Y2 platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../esp32s3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ESP32-S3 platform (dev board)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Hardware
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wiring-phase1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Phase 1 wiring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../click-wheel-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Click-wheel protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../display-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display bring-up tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    microSD storage and tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rp2350-amoled241/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Waveshare RP2350 AMOLED dev board
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../i2c-peripherals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I2C peripherals (fuel gauge, haptics)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../bench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bench practice and test order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../teardown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Donor teardown (photos, findings)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture decision records
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0001-rp2350-phase1-platform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 RP2350 as Phase 1 platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-display-st7789-spi-phase1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 ST7789 SPI display
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-audio-quality-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 Audio quality policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0004-donor-ipod-classic-6g/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Donor iPod Classic 6G
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0005-firmware-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Firmware architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0006-storage-microsd-sdio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Storage microSD SDIO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0007-bluetooth-audio-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Bluetooth audio path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0008-card-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Card format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0009-rtos-freertos-smp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 RTOS FreeRTOS (amended)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0010-ui-lvgl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 UI toolkit LVGL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0011-bare-metal-audio-core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0011 Bare-metal audio core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0012-audio-codec-final-board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0012 Final-board audio codec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0013-bluetooth-ram-psram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0013 BT stage 2 RAM and PSRAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0014-ota-ab-partitions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0014 OTA A/B partitions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0015-clock-plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0015 Clock plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0016-gapless-playback-and-play-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0016 Gapless playback and the play queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0017-music-library-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0017 Music library index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0018-ui-resolution-profiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0018 UI resolution profiles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0019-bluetooth-audio-sink-boundary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0019 Bluetooth audio boundary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0020-hold/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0020 Hold
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0021-power-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0021 Power and sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0022-one-player-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0022 One player UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0023-headphone-jack-reuse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0023 Headphone jack reuse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#in-one-paragraph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In one paragraph
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-no-processing-in-the-app-the-audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. No processing in the app: the audit
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. No processing in the app: the audit">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ios-iosneupod_audiosourcesneupod_audio" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        iOS (ios/neupod_audio/Sources/neupod_audio/)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#android-androidsrcmainkotlinnetstuartfraserneupodneupod_audio" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Android (android/src/main/kotlin/net/stuartfraser/neupod/neupod_audio/)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#findings-from-the-audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Findings from the audit
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-what-each-platform-allows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. What each platform allows
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. What each platform allows">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ios" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        iOS
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#android" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Android
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-measured-what-the-engines-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Measured: what the engines report
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Measured: what the engines report">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ios-simulator-iphone-17e-ios-272-xcode-272-2026-12-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        iOS simulator (iPhone 17e, iOS 27.2, Xcode 27.2), 2026-12-01
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#android-emulator-neupod_api36-api-36-arm64-2026-12-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Android emulator (neupod_api36: API 36, arm64), 2026-12-01
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-device-checks-phase-4-device-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Device checks (phase 4 device check)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sources
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="sample-rate-passthrough-and-no-processing-what-each-platform-allows">Sample-rate passthrough and no processing: what each platform allows<a class="headerlink" href="#sample-rate-passthrough-and-no-processing-what-each-platform-allows" title="Permanent link">&para;</a></h1>
+<p>Status: measured on the simulator and the emulator, 2026-12-01 · Owner: Audio engineer · PROGRESS.md phase 4,
+"No resampling or processing in the app; sample-rate passthrough". Builds on <a href="../decisions/0001-audio-engine/">0001</a>
+(its passthrough risks and spike checks 5 and 6), <a href="../decisions/0014-playback-contract/">0014</a> (<code>EngineOutput</code>) and
+<a href="../decisions/0016-android-alac-flac/">0016</a> (float output on Android).</p>
+<p>The spec (README, Playback): "No resampling or processing in the app. Where the platform lets the app pass the file's
+sample rate through to an external DAC, do so and say what was achieved in the format line; do not claim bit-perfect
+output that has not been measured." Owner decision 8: passthrough is "best effort and reported, never claimed".
+Constitution V: "Audio is decoded once, and resampled only when the output requires it."</p>
+<p>This note makes no new choice. It records what the app does, what each platform does after it, and what the engines
+report, and it lists the device checks still to run.</p>
+<h2 id="in-one-paragraph">In one paragraph<a class="headerlink" href="#in-one-paragraph" title="Permanent link">&para;</a></h2>
+<p>The app decodes each file once, at the file's own rate, and hands the platform the decoded samples with no
+resampling, no EQ, no volume scaling, no dither and no effects. On <strong>Android</strong> the engine opens its <code>AudioTrack</code> at the
+file's rate (measured on the emulator for 44.1, 48, 96 and 192 kHz) and as 32-bit float (16-bit FLAC included, which
+float holds exactly), so no bit is cut. <strong>16-bit integer PCM (16-bit WAV, 16-bit ALAC) was not measured</strong>; by Media3's
+code it goes as 16-bit integer. The system mixer then converts to the output's rate and format (48 kHz and 16-bit on
+the emulator; the Pixel 7's speaker outputs are configured for 48 kHz in an idle policy dump, unconfirmed until device
+check a1) unless a USB DAC is set up for it on Android 14 and later, which the app does not do yet. On <strong>iOS</strong> the engine asks
+for the file's rate as a hint; the hardware decides, and iOS's own output path converts to whatever rate the hardware
+runs at. Neither platform lets an app pass a file through untouched over Bluetooth or AirPlay. The Now Playing format
+line shows the file's format (<code>FLAC 24/96</code>), not what the output achieved; the achieved rate is in <code>EngineOutput</code> but
+not on screen yet (see Findings).</p>
+<h2 id="1-no-processing-in-the-app-the-audit">1. No processing in the app: the audit<a class="headerlink" href="#1-no-processing-in-the-app-the-audit" title="Permanent link">&para;</a></h2>
+<p>Read on 2026-12-01 at <code>main</code> 64bb87f; line numbers checked again after merging <code>main</code> at ba4c736 (#196, #202). Paths
+are under <code>mobile/packages/neupod_audio/</code>.</p>
+<h3 id="ios-iosneupod_audiosourcesneupod_audio">iOS (<code>ios/neupod_audio/Sources/neupod_audio/</code>)<a class="headerlink" href="#ios-iosneupod_audiosourcesneupod_audio" title="Permanent link">&para;</a></h3>
+<p>The signal path is one <code>AVAudioPlayerNode</code> into <code>AVAudioEngine</code>'s main mixer, then the engine's output node.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Where</th>
+<th>What happens to the samples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decode, system formats</td>
+<td><code>TrackSource.swift:73</code> (<code>processingFormat</code>), <code>:100-110</code> (<code>scheduleSegment</code>)</td>
+<td><code>AVAudioFile</code> decodes FLAC, ALAC, MP3, AAC and WAV to its processing format: 32-bit float, non-interleaved, <strong>at the file's rate and channel count</strong>. Integer to float is exact for 16- and 24-bit samples. No rate change.</td>
+</tr>
+<tr>
+<td>Decode, Ogg</td>
+<td><code>OggTrackSource.swift:53-54</code></td>
+<td>The bundled Xiph decoders produce float at the stream's rate (Vorbis: the file's rate; Opus: 48 kHz, which is Opus's own decode rate, not a resample).</td>
+</tr>
+<tr>
+<td>Node to mixer</td>
+<td><code>AudioEngine.swift:1089-1094</code> (<code>connect</code>)</td>
+<td>The node is connected to <code>mainMixerNode</code> <strong>in the file's processing format</strong>. The node's volume and pan are never set (defaults); nothing else is attached (<code>engine.attach(node)</code> only, <code>:172</code> and <code>:1288</code>): no EQ, time-pitch, varispeed or reverb unit.</td>
+</tr>
+<tr>
+<td>Mixer to output</td>
+<td>implicit (AVAudioEngine)</td>
+<td>The mixer's output follows the output node's (hardware) format: Apple: "By default, the mixer's output format (sample rate and channel count) tracks the format of the output node" (<a href="https://developer.apple.com/documentation/avfaudio/avaudioengine/mainmixernode">mainMixerNode</a>). The mixer "accepts input at any sample rate and efficiently combines sample rate conversions" (<a href="https://developer.apple.com/documentation/avfaudio/avaudiomixernode">AVAudioMixerNode</a>). So <strong>when the file's rate differs from the hardware's, the conversion happens here</strong>, in Apple's mixer, because the hardware did not take the rate asked for. The mixer's <code>outputVolume</code> is never set by the app.</td>
+</tr>
+<tr>
+<td>Rate hint</td>
+<td><code>AudioEngine.swift:1098-1101</code></td>
+<td><code>setPreferredSampleRate(file rate)</code> on every format change. A hint: "the actual … sample rate may be different once the AVAudioSession has been activated" (<a href="https://developer.apple.com/library/archive/qa/qa1631/_index.html">QA1631</a>).</td>
+</tr>
+<tr>
+<td>Session</td>
+<td><code>AudioEngine.swift:1144-1152</code></td>
+<td>Category <code>.playback</code>, mode <code>.default</code>, policy <code>.longFormAudio</code>. No preferred IO format, no <code>setPreferredOutputNumberOfChannels</code>.</td>
+</tr>
+<tr>
+<td>Debug only</td>
+<td><code>PcmCapture.swift</code> (whole file <code>#if DEBUG</code>), <code>AudioEngine.swift:368-374</code> (<code>ioBuffer:</code> debug action)</td>
+<td>The capture is a tap that copies what the node renders; it does not alter the path. Compiled out of release builds.</td>
+</tr>
+<tr>
+<td>What is reported</td>
+<td><code>RouteMonitor.swift:18-29</code></td>
+<td><code>EngineOutput.sampleRate</code> = <code>AVAudioSession.sampleRate</code> while the session is active (the hardware's rate, not the request). <code>bitDepth</code> is always null: iOS does not expose the output's depth.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why the conversion is outside the app's control.</strong> On iOS an app cannot open the hardware at a rate of its choosing;
+it can only ask. When the answer differs, something must convert, and in AVAudioEngine that is the mixer (or, with no
+mixer, the output unit's own converter). Removing the mixer would not avoid the conversion, only move it. The app's
+part is to ask for the file's rate every time the rate changes, which it does.</p>
+<p><strong>Not app processing, but worth knowing.</strong> Session mode <code>.default</code> leaves the system its usual output processing.
+Apple's <code>.measurement</code> mode is for apps "that need to minimize the amount of system-supplied signal processing to input
+and output signals" and may be used with <code>.playback</code> (<a href="https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement">measurement</a>). What it changes on a phone's
+speaker or a DAC is not documented; it is a device-check candidate (below), not a change to make blind. Spatial Audio,
+Headphone Accommodations and similar are the user's system settings, applied after the app.</p>
+<h3 id="android-androidsrcmainkotlinnetstuartfraserneupodneupod_audio">Android (<code>android/src/main/kotlin/net/stuartfraser/neupod/neupod_audio/</code>)<a class="headerlink" href="#android-androidsrcmainkotlinnetstuartfraserneupodneupod_audio" title="Permanent link">&para;</a></h3>
+<p>The path is Media3 ExoPlayer: extractor, decoder renderer, <code>DefaultAudioSink</code>, one <code>AudioTrack</code>, then the system mixer
+(AudioFlinger).</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Where</th>
+<th>What happens to the samples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Extract</td>
+<td><code>NeupodExtractorsFactory.kt</code> (#196)</td>
+<td>Ogg and MP3 extractors wrapped so lossy tracks start and end where the file declares (the codec's priming and padding are dropped, for gapless). Whole samples are trimmed at the ends; none are changed.</td>
+</tr>
+<tr>
+<td>Decode</td>
+<td><code>NeupodRenderersFactory.kt:28-52</code>, <code>AlacAudioRenderer.kt</code>, <code>AlacDecoder.kt</code></td>
+<td>ALAC through Apple's decoder (integer PCM at the file's rate and depth); everything else through the platform's MediaCodec decoders. With float output on, Media3 asks MediaCodec for float (<code>KEY_PCM_ENCODING</code>) on API 24+ (<a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/MediaCodecAudioRenderer.java">MediaCodecAudioRenderer at 1.11.1</a>); float holds 16- and 24-bit samples exactly.</td>
+</tr>
+<tr>
+<td>Audio sink</td>
+<td><code>NeupodRenderersFactory.kt:61-68</code></td>
+<td><code>DefaultAudioSink</code> with <code>setEnableFloatOutput(true)</code>. For high-resolution input (24/32-bit integer or float, which is everything MediaCodec decodes here, measured below) Media3 then skips its whole processing chain and adds only the to-float conversion: "Audio processing (for example, speed adjustment) will not be available when float output is in use" (<a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/DefaultAudioSink.java">DefaultAudioSink at 1.11.1</a>). For 16-bit integer input (16-bit WAV, and 16-bit ALAC from Apple's decoder) the chain stays, but at speed 1.0 and pitch 1.0 Sonic is inactive (<code>SonicAudioProcessor.isActive()</code> is false when speed, pitch and rates are unchanged) and silence skipping is off (never enabled).</td>
+</tr>
+<tr>
+<td>Speed and volume</td>
+<td><code>PlaybackService.kt:45-61</code>, <code>PlaybackService.kt:130-147</code>, <code>NeupodPlayer.kt:296-302</code></td>
+<td>No call to <code>setPlaybackParameters</code>, <code>setPlaybackSpeed</code>, <code>setVolume</code> or <code>setSkipSilenceEnabled</code> in release code; the engine's overrides of the first three (and <code>mute</code>, <code>unmute</code>) are no-ops (<code>NeupodPlayer.kt:310-318</code>). The Dart API has no such call (<code>pigeon/messages.dart</code>). Other apps' controllers cannot ask either: <code>NeupodPlayer</code> never offers speed and pitch, the player's volume or the device-volume set and adjust commands, and the session's <code>onConnectAsync</code> takes them from every controller (<code>NO_PROCESSING_COMMANDS</code>, decision 0014). Offload is never requested; Media3 uses offload only for encoded (non-PCM) output anyway (<a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/AudioTrackAudioOutputProvider.java">AudioTrackAudioOutputProvider at 1.11.1</a>).</td>
+</tr>
+<tr>
+<td>Audio attributes</td>
+<td><code>PlaybackService.kt:47-56</code></td>
+<td><code>USAGE_MEDIA</code>, <code>CONTENT_TYPE_MUSIC</code>, focus handled. No <code>setPreferredDevice</code>, no <code>setPreferredMixerAttributes</code> (deferred, decision 0001 check 5; <code>RouteMonitor.kt:34-38</code>).</td>
+</tr>
+<tr>
+<td>Debug only</td>
+<td><code>src/debug/.../DebugTools.kt:32-35</code></td>
+<td>The capture's <code>TeeAudioProcessor</code> "passes the PCM through unchanged". The release build's sink is <code>builder.build()</code> with nothing added (<code>src/release/.../DebugTools.kt:23</code>).</td>
+</tr>
+<tr>
+<td>Volume</td>
+<td><code>neupod_device</code> plugin, <code>NeupodDevicePlugin.kt:95-116</code></td>
+<td>The wheel steps <code>STREAM_MUSIC</code>, the system volume. The scaling is the mixer's (owner decision 10), as for every app.</td>
+</tr>
+<tr>
+<td>What is reported</td>
+<td><code>RouteMonitor.kt:105-114</code></td>
+<td><code>EngineOutput.sampleRate</code> and <code>bitDepth</code> are the <code>AudioTrack</code>'s, from Media3's <code>onAudioTrackInitialized</code>: what the app hands the platform, <strong>not</strong> what the mixer or the DAC runs at.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why the conversion is outside the app.</strong> Every <code>AudioTrack</code> on a mixed output goes through AudioFlinger's mixer,
+which resamples each track to the output stream's rate and applies the system volume. AOSP: a file "encoded at 44.1
+kHz … needs to be played back on an Android device supporting 48 kHz audio internally. In that case, a resampler would
+be used" (<a href="https://source.android.com/docs/core/audio/src">Sample rate conversion</a>); the AudioMixer is "responsible for combining multiple tracks and applying
+attenuation (volume) and effects" (<a href="https://source.android.com/docs/core/audio/terminology">terminology</a>). The only way round it for PCM is the API 34 USB mixer
+attributes (section 2).</p>
+<h3 id="findings-from-the-audit">Findings from the audit<a class="headerlink" href="#findings-from-the-audit" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>The format line does not say what was achieved.</strong> The spec asks the format line to "say what was achieved";
+   <code>now_playing_format.dart:46-52</code> shows the stream's own format on purpose ("not what the output is doing"), and
+   <code>EngineOutput.sampleRate</code> is shown nowhere. What to show (for example <code>FLAC 24/96 → 48</code>) is a UI question for the
+   owner, and on Android the reported rate is the <code>AudioTrack</code>'s, not the mixer's, so a line built from it today
+   would claim passthrough that did not happen (see section 3).</li>
+<li><strong>When iOS is asked for the rate.</strong> <code>connect</code> asks for the file's rate after connecting the node
+   (<code>AudioEngine.swift:1093</code> then <code>:1101</code>). On the <strong>first track</strong> that is before the session is activated: the load
+   connects (<code>:725</code>), then <code>startRendering</code> activates the session (<code>:732</code>, <code>:1123</code>). On a <strong>later track with another
+   rate</strong> the session is already active, so the request reaches a running session; if the hardware changes rate, the
+   engine's configuration-change handling reloads from the current frame, as for any route change. The current Apple
+   page allows the request before or after activation (<a href="https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferredsamplerate(_:)">setPreferredSampleRate</a>); the archived QA1631
+   prefers it while the session is inactive. The later-track case is the one to watch on the device with a DAC (check
+   i3 below); nothing to change blind.</li>
+</ol>
+<p>No resampling, EQ, volume scaling, dither or effect is applied by app code on either platform.</p>
+<p>One in-app gain is left, on Android: Media3's duck multiplier, 0.2 (<code>VOLUME_MULTIPLIER_DUCK</code>,
+<a href="https://github.com/androidx/media/blob/1.11.1/libraries/common/src/main/java/androidx/media3/common/audio/AudioFocusManager.java">AudioFocusManager at 1.11.1</a> line 129), applied as the track's volume only while Media3's focus listener has
+been told <code>AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK</code>. Media3 asks for focus with <code>willPauseWhenDucked</code> false for music, so on
+API 26 and later (minSdk is 29) the system tells it that only when the duck comes from this app's own uid; another
+app's duck (a navigation prompt, a notification sound) the system applies in its own mixer, a 0.2 volume shaper on the
+track, and does not tell the app (AOSP <code>FocusRequester.handleFocusLoss</code> and <code>PlaybackActivityMonitor.DUCK_VSHAPE</code>,
+android-10.0.0_r47). No other code in the app requests audio focus, so in real use a duck comes from another uid and the system applies it.
+<code>playback_android_engine_test.dart</code> checks the in-app case (0.2, playing on).</p>
+<h2 id="2-what-each-platform-allows">2. What each platform allows<a class="headerlink" href="#2-what-each-platform-allows" title="Permanent link">&para;</a></h2>
+<h3 id="ios">iOS<a class="headerlink" href="#ios" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>What reaches the output</th>
+<th>Who converts</th>
+<th>Sources</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Built-in speaker and receiver</td>
+<td>The hardware's rate. Apple documents only that the iPhone 6S speaker "only support[s] a sample rate of 48kHz"; later models are not documented. Apple's lossless article says the iPhone needs "an external digital-to-analog converter to listen to songs at sample rates higher than 48 kHz".</td>
+<td>AVAudioEngine's mixer, to the hardware rate.</td>
+<td><a href="https://developer.apple.com/library/archive/qa/qa1631/_index.html">QA1631</a>, <a href="https://support.apple.com/en-us/118295">Apple Music lossless</a></td>
+</tr>
+<tr>
+<td>Wired: USB-C (iPhone 15 and later) or Lightning adapter, USB DAC</td>
+<td>The session may follow the preferred rate if the DAC supports it; not documented. iOS supports USB Audio Class 2.0 devices (Apple's accessory guidelines require UAC 2.0 or 4.0 for USB-C headsets). The Apple USB-C to 3.5 mm adapter's maximum rate is not documented by Apple.</td>
+<td>iOS, only if the DAC refuses the rate.</td>
+<td><a href="https://developer.apple.com/documentation/avfaudio/avaudiosession/port/usbaudio">AVAudioSession.Port.usbAudio</a>, <a href="https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf">Accessory Design Guidelines</a></td>
+</tr>
+<tr>
+<td>AirPlay 2</td>
+<td>Not documented by Apple.</td>
+<td>iOS.</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Bluetooth</td>
+<td>Always re-encoded: "Bluetooth connections aren't lossless." Codecs: SBC (up to 48 kHz), AAC-LC, AAC-ELD.</td>
+<td>iOS and the codec.</td>
+<td><a href="https://support.apple.com/en-us/118295">Apple Music lossless</a>, <a href="https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf">Accessory Design Guidelines</a> §52</td>
+</tr>
+</tbody>
+</table>
+<p>The only lever an app has is <code>setPreferredSampleRate</code>, a request whose result is read back from <code>sampleRate</code>
+(<a href="https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferredsamplerate(_:)">setPreferredSampleRate</a>, <a href="https://developer.apple.com/documentation/avfaudio/avaudiosession/preferredsamplerate">preferredSampleRate</a>). The app uses it. There is no iOS API
+for bit-perfect output and none for the output's bit depth.</p>
+<h3 id="android">Android<a class="headerlink" href="#android" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Route and version</th>
+<th>What reaches the output</th>
+<th>Who converts</th>
+<th>Sources</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Any mixed output, API 29 to 33</td>
+<td>The mixer's rate, usually 48 kHz, after the system volume.</td>
+<td>AudioFlinger's resampler (OEM-customisable).</td>
+<td><a href="https://source.android.com/docs/core/audio/src">Sample rate conversion</a>, <a href="https://source.android.com/docs/core/audio/terminology">terminology</a></td>
+</tr>
+<tr>
+<td>Speaker, wired jack, USB, API 34+ without mixer attributes</td>
+<td>As above.</td>
+<td>AudioFlinger.</td>
+<td>as above</td>
+</tr>
+<tr>
+<td>USB DAC, API 34+, with <code>setPreferredMixerAttributes</code> (default behaviour)</td>
+<td>The mixer runs at the format the app sets (for example 96 kHz, 24-bit), so a track at that format is not resampled; the system volume and other apps' sounds still mix. Only USB devices ("Only USB devices are allowed to set preferred mixer attributes", AOSP); "mandatory for Android 14" except bit-perfect (AOSP). From the <code>setPreferredMixerAttributes</code> javadoc: "only <code>AudioAttributes.USAGE_MEDIA</code> is supported"; "The ownership of preferred mixer attributes is recognized by uid"; "Requires <code>Manifest.permission.MODIFY_AUDIO_SETTINGS</code>".</td>
+<td>Nobody, if the track's format matches.</td>
+<td><a href="https://developer.android.com/reference/android/media/AudioManager">AudioManager</a> (<code>setPreferredMixerAttributes</code>), <a href="https://source.android.com/docs/core/audio/preferred-mixer-attr">preferred mixer attributes</a></td>
+</tr>
+<tr>
+<td>USB DAC, API 34+, <code>MIXER_BEHAVIOR_BIT_PERFECT</code></td>
+<td>"No audio mixing, volume adjustment, or audio processed effect is applied to the playback" (<a href="https://developer.android.com/media/platform/improve-audio-playback">improve audio playback</a>). "The hardware controls the volume as the framework doesn't provide any software volume control", and the attribute is <strong>optional</strong> for vendors (AIDL HAL with <code>AUDIO_OUTPUT_FLAG_BIT_PERFECT</code>) (<a href="https://source.android.com/docs/core/audio/preferred-mixer-attr">preferred mixer attributes</a>).</td>
+<td>Nobody.</td>
+<td><a href="https://developer.android.com/reference/android/media/AudioMixerAttributes">AudioMixerAttributes</a>, <a href="https://developer.android.com/media/platform/improve-audio-playback">improve audio playback</a>, <a href="https://source.android.com/docs/core/audio/preferred-mixer-attr">preferred mixer attributes</a></td>
+</tr>
+<tr>
+<td>Direct playback (API 33 <code>getDirectPlaybackSupport</code>)</td>
+<td>"Not altered by the framework … not be resampled, volume scaled, downmixed or mixed". Media3's sink never asks for it for PCM.</td>
+<td>—</td>
+<td><a href="https://developer.android.com/reference/android/media/AudioManager">AudioManager</a>, <a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/AudioTrackAudioOutputProvider.java">AudioTrackAudioOutputProvider</a></td>
+</tr>
+<tr>
+<td>Bluetooth A2DP</td>
+<td>Always re-encoded: "the device routes all audio through the selected encoder" (SBC, AAC, aptX, aptX HD, LDAC; LDAC up to 990 kbps, still lossy).</td>
+<td>The codec.</td>
+<td><a href="https://source.android.com/docs/core/connect/bluetooth/services">Bluetooth services</a>, <a href="https://www.sony.co.jp/en/Products/LDAC/">Sony LDAC</a></td>
+</tr>
+<tr>
+<td>Bluetooth LE Audio (API 33+)</td>
+<td>LC3, lossy.</td>
+<td>The codec.</td>
+<td><a href="https://developer.android.com/develop/connectivity/bluetooth/ble-audio/overview">LE Audio overview</a></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Pixel 7.</strong> Google documents nothing for the Pixel 7 (a press report has Google confirming bit-perfect USB audio for
+the Pixel 8 series, not the 7). Read from the owner's Pixel 7 (Android 17, API 37) on 2026-12-01 with <code>dumpsys
+media.audio_policy</code> and <code>dumpsys media.audio_flinger</code>. <strong>This was an idle dump, with nothing playing</strong>: it shows how
+the outputs are configured, not what happens to a track. Everything below is <strong>unconfirmed until device check a1</strong>
+(and a2 to a4 for USB):</p>
+<ul>
+<li>every speaker and primary output thread is configured at <strong>48 kHz</strong>, float or 16/32-bit at the HAL (all in
+  standby);</li>
+<li>the USB module has a <code>hifi_playback</code> mix port with <strong>dynamic</strong> formats, channels and rates for <code>USB Device Out</code> and
+  <code>USB Headset Out</code>, flags <code>AUDIO_OUTPUT_FLAG_NONE</code> (no <code>BIT_PERFECT</code> flag) and <code>mixerBehaviors: 0</code>. Our reading,
+  not confirmed: preferred mixer attributes at the DAC's own rates may be possible, bit-perfect does not appear to be
+  offered. Only a real DAC can confirm it (checks a2 and a4 below);</li>
+<li>A2DP offers SBC, AAC and Opus; LE Audio LC3. There is no LDAC or aptX listed in the policy's encoded formats.</li>
+</ul>
+<h2 id="3-measured-what-the-engines-report">3. Measured: what the engines report<a class="headerlink" href="#3-measured-what-the-engines-report" title="Permanent link">&para;</a></h2>
+<p><code>mobile/integration_test/output_rate_test.dart</code> plays each fixture alone (repeat one, so it keeps playing), waits two
+seconds, and reads <code>EngineEvent.format</code> and <code>EngineEvent.output</code>. It runs in both CI integration jobs. It checks what
+holds on any phone:</p>
+<ul>
+<li>the stream is reported at the file's own rate and depth;</li>
+<li>Android: the <code>AudioTrack</code> runs at the file's rate (nothing in the app resampled) and 24-bit goes as float (32), never
+  16;</li>
+<li>iOS: a sanity check only, a positive output rate and no depth. The rate is printed, not compared with the file's:
+  the hardware chooses it, and a 44.1 kHz file on a 48 kHz-only output rightly reports 48000.</li>
+</ul>
+<p>It prints one <code>OUTPUT_RATE</code> line per fixture. <strong>These are a simulator's and an emulator's numbers, not a phone's.</strong></p>
+<h3 id="ios-simulator-iphone-17e-ios-272-xcode-272-2026-12-01">iOS simulator (iPhone 17e, iOS 27.2, Xcode 27.2), 2026-12-01<a class="headerlink" href="#ios-simulator-iphone-17e-ios-272-xcode-272-2026-12-01" title="Permanent link">&para;</a></h3>
+<p>The Mac's output device ran at 48 kHz before and after the run (<code>system_profiler SPAudioDataType</code>). Only the first five
+columns were measured. The last is inferred from Apple's documentation and the Mac's rate: no conversion was observed,
+neither the Mac's to 48 kHz nor the 192 to 96 kHz step in AVAudioEngine's mixer.</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Stream reported</th>
+<th><code>EngineOutput</code> route</th>
+<th>Output rate reported</th>
+<th>Depth</th>
+<th>Likely who converts (inferred, not observed)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FLAC 44.1/16</td>
+<td><code>flac</code> 44100/16</td>
+<td><code>speaker</code> ("Speaker")</td>
+<td>44100</td>
+<td>null</td>
+<td>The simulator took the hint; the Mac converts 44.1 to 48 kHz after it.</td>
+</tr>
+<tr>
+<td>WAV 48/24</td>
+<td><code>pcm</code> 48000/24</td>
+<td><code>speaker</code></td>
+<td>48000</td>
+<td>null</td>
+<td>Nobody in the simulator.</td>
+</tr>
+<tr>
+<td>FLAC 96/24</td>
+<td><code>flac</code> 96000/24</td>
+<td><code>speaker</code></td>
+<td>96000</td>
+<td>null</td>
+<td>The simulator took the hint; the Mac converts to 48 kHz.</td>
+</tr>
+<tr>
+<td>FLAC 192/24</td>
+<td><code>flac</code> 192000/24</td>
+<td><code>speaker</code></td>
+<td><strong>96000</strong></td>
+<td>null</td>
+<td>The simulator's output stops at 96 kHz, so AVAudioEngine's mixer converts 192 to 96 kHz in the app's process; the Mac then converts to 48 kHz.</td>
+</tr>
+</tbody>
+</table>
+<p>So the hint is taken on the simulator up to 96 kHz, and the report follows what the session actually ran at (the 192
+kHz file shows 96000, not 192000). That is the behaviour wanted from the report. What a phone's speaker does is
+another matter: Apple says the iPhone's built-in output needs an external DAC above 48 kHz, so 48000 for every file
+is the likely answer on the iPhone 15 Pro (check i1).</p>
+<h3 id="android-emulator-neupod_api36-api-36-arm64-2026-12-01">Android emulator (<code>neupod_api36</code>: API 36, arm64), 2026-12-01<a class="headerlink" href="#android-emulator-neupod_api36-api-36-arm64-2026-12-01" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Stream reported</th>
+<th><code>EngineOutput</code> route</th>
+<th><code>AudioTrack</code> rate</th>
+<th><code>AudioTrack</code> depth</th>
+<th>Mixer thread (dumpsys)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FLAC 44.1/16</td>
+<td><code>audio/flac</code> 44100/16</td>
+<td><code>speaker</code> ("sdk_gphone64_arm64")</td>
+<td>44100</td>
+<td>32 (float)</td>
+<td>48000 Hz, 16-bit</td>
+</tr>
+<tr>
+<td>WAV 48/24</td>
+<td><code>audio/raw</code> 48000/24</td>
+<td><code>speaker</code></td>
+<td>48000</td>
+<td>32 (float)</td>
+<td>48000 Hz, 16-bit</td>
+</tr>
+<tr>
+<td>FLAC 96/24</td>
+<td><code>audio/flac</code> 96000/24</td>
+<td><code>speaker</code></td>
+<td>96000</td>
+<td>32 (float)</td>
+<td>48000 Hz, 16-bit</td>
+</tr>
+<tr>
+<td>FLAC 192/24</td>
+<td><code>audio/flac</code> 192000/24</td>
+<td><code>speaker</code></td>
+<td>192000</td>
+<td>32 (float)</td>
+<td>48000 Hz, 16-bit</td>
+</tr>
+</tbody>
+</table>
+<p><code>dumpsys media.audio_flinger</code>, sampled every second during the run: the app's tracks were format <code>0x5</code> (float) at
+44100, 48000, 96000 and 192000 Hz, on the speaker's mixer thread <code>AudioOut_D</code>, which ran at <strong>48000 Hz with a 16-bit
+HAL and processing format</strong>, track gain −33 dB (the emulator's media volume). So on the emulator the app hands over
+every file whole, and the system resamples it to 48 kHz, reduces it to 16 bits and scales it by the volume. The
+app's report (<code>AudioTrack</code> rate and depth) says what the app did, not what the listener gets: that is why it must
+not be shown as "achieved" without the mixer's side (Finding 1).</p>
+<p>Two things the run corrected: 16-bit FLAC reaches the <code>AudioTrack</code> as float, not 16-bit integer, because Media3 asks
+the MediaCodec decoder for float whatever the depth once float output is on (exact, nothing lost). 16-bit integer PCM
+(16-bit WAV, 16-bit ALAC) is not in this run; by Media3's code it stays 16-bit integer.</p>
+<p>CI runs the same file on the API 29 emulator (Android 10) and the iOS 26.5 simulator; their assertions are the ones
+above, and the printed numbers are in those jobs' logs only when a test fails.</p>
+<h2 id="4-device-checks-phase-4-device-check">4. Device checks (phase 4 device check)<a class="headerlink" href="#4-device-checks-phase-4-device-check" title="Permanent link">&para;</a></h2>
+<p>Owner's hands needed: the phones, a USB-C DAC if there is one, Bluetooth headphones. Each check records the
+<code>OUTPUT_RATE</code> lines with the date. The test plays short tones: keep the volume low.</p>
+<p>How to run the one file, from <code>mobile/</code>, with the route in place (<code>flutter devices</code> lists the ids):</p>
+<ul>
+<li><strong>iPhone:</strong> <code>flutter test integration_test/output_rate_test.dart -d &lt;iPhone id&gt;</code>. The <code>OUTPUT_RATE</code> lines print in
+  the terminal; if the run is made from Xcode instead (<code>ios/RunnerTests</code>), they are in Xcode's console.</li>
+<li><strong>Pixel 7:</strong> <code>flutter test integration_test/output_rate_test.dart -d &lt;Pixel serial&gt;</code>, or the instrumentation form CI
+  uses: <code>cd android &amp;&amp; ANDROID_SERIAL=&lt;serial&gt; ./gradlew app:connectedDebugAndroidTest
+  -Ptarget=$PWD/../integration_test/output_rate_test.dart</code> (run <code>flutter build apk --debug</code> once first if
+  <code>android/gradlew</code> is missing). Read the lines with <code>adb -s &lt;serial&gt; logcat -d -s flutter | grep OUTPUT_RATE</code>.</li>
+<li>On a phone, a failed check is not automatically a regression: a phone may refuse a rate the emulator takes (192
+  kHz has not been tried on the Pixel 7). Read the printed line first.</li>
+</ul>
+<p><strong>iPhone 15 Pro</strong></p>
+<ul>
+<li><strong>i1, speaker.</strong> Run the test with nothing plugged in. Expect route <code>speaker</code> and 48000 for every fixture (the
+  hardware rate, whatever was asked). Record it.</li>
+<li><strong>i2, wired USB-C DAC.</strong> Plug the DAC in, run the test. Record the rate per fixture: does the session follow 44.1,
+  48, 96 and 192 (passthrough), or stay at one rate? If the DAC shows its incoming rate (many do, on a light or a
+  display), record that too: it is the only check that does not trust iOS's own report. Also the Apple USB-C to 3.5 mm
+  adapter if available.</li>
+<li><strong>i3, rate change between tracks.</strong> With the DAC, play a 44.1 kHz album track then a 96 kHz one in one queue; check
+  the output follows and the second track starts cleanly (decision 0001's mixed-rate risk).</li>
+<li><strong>i4, Bluetooth.</strong> Pair headphones, run the test. Expect route <code>bluetooth</code> and one fixed rate for all fixtures.</li>
+<li><strong>i5, AirPlay</strong> (if a receiver is at hand). Expect route <code>wireless</code>; record the rate.</li>
+<li><strong>i6, measurement mode (trial only).</strong> Not in the app; a one-off build with mode <code>.measurement</code>, comparing the
+  speaker and the DAC by ear and by the reported rate. Only if the owner wants it.</li>
+</ul>
+<p><strong>Pixel 7</strong></p>
+<ul>
+<li><strong>a1, speaker.</strong> Run the test. Expect the <code>AudioTrack</code> at the file's rate (as on the emulator) while <code>adb shell
+  dumpsys media.audio_flinger</code> shows the speaker thread at 48000 Hz: the mixer resamples. Save the dump taken while a
+  192 kHz fixture plays.</li>
+<li><strong>a2, wired USB-C DAC, no mixer attributes.</strong> Run the test with the DAC. Expect the <code>AudioTrack</code> at the file's rate
+  and the USB output thread at the HAL's default rate (dumpsys).</li>
+<li><strong>a3, Bluetooth.</strong> Expect route <code>bluetooth</code>; the A2DP thread's rate in dumpsys; the codec in Settings, Developer
+  options, Bluetooth audio codec.</li>
+<li><strong>a4, USB mixer attributes (decision 0001 check 5). Blocked</strong> until a debug hook that calls
+  <code>getSupportedMixerAttributes</code> and <code>setPreferredMixerAttributes</code> exists in the engine; the app has no way to make
+  these calls today. Then, with the DAC: <code>AudioManager.getSupportedMixerAttributes(dac)</code>
+  — list every entry (format, rate, channels, behaviour). If an entry matches the file (for example float or 24-bit
+  at 96 kHz), set it with <code>setPreferredMixerAttributes</code>, play, and check in dumpsys that the USB thread runs at that
+  rate and the track is not resampled; check what happens to 16-bit files and to other apps' sounds; clear it with
+  <code>clearPreferredMixerAttributes</code> and check it is gone after the app closes. This is the trial decision 0001 deferred, and its results decide whether the engine sets mixer attributes on USB.</li>
+</ul>
+<h2 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h2>
+<p>All read on 2026-12-01. Apple's pages render with JavaScript; their text was read from the same pages' DocC data.</p>
+<ul>
+<li><a href="https://support.apple.com/en-us/118295">Apple Music lossless</a>, <a href="https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf">Accessory Design Guidelines</a>, <a href="https://developer.apple.com/library/archive/qa/qa1631/_index.html">QA1631</a> and the
+  AVFAudio pages above.</li>
+<li>AOSP: <a href="https://source.android.com/docs/core/audio/src">sample rate conversion</a>, <a href="https://source.android.com/docs/core/audio/terminology">terminology</a>, <a href="https://source.android.com/docs/core/audio/preferred-mixer-attr">preferred mixer attributes</a>,
+  <a href="https://source.android.com/docs/core/connect/bluetooth/services">Bluetooth services</a>. Android: <a href="https://developer.android.com/reference/android/media/AudioManager">AudioManager</a>, <a href="https://developer.android.com/reference/android/media/AudioMixerAttributes">AudioMixerAttributes</a>, <a href="https://developer.android.com/media/platform/improve-audio-playback">improve audio
+  playback</a>, <a href="https://developer.android.com/develop/connectivity/bluetooth/ble-audio/overview">LE Audio</a>. Media3 1.11.1 source: <a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/DefaultAudioSink.java">DefaultAudioSink</a>,
+  <a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/MediaCodecAudioRenderer.java">MediaCodecAudioRenderer</a>, <a href="https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/AudioTrackAudioOutputProvider.java">AudioTrackAudioOutputProvider</a>.</li>
+<li>Secondary, labelled as such: <a href="https://www.sony.co.jp/en/Products/LDAC/">Sony LDAC</a> (vendor); Android Authority on Pixel 8 bit-perfect USB audio,
+  <a href="https://www.androidauthority.com/pixel-8-lossless-audio-update-3376171">https://www.androidauthority.com/pixel-8-lossless-audio-update-3376171</a>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Documentation licensed CC BY 4.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
