@@ -75,6 +75,12 @@ void main() {
       EngineItem(id: '$q:o', uri: await fixtures.uri('opus_48k_st.opus')),
     ]);
     await audio.debugEngine('prepareStats');
+    // And XCTest's own start inside the app, which stands the main thread
+    // still for up to about 2 s, before any timed step (the holds and
+    // waits below are set against the track's own length), as
+    // alac_flac_test.dart does.
+    // ignore: avoid_print
+    print(await afterXcTestStarted(audio));
   });
   setUp(driver.reset);
   tearDownAll(driver.reset);
