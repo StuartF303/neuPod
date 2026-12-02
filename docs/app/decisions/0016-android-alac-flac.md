@@ -116,8 +116,8 @@ platform codec's float output is the source exactly on both, so no API-level gua
 - CI runs both after the Dart integration tests on the API 29 emulator, under a 5 minute `timeout`.
 - `mobile/integration_test/alac_flac_test.dart` (Android and iOS; on iOS through AVAudioFile): the three files play
   through the app's engine with the reported codec, rate, channels and depth, the duration their frames give, and end
-  on time; two ALAC tracks play back to back in 2 s; a damaged ALAC file reports an error (Android only, see "Not
-  verified").
+  on time; two ALAC tracks play back to back in 2 s; a damaged ALAC file reports an error (both platforms since the
+  iOS check below).
 - The test plays both ALAC fixtures (16-bit, then 24-bit) to their end, untimed, before the timed checks (2026-11-30,
   PRs #190 and the scan-complete follow-up). It is the
   first file of a CI run, on an iOS simulator just booted, where the first play stalled: 4.4 s from setQueue to
@@ -155,10 +155,38 @@ Recorded from the review of 2026-11-30; none of these has a fixture or test yet.
 
 **iOS, found while making the integration test run there** (CI's iOS 26.5 simulator, 2026-11-30): the scrambled
 `alac24_48k_st.m4a` plays to its end through AVAudioFile with no error (status `ended`, error null), where Android's
-decoder fails it. So on iOS a damaged ALAC file is not reported as the spec's unplayable file. Left to the iOS engine
-(a decode error from AVAudioFile, or a check of the converter's status, would be needed); the integration test skips
-that case on iOS until then. ALAC 16/44.1 and 24/48 and FLAC 24/192 report their own codec, rate, two channels and
-16/24 bits there, and play and end on time.
+decoder fails it. ALAC 16/44.1 and 24/48 and FLAC 24/192 report their own codec, rate, two channels and 16/24 bits
+there, and play and end on time.
+
+**iOS: the open-time ALAC check** (2026-12-01). Why AVAudioFile plays the damaged file: the system ALAC decoder
+(AudioConverter) gives 0 frames for a packet whose element header fails Apple's checks (the same checks
+`alac_dec.c` makes: the 12 unused header bits, `bytesShifted`, the partial frame's size, an unsupported element),
+but returns no error; AVAudioFile's reader then goes on to the next packet that decodes, which for scrambled bytes is
+full-scale noise, and the node pads the file's length with silence. Decoding each packet of the damaged 24-bit fixture
+alone with AudioConverter (macOS 27.2; not yet confirmed on the simulator beyond the test below): packets 0, 1, 2 and 4 give 0 frames, 3 and 5
+give 4096 frames of noise; through AVAudioFile, 8,192 of 24,000 frames, all noise. The 16-bit fixture scrambled the
+same way: only packet 3 of 11 gives 0 frames.
+
+So `AVAudioFileSource` (TrackSource.swift) runs `AlacCheck.verify` on every ALAC file it opens: the packet table must
+cover the file's length, the magic cookie must configure the decoder, and the first 8 packets (0.74 s at 44.1 kHz),
+each decoded alone, must give the frames the packet table says the packet holds (`kAudioFilePropertyPacketToFrame`
+for it and the next, so a short packet mid-file in a variable-frame table is fine); the file's last packet may give
+fewer, down to what the length leaves for it (an encoder's partial last frame), and a packet that gives 0 frames
+always fails. A file that fails throws as one AVAudioFile cannot open, so it is unplayable under decision 0014:
+reported with an error, or skipped when the queue reached it by itself. A file that passed is remembered by path,
+size and modification time (512 at most), so a seek or a reload does not check it again. Cost per open (macOS, warm):
+about 2 ms, most of it opening the file and the converter; 0.03 ms when remembered; the first ALAC open of a process
+adds the codec's load (about 7 ms), which AVAudioFile would pay at the first render anyway. At a gapless join of an
+entry of 1 s or more the open, check included, runs off the main thread (decision 0015). Valid 16-bit and 24-bit
+fixtures, a 240 s ALAC encoded by `afconvert`, and two iOS-only fixtures of three packets each
+(`mobile/integration_test/assets/alac_ios/`, made by `scripts/app/gen_alac_ios_fixtures.sh`: 32-bit stereo, and
+24-bit 5.1) pass natively; `engine_prepare_ios_test.dart` plays the two iOS-only ones to their end on the simulator
+(Android's decoder takes neither, so they are not in the shared set).
+
+Limits: damage after the first 8 packets is not seen at open, and plays as AVAudioFile plays it (noise or silence,
+no error), where Android fails the renderer at the first bad packet. A packet whose header passes but whose audio is
+noise is not seen by either platform's decoder. The test `a damaged ALAC file is reported, not played` now runs on
+both platforms unchanged.
 
 ## Alternatives considered
 

@@ -27,8 +27,13 @@ import XiphVorbis
 /// before the node reaches it. AVAudioPlayerNode reads a buffer's memory
 /// when it plays it, not when it is scheduled. Memory stays a few MB per
 /// track however long the track is.
-@MainActor
-final class OggTrackSource: TrackSource {
+///
+/// The decoding before the node is touched (the seek, the first chunks, the
+/// buffers) is [prepare], which the engine runs off the main thread for the
+/// entry that follows a gapless join; [schedule] then only hands the
+/// buffers to the node. Unchecked Sendable: used by one thread at a time
+/// ([TrackSource]).
+final class OggTrackSource: TrackSource, @unchecked Sendable {
   enum Codec: Sendable {
     case vorbis, opus
   }
@@ -67,10 +72,39 @@ final class OggTrackSource: TrackSource {
   /// system has): stop decoding for them now.
   func cancel() { feeds.cancelAll() }
 
+  #if DEBUG
+    /// Feeds alive now (debugEngine `liveOggFeeds`): a feed lives while its
+    /// source, its node buffers' callbacks or its queue work hold it.
+    fileprivate static let feedCount = SharedInt()
+    static var liveFeeds: Int { feedCount.value }
+  #endif
+
+  /// The feed [prepare] made, kept for the [schedule] of the same range.
+  private var prepared: OggFeed?
+
+  func prepare(from start: AVAudioFramePosition, frameCount: AVAudioFrameCount) {
+    prepared = makeFeed(from: start, frameCount: frameCount)
+  }
+
   func schedule(
     on node: AVAudioPlayerNode, from start: AVAudioFramePosition,
     frameCount: AVAudioFrameCount, completion: @escaping @Sendable () -> Void
   ) {
+    let feed: OggFeed
+    if let prepared, prepared.covers(start: start, frameCount: Int(frameCount)) {
+      feed = prepared
+    } else {
+      prepared?.cancel()
+      feed = makeFeed(from: start, frameCount: frameCount)
+    }
+    prepared = nil
+    feed.schedule(on: node, completion: completion)
+  }
+
+  /// A feed for the range, its first chunks decoded and its buffers made.
+  private func makeFeed(from start: AVAudioFramePosition, frameCount: AVAudioFrameCount)
+    -> OggFeed
+  {
     let decoder: OggDecoder
     if let opened {
       decoder = opened
@@ -84,7 +118,8 @@ final class OggTrackSource: TrackSource {
     let feed = OggFeed(
       decoder: decoder, format: processingFormat, start: start, frameCount: Int(frameCount))
     feeds.add(feed)
-    feed.schedule(on: node, completion: completion)
+    feed.prepare()
+    return feed
   }
 
   // MARK: - Choosing by content
@@ -117,8 +152,8 @@ final class OggTrackSource: TrackSource {
 /// 48 kHz (2.7 s at 192 kHz) of decoded audio ahead, 4 MB for stereo.
 private let chunkFrames = 32768
 private let ringSlots = 16
-/// Chunks decoded before schedule returns, so the start never waits on
-/// the background queue.
+/// Chunks decoded before any buffer is scheduled (OggFeed.prepare), so the
+/// start never waits on the background queue.
 private let chunksUpFront = 2
 
 /// The feeds of one source, cancelled together when the source goes.
@@ -179,17 +214,31 @@ private final class OggFeed: @unchecked Sendable {
     self.frameCount = frameCount
     chunks = (frameCount + chunkFrames - 1) / chunkFrames
     ring = Ring(channels: Int(format.channelCount))
+    #if DEBUG
+      OggTrackSource.feedCount.value += 1
+    #endif
   }
+
+  #if DEBUG
+    deinit { OggTrackSource.feedCount.value -= 1 }
+  #endif
 
   func cancel() { lock.withLock { cancelled = true } }
 
   private var isCancelled: Bool { lock.withLock { cancelled } }
 
-  func schedule(on node: AVAudioPlayerNode, completion: @escaping @Sendable () -> Void) {
-    guard chunks > 0 else {
-      DispatchQueue.main.async { completion() }
-      return
-    }
+  /// The buffers [prepare] made, one per chunk.
+  private var buffers: [AVAudioPCMBuffer] = []
+
+  func covers(start: Int64, frameCount: Int) -> Bool {
+    start == self.start && frameCount == self.frameCount
+  }
+
+  /// Seeks, decodes the first chunks (so the start never waits on the
+  /// background queue), sets the queue decoding the rest of the first ring,
+  /// and makes every chunk's buffer. On any thread, once, before [schedule].
+  func prepare() {
+    guard chunks > 0 else { return }
     decoder.seek(to: start)
     for k in 0..<min(chunksUpFront, chunks) { decode(k) }
     // The rest of the first ring, on the queue (queued before any
@@ -197,9 +246,19 @@ private final class OggFeed: @unchecked Sendable {
     queue.async { [self] in
       for k in chunksUpFront..<max(chunksUpFront, min(ringSlots, chunks)) { fill(k) }
     }
+    buffers = (0..<chunks).map(makeBuffer)
+  }
 
+  /// Hands the prepared buffers to [node], in order.
+  func schedule(on node: AVAudioPlayerNode, completion: @escaping @Sendable () -> Void) {
+    guard chunks > 0 else {
+      DispatchQueue.main.async { completion() }
+      return
+    }
+    let buffers = self.buffers
+    self.buffers = []
     for k in 0..<chunks {
-      let buffer = makeBuffer(k)
+      let buffer = buffers[k]
       if k == chunks - 1 {
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in completion() }
       } else {

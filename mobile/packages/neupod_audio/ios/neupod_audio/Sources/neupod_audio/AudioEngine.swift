@@ -19,8 +19,9 @@ import QuartzCore
 /// The phase 4 contract (decision 0014, the package README): repeat one
 /// and repeat all (with the next round handed over by Dart) are applied
 /// here, gaplessly where the formats allow; gapless off moves on with an
-/// ordinary stop and start; Next on the last entry with repeat off stops
-/// (idle, the queue kept); an entry the queue reached by itself that cannot
+/// ordinary stop and start; Next on the last entry with repeat off or one
+/// stops (idle, the queue kept, [stopReason] `nextAtEnd`; iOS has no plain
+/// Stop command); an entry the queue reached by itself that cannot
 /// be opened is skipped with the firmware's rule (`service()` in
 /// app/runtime/player.c); the output route and the achieved rate are
 /// reported (RouteMonitor.swift); debug builds can capture the node's PCM
@@ -128,6 +129,25 @@ final class AudioEngine {
     /// The node's sample time as [playback(of:)] reads it, pinned until the
     /// next flush (debugEngine `freezeNode`).
     private var pinnedSample: AVAudioFramePosition?
+
+    /// debugEngine `delayPrepare:<ms>`, until clear(): every join takes the
+    /// off-main path (short entries too), and the prepare queue sleeps this
+    /// long before handing the source back.
+    private var prepareDelayMs: Int?
+
+    /// debugEngine `prepareStats`.
+    private var prepareStats = PrepareStats()
+
+    struct PrepareStats {
+      var started = 0
+      var scheduled = 0
+      var dropped = 0
+      /// Why each was dropped: `stale` (a flush), `changed` (the queue or
+      /// mode wants something else, or it was already scheduled), `late`.
+      var reasons: [String] = []
+      /// Milliseconds from the last prepare's start to its return.
+      var lastMs: Int?
+    }
   #endif
 
   /// Rebuilt when the media services are reset (every AVAudioEngine object
@@ -173,7 +193,12 @@ final class AudioEngine {
   /// The current segment first, then the pre-scheduled next one, if any.
   private var scheduled: [Segment] = []
   private var timelineEnd: AVAudioFramePosition = 0
-  private var generation = 0
+  private var generation = 0 {
+    didSet { liveGeneration.value = generation }
+  }
+  /// [generation], readable on the prepare queue, so that work for a
+  /// schedule that has gone stops early ([scheduleNext] `offMain`).
+  private let liveGeneration = SharedInt()
   private var serials = 0
   /// Position reported while the node is not rendering (paused, loading).
   private var heldPositionMs: Int64 = 0
@@ -355,8 +380,29 @@ final class AudioEngine {
     /// - `ioBuffer:<seconds>`: asks the session for that IO buffer duration
     ///   (iOS uses about 93 ms when locked in the background) and reports
     ///   what it gave and what was preferred before.
+    /// - `delayPrepare:<ms>`: until clear(), every gapless join prepares
+    ///   its follower off the main thread (short entries too) and the
+    ///   prepare queue sleeps that long before handing the source back, so a
+    ///   test can act while the result is in flight.
+    /// - `prepareStats`: `offMain <n> scheduled <n> dropped <n> reasons
+    ///   [..] lastMs <n>` since the last call: off-main prepares started,
+    ///   scheduled on the node, and dropped (each drop's reason: stale,
+    ///   changed or late), and how long the last one took to come back;
+    ///   then zeroes them.
+    /// - `liveOggFeeds`: how many Ogg feeds (OggTrackSource.swift) exist.
     func debugEngine(_ action: String) throws -> String {
       switch action {
+      case let a where a.hasPrefix("delayPrepare:"):
+        guard let ms = Int(a.dropFirst("delayPrepare:".count)), ms >= 0 else { break }
+        prepareDelayMs = ms
+        return "off-main prepare forced, handed back after \(ms) ms"
+      case "prepareStats":
+        defer { prepareStats = PrepareStats() }
+        let s = prepareStats
+        return "offMain \(s.started) scheduled \(s.scheduled) dropped \(s.dropped) "
+          + "reasons [\(s.reasons.joined(separator: ","))] lastMs \(s.lastMs.map(String.init) ?? "-")"
+      case "liveOggFeeds":
+        return "\(OggTrackSource.liveFeeds)"
       case "configurationChange":
         engine.stop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [engine] in
@@ -485,6 +531,7 @@ final class AudioEngine {
       // next one. Here rather than in flush(): the fallback reload's own
       // flush comes just before the start the hook means to fail.
       failNextStarts = 0
+      prepareDelayMs = nil
     #endif
     clearPlayback(status: .idle)
   }
@@ -583,8 +630,9 @@ final class AudioEngine {
   }
 
   /// The firmware's `player_next` (pq_next): the next entry; on the last,
-  /// under repeat all the wrap, otherwise stop (idle, the queue and the
-  /// index kept, no error, the play intent dropped).
+  /// under repeat all the wrap, otherwise stop ([stopAtEnd]: idle, the
+  /// queue and the index kept, no error, the play intent dropped). The same
+  /// from every state, idle or ended included.
   func skipToNext() {
     settle()
     guard let index else { return }
@@ -769,10 +817,15 @@ final class AudioEngine {
   }
 
   private func open(_ item: EngineItem) throws -> TrackSource {
-    guard let url = URL(string: item.uri), url.isFileURL else {
+    try Self.openSource(uri: item.uri)
+  }
+
+  /// Opens the file at [uri] as a [TrackSource]; on any thread.
+  nonisolated private static func openSource(uri: String) throws -> TrackSource {
+    guard let url = URL(string: uri), url.isFileURL else {
       throw NSError(
         domain: "neupod_audio", code: 1,
-        userInfo: [NSLocalizedDescriptionKey: "Not a local file URL: \(item.uri)"])
+        userInfo: [NSLocalizedDescriptionKey: "Not a local file URL: \(uri)"])
     }
     // An iCloud file evicted since it was queued is never opened: opening it
     // would make iOS fetch it without a tap (owner decision 7). It fails as
@@ -825,14 +878,164 @@ final class AudioEngine {
   /// same one again under repeat one, or the next round's first under
   /// repeat all) when it can join gaplessly. Always a source of its own,
   /// even for a repeat: one source serves one schedule at a time.
-  private func scheduleNext() {
+  ///
+  /// [offMain] (a gapless join, which no command waits for), when the new
+  /// current entry is at least [offMainShortest] long: the source is opened
+  /// and prepared (Ogg's first chunks decoded, its buffers made) on
+  /// [prepareQueue], then scheduled back on the main actor, only if nothing
+  /// has changed meanwhile: the same generation (no flush), the same
+  /// current segment with nothing after it, and the same entry still
+  /// wanted. Otherwise it is dropped; whatever changed has scheduled (or
+  /// will schedule) what follows itself. It is also dropped when it comes
+  /// back with the current segment within [lateMargin] of its end: the node
+  /// may already have played out, and a follower scheduled then would start
+  /// after a gap. The end then finds nothing pre-scheduled and loads what
+  /// follows (an ordinary stop and start), whose flush drops anything still
+  /// in flight. Work for a schedule that has gone stops early: the queue
+  /// reads the generation ([liveGeneration]) before opening and before
+  /// preparing. Measured (decision 0015): up to 13.5 ms of the main thread
+  /// at a join before (an hour of Opus on an M-series Mac), several times
+  /// that on an older iPhone.
+  private func scheduleNext(offMain: Bool = false) {
     guard scheduled.count == 1, let wanted = wantedNext(), let connectedFormat,
       let item = items.first(where: { $0.id == wanted.id })
     else { return }
-    guard let source = try? open(item) else { return }  // reported when it becomes current
-    guard sameStream(source.processingFormat, connectedFormat) else { return }
-    schedule(id: item.id, kind: wanted.kind, source: source, from: 0)
+    let currentSegment = scheduled[0]
+    var forced = false
+    #if DEBUG
+      forced = prepareDelayMs != nil
+    #endif
+    let seconds =
+      Double(currentSegment.frameCount) / currentSegment.source.processingFormat.sampleRate
+    guard offMain, forced || seconds >= Self.offMainShortest else {
+      guard let source = try? open(item) else { return }  // reported when it becomes current
+      guard Self.sameStream(source.processingFormat, connectedFormat) else { return }
+      schedule(id: item.id, kind: wanted.kind, source: source, from: 0)
+      return
+    }
+    let generation = self.generation
+    let live = liveGeneration
+    let uri = item.uri
+    preparing = Preparing(serial: currentSegment.serial, id: wanted.id, kind: wanted.kind)
+    var delayMs = 0
+    #if DEBUG
+      delayMs = prepareDelayMs ?? 0
+      prepareStats.started += 1
+    #endif
+    let startedAt = CACurrentMediaTime()
+    prepareQueue.async { [weak self] in
+      // Failures are reported when the entry becomes current.
+      var source: TrackSource?
+      if live.value == generation {
+        source = try? Self.openSource(uri: uri)
+      }
+      if let source, live.value == generation,
+        Self.sameStream(source.processingFormat, connectedFormat)
+      {
+        source.prepare(from: 0, frameCount: AVAudioFrameCount(clamping: max(source.length, 0)))
+      }
+      if delayMs > 0 { Thread.sleep(forTimeInterval: Double(delayMs) / 1000) }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self?.prepared(
+            source, generation: generation, serial: currentSegment.serial, id: wanted.id,
+            kind: wanted.kind, startedAt: startedAt)
+        }
+      }
+    }
   }
+
+  /// The off-main prepare of [scheduleNext] is back: schedule its source if
+  /// nothing changed and the current segment is not about to end, else
+  /// drop it.
+  private func prepared(
+    _ source: TrackSource?, generation: Int, serial: Int, id: String, kind: Kind,
+    startedAt: CFTimeInterval
+  ) {
+    if preparing?.serial == serial { preparing = nil }
+    guard let source else {
+      // Not opened: unplayable (reported when it becomes current), or the
+      // queue saw the schedule had gone and stopped early.
+      #if DEBUG
+        if generation != self.generation {
+          prepareStats.dropped += 1
+          prepareStats.reasons.append("stale")
+        }
+      #endif
+      return
+    }
+    #if DEBUG
+      prepareStats.lastMs = Int((CACurrentMediaTime() - startedAt) * 1000)
+    #endif
+    var why: String?
+    if self.generation != generation {
+      why = "stale"
+    } else if scheduled.count != 1 || scheduled[0].serial != serial {
+      why = "changed"
+    } else if let now = wantedNext(), now.id == id, now.kind == kind, let format = connectedFormat,
+      Self.sameStream(source.processingFormat, format)
+    {
+      if nearEnd(scheduled[0]) { why = "late" }
+    } else {
+      why = "changed"
+    }
+    if let why {
+      source.cancel()
+      #if DEBUG
+        prepareStats.dropped += 1
+        prepareStats.reasons.append(why)
+      #endif
+      return
+    }
+    schedule(id: id, kind: kind, source: source, from: 0)
+    #if DEBUG
+      prepareStats.scheduled += 1
+    #endif
+  }
+
+  /// The node is rendering [segment] and is within [lateMargin] of its end
+  /// (or past it).
+  private func nearEnd(_ segment: Segment) -> Bool {
+    guard engine.isRunning, node.isPlaying, let renderTime = node.lastRenderTime,
+      let playerTime = node.playerTime(forNodeTime: renderTime)
+    else { return false }
+    let end = segment.timelineStart + AVAudioFramePosition(segment.frameCount)
+    let margin = AVAudioFramePosition(Self.lateMargin * segment.source.processingFormat.sampleRate)
+    return end - playerTime.sampleTime < margin
+  }
+
+  /// A current entry shorter than this prepares its follower on the main
+  /// thread, as before, so a short track (CI's 0.3 to 0.75 s fixtures, a
+  /// real short track) never risks its join on the queue's latency.
+  private static let offMainShortest: TimeInterval = 1.0
+
+  /// How close to the current segment's end an off-main result may come
+  /// back and still be scheduled: two render cycles of the largest IO
+  /// buffer iOS uses (93 ms), rounded.
+  private static let lateMargin: TimeInterval = 0.1
+
+  /// The off-main prepare in flight, if any: for the current segment
+  /// [serial], of entry [id] as [kind].
+  private struct Preparing {
+    let serial: Int
+    let id: String
+    let kind: Kind
+  }
+
+  private var preparing: Preparing?
+
+  /// An off-main prepare is in flight for what should follow now: a queue
+  /// change that wants the same need not open it again.
+  private var preparingWanted: Bool {
+    guard let preparing, scheduled.count == 1, scheduled[0].serial == preparing.serial,
+      let wanted = wantedNext()
+    else { return false }
+    return wanted.id == preparing.id && wanted.kind == preparing.kind
+  }
+
+  /// Where the source for the entry after a gapless join is opened and
+  /// prepared ([scheduleNext] `offMain`). Serial: one at a time, in order.
+  private let prepareQueue = DispatchQueue(label: "neupod_audio.prepare", qos: .userInitiated)
 
   /// The completion of the current segment ([serial]) reached the main
   /// actor. [rendered] is false only for an empty segment (a seek to the
@@ -1033,7 +1236,7 @@ final class AudioEngine {
     startCount += 1
     heldPositionMs = 0
     setAnchor(0)
-    scheduleNext()
+    scheduleNext(offMain: true)
   }
 
   /// Settles a gapless join the node has already made before a command acts,
@@ -1083,7 +1286,9 @@ final class AudioEngine {
     if let queued, queued.id != wanted?.id || queued.kind != wanted?.kind {
       load(index, positionMs: positionMs)
     } else {
-      if queued == nil { scheduleNext() }
+      // An off-main prepare already in flight for the same entry schedules
+      // it when it is back.
+      if queued == nil, !preparingWanted { scheduleNext() }
       notify()
     }
   }
@@ -1125,7 +1330,7 @@ final class AudioEngine {
   }
 
   private func connect(_ format: AVAudioFormat) {
-    if let connectedFormat, sameStream(connectedFormat, format) { return }
+    if let connectedFormat, Self.sameStream(connectedFormat, format) { return }
     engine.stop()
     engine.disconnectNodeOutput(node)
     engine.connect(node, to: engine.mainMixerNode, format: format)
@@ -1139,7 +1344,7 @@ final class AudioEngine {
     try? AVAudioSession.sharedInstance().setPreferredSampleRate(format.sampleRate)
   }
 
-  private func sameStream(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
+  nonisolated private static func sameStream(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
     a.sampleRate == b.sampleRate && a.channelCount == b.channelCount
       && a.commonFormat == b.commonFormat && a.isInterleaved == b.isInterleaved
   }
@@ -1341,4 +1546,15 @@ final class AudioEngine {
   }
 
   private func notify() { onChange?() }
+}
+
+/// An Int one thread writes and another reads ([AudioEngine.liveGeneration]).
+final class SharedInt: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored = 0
+
+  var value: Int {
+    get { lock.withLock { stored } }
+    set { lock.withLock { stored = newValue } }
+  }
 }

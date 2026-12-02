@@ -17,8 +17,12 @@ import AVFoundation
 /// when the system has stopped it, the engine calls [cancel], so a source
 /// that decodes ahead (OggTrackSource) stops at once rather than when it is
 /// released.
-@MainActor
-protocol TrackSource: AnyObject {
+///
+/// Threads: a source is opened, and may be [prepare]d, off the main thread
+/// (the engine's prepare queue, for the entry that follows a gapless join),
+/// then handed to the main actor, which alone uses it from then on: one
+/// thread at a time, never two.
+protocol TrackSource: AnyObject, Sendable {
   /// The PCM format the source schedules (the node is connected in it).
   /// Two tracks join gaplessly only when these match (sample rate,
   /// channels, layout).
@@ -29,6 +33,12 @@ protocol TrackSource: AnyObject {
 
   /// The file's own format, for the Now Playing format line.
   var format: EngineFormat { get }
+
+  /// Does the work [schedule] would do before touching the node (Ogg:
+  /// seeking, decoding the first chunks, making the buffers), for the same
+  /// range, so that the schedule that follows is quick. Called off the main
+  /// thread, before the source is handed over; optional.
+  func prepare(from start: AVAudioFramePosition, frameCount: AVAudioFrameCount)
 
   /// Schedules frames `start ..< start + frameCount` on [node], after
   /// anything already scheduled. [completion] runs (on any thread) once
@@ -42,8 +52,7 @@ protocol TrackSource: AnyObject {
   func cancel()
 }
 
-/// Opens the right [TrackSource] for a file.
-@MainActor
+/// Opens the right [TrackSource] for a file, on any thread.
 enum TrackSources {
   /// Opens [url], choosing the decoder by the file's content, not its
   /// name: an Ogg stream of Vorbis or Opus goes to the bundled decoders
@@ -61,13 +70,19 @@ enum TrackSources {
 
 /// The system decoders through AVAudioFile: FLAC, ALAC, MP3, AAC, WAV.
 /// AVAudioFile reads and converts on the engine's thread
-/// (`scheduleSegment`), so no buffers are held here.
-@MainActor
-final class AVAudioFileSource: TrackSource {
+/// (`scheduleSegment`), so no buffers are held here. Unchecked Sendable:
+/// used by one thread at a time ([TrackSource]).
+final class AVAudioFileSource: TrackSource, @unchecked Sendable {
   private let file: AVAudioFile
 
   init(url: URL) throws {
     file = try AVAudioFile(forReading: url)
+    // AVAudioFile opens an ALAC file with damaged packets and plays it
+    // (noise, then silence) without an error: decode its first packets
+    // (AlacCheck.swift).
+    if file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatAppleLossless {
+      try AlacCheck.verify(url, length: file.length)
+    }
   }
 
   var processingFormat: AVAudioFormat { file.processingFormat }
@@ -106,6 +121,9 @@ final class AVAudioFileSource: TrackSource {
       completionCallbackType: .dataPlayedBack
     ) { _ in completion() }
   }
+
+  /// AVAudioFile is read by the node itself: nothing to decode ahead.
+  func prepare(from start: AVAudioFramePosition, frameCount: AVAudioFrameCount) {}
 
   /// AVAudioFile is read by the node itself: nothing to stop.
   func cancel() {}
