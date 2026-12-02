@@ -36,7 +36,7 @@ import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
 import 'support/engine_driver.dart'
-    show underCapture, untilUndisturbed, watchingStalls;
+    show afterXcTestStarted, underCapture, untilUndisturbed, watchingStalls;
 
 const _timeout = Duration(seconds: 30);
 const _assets = 'integration_test/assets/audio';
@@ -127,6 +127,9 @@ void main() {
       );
     }
     await player.setQueue(const []);
+    // And XCTest's own start inside the app, which stands the main thread
+    // still for up to about 2 s, before anything is timed.
+    if (Platform.isIOS) debugPrint(await afterXcTestStarted(audio));
   });
 
   setUp(() => player.setQueue(const []));

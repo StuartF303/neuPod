@@ -237,6 +237,36 @@ Future<T> untilUndisturbed<T>(
 /// wall clock ([untilUndisturbed] `stallOf`).
 const maxStall = Duration(milliseconds: 500);
 
+/// iOS, under `xcodebuild test`: waits (at most 20 s) for XCTest to load its
+/// test bundle into the app, then for the main thread to run 1 s with no
+/// stall over 100 ms (at most 10 s more), and says what it saw. XCTest
+/// starts its session inside the app on the main thread some seconds after
+/// launch, usually during a file's warm-up but on CI once 6 s and once
+/// 8.6 s in, in the middle of the timed plays (`Test Suite 'All tests'
+/// started`), standing the main thread still for up to about 2 s. A timed
+/// test calls this in setUpAll so that it times the engine, not XCTest.
+Future<String> afterXcTestStarted(NeupodAudio audio) async {
+  final clock = Stopwatch()..start();
+  var state = await audio.debugEngine('xctest');
+  while (state == 'pending' && clock.elapsed < const Duration(seconds: 20)) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    state = await audio.debugEngine('xctest');
+  }
+  final loadedAt = clock.elapsedMilliseconds;
+  if (state == 'none') return 'not under XCTest';
+  final quietBy = clock.elapsed + const Duration(seconds: 10);
+  var stall = Duration.zero;
+  do {
+    (_, stall) = await watchingStalls(
+      () => Future<void>.delayed(const Duration(seconds: 1)),
+    );
+  } while (stall > const Duration(milliseconds: 100) &&
+      clock.elapsed < quietBy);
+  return 'XCTest bundle $state after $loadedAt ms; main thread quiet '
+      '(last stall ${stall.inMilliseconds} ms) after '
+      '${clock.elapsedMilliseconds} ms';
+}
+
 /// Runs [run] and returns its result with the longest time the Dart event
 /// loop went without running meanwhile (a 20 ms periodic timer's longest
 /// gap between ticks).

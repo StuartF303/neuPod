@@ -428,6 +428,12 @@ void main() {
     }
 
     await send('play', true);
+    // Played a little first, so the pause has a position to hold.
+    final deadline = DateTime.now().add(_timeout);
+    while ((await audio.getState()).positionMs < 200 &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     final paused = await send('pause', false);
     expect(paused.positionMs, greaterThan(0));
     await send('togglePlayPause', true);
