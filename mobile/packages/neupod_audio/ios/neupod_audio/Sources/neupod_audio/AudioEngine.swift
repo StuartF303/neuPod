@@ -138,6 +138,10 @@ final class AudioEngine {
     /// debugEngine `prepareStats`.
     private var prepareStats = PrepareStats()
 
+    /// When each off-main prepare in flight started (CACurrentMediaTime),
+    /// by the serial of the segment it follows, for `lastMs`.
+    private var prepareStartedAt: [Int: CFTimeInterval] = [:]
+
     struct PrepareStats {
       var started = 0
       var scheduled = 0
@@ -390,6 +394,16 @@ final class AudioEngine {
     ///   changed or late), and how long the last one took to come back;
     ///   then zeroes them.
     /// - `liveOggFeeds`: how many Ogg feeds (OggTrackSource.swift) exist.
+    /// - `interruptBegan`, `interruptEnded:<resume|noresume>`: post the
+    ///   session's interruption notification as the system does for a call
+    ///   or another app's audio (ended with or without `.shouldResume`).
+    ///   The system's own stop of the engine is not faked: what is tested is
+    ///   the engine's handling of the notification.
+    /// - `routeLost`: headphones unplugged, through the route-change
+    ///   handler (`.oldDeviceUnavailable`, the previous route holding
+    ///   headphones). AVAudioSessionRouteDescription has no public way to
+    ///   build one, so the handler is called with what the notification's
+    ///   observer would read from it; the current route is the real one.
     func debugEngine(_ action: String) throws -> String {
       switch action {
       case let a where a.hasPrefix("delayPrepare:"):
@@ -439,6 +453,30 @@ final class AudioEngine {
       case "failNextStart":
         failNextStarts += 1
         return "the next start of the output fails"
+      case "interruptBegan":
+        NotificationCenter.default.post(
+          name: AVAudioSession.interruptionNotification,
+          object: AVAudioSession.sharedInstance(),
+          userInfo: [
+            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue
+          ])
+        return "interruption began posted"
+      case "interruptEnded:resume", "interruptEnded:noresume":
+        let resume = action == "interruptEnded:resume"
+        let options: AVAudioSession.InterruptionOptions = resume ? .shouldResume : []
+        NotificationCenter.default.post(
+          name: AVAudioSession.interruptionNotification,
+          object: AVAudioSession.sharedInstance(),
+          userInfo: [
+            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+            AVAudioSessionInterruptionOptionKey: options.rawValue,
+          ])
+        return "interruption ended posted (\(resume ? "shouldResume" : "no options"))"
+      case "routeLost":
+        let now = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue)
+        routeChanged(reason: .oldDeviceUnavailable, previous: [.headphones])
+        return "headphones lost (route now [\(now.joined(separator: ","))]); "
+          + "playWhenReady \(playWhenReady)"
       case "mediaServicesReset":
         NotificationCenter.default.post(
           name: AVAudioSession.mediaServicesWereResetNotification,
@@ -532,6 +570,7 @@ final class AudioEngine {
       // flush comes just before the start the hook means to fail.
       failNextStarts = 0
       prepareDelayMs = nil
+      prepareStartedAt = [:]
     #endif
     clearPlayback(status: .idle)
   }
@@ -921,8 +960,8 @@ final class AudioEngine {
     #if DEBUG
       delayMs = prepareDelayMs ?? 0
       prepareStats.started += 1
+      prepareStartedAt[currentSegment.serial] = CACurrentMediaTime()
     #endif
-    let startedAt = CACurrentMediaTime()
     prepareQueue.async { [weak self] in
       // Failures are reported when the entry becomes current.
       var source: TrackSource?
@@ -939,7 +978,7 @@ final class AudioEngine {
         MainActor.assumeIsolated {
           self?.prepared(
             source, generation: generation, serial: currentSegment.serial, id: wanted.id,
-            kind: wanted.kind, startedAt: startedAt)
+            kind: wanted.kind)
         }
       }
     }
@@ -949,10 +988,12 @@ final class AudioEngine {
   /// nothing changed and the current segment is not about to end, else
   /// drop it.
   private func prepared(
-    _ source: TrackSource?, generation: Int, serial: Int, id: String, kind: Kind,
-    startedAt: CFTimeInterval
+    _ source: TrackSource?, generation: Int, serial: Int, id: String, kind: Kind
   ) {
     if preparing?.serial == serial { preparing = nil }
+    #if DEBUG
+      let startedAt = prepareStartedAt.removeValue(forKey: serial)
+    #endif
     guard let source else {
       // Not opened: unplayable (reported when it becomes current), or the
       // queue saw the schedule had gone and stopped early.
@@ -965,7 +1006,9 @@ final class AudioEngine {
       return
     }
     #if DEBUG
-      prepareStats.lastMs = Int((CACurrentMediaTime() - startedAt) * 1000)
+      if let startedAt {
+        prepareStats.lastMs = Int((CACurrentMediaTime() - startedAt) * 1000)
+      }
     #endif
     var why: String?
     if self.generation != generation {
@@ -1472,8 +1515,9 @@ final class AudioEngine {
   }
 
   /// A call or another app's audio. The system has stopped the engine, so
-  /// the next play reloads from here. Resuming on its own when the
-  /// interruption ends is phase 4.
+  /// the next play reloads from here. The interruption's end is ignored:
+  /// it never resumes on its own (an open owner question; pinned in
+  /// engine_interrupt_ios_test.dart).
   private func interrupted() {
     // Even when paused: the system stops the engine either way, and the
     // session is no longer active (no achieved rate is reported).

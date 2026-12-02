@@ -358,6 +358,133 @@ void main() {
     expect(wrapped.stopReason, isNull);
   });
 
+  // The other remote commands, through the handlers MPRemoteCommandCenter
+  // calls (NowPlaying.swift), on a 6 s file, paused unless the case plays.
+
+  testWidgets('the lock screen\'s Previous mid-queue: before 4 s it goes '
+      'back, from 4 s it restarts (pq_prev)', (tester) async {
+    final long = await _noiseWav('remote_long', 0, _rate * 6);
+    // The rule counts whole seconds played: floor(position s) > 3 restarts.
+    Future<EngineEvent> previousFrom(String q, int atMs) async {
+      await audio.setQueue(
+        q,
+        [EngineItem(id: '$q:0', uri: long), EngineItem(id: '$q:1', uri: long)],
+        startIndex: 1,
+        startPositionMs: atMs,
+      );
+      final ready = await reaches(
+        q,
+        (e) => e.status == EngineStatus.ready && e.index == 1,
+        reason: 'ready on entry 1 at $atMs ms',
+      );
+      expect(ready.playWhenReady, isFalse);
+      expect(ready.positionMs, closeTo(atMs, 1));
+      expect(await audio.debugEngine('remote:previous'), 'previous sent');
+      final moved = await reaches(
+        q,
+        (e) =>
+            e.startCount == ready.startCount + 1 &&
+            e.status == EngineStatus.ready,
+        reason: 'the remote Previous from $atMs ms',
+      );
+      expect(moved.positionMs, 0, reason: '$moved');
+      expect(moved.playWhenReady, isFalse, reason: 'still paused: $moved');
+      expect(moved.errorMessage, isNull);
+      return moved;
+    }
+
+    final back = await previousFrom('ios-remote-prev-3950', 3950);
+    expect(back.index, 0, reason: '3.95 s: the previous entry');
+    final restarted = await previousFrom('ios-remote-prev-4050', 4050);
+    expect(restarted.index, 1, reason: '4.05 s: the same entry, restarted');
+  });
+
+  testWidgets('the lock screen\'s play, pause and a headset\'s play/pause', (
+    tester,
+  ) async {
+    final long = await _noiseWav('remote_long', 0, _rate * 6);
+    const q = 'ios-remote-transport';
+    await audio.setQueue(q, [EngineItem(id: '$q:0', uri: long)]);
+    final ready = await reaches(
+      q,
+      (e) => e.status == EngineStatus.ready,
+      reason: 'ready',
+    );
+    expect(ready.playWhenReady, isFalse);
+    final commands = (await audio.getSessionInfo()).commands;
+    expect(commands, containsAll(['play', 'pause']));
+
+    Future<EngineEvent> send(String command, bool playing) async {
+      expect(await audio.debugEngine('remote:$command'), '$command sent');
+      final e = await reaches(
+        q,
+        (e) => e.playWhenReady == playing && e.isPlaying == playing,
+        reason: '${playing ? 'playing' : 'paused'} after $command',
+      );
+      expect(e.status, EngineStatus.ready, reason: '$e');
+      expect(e.startCount, ready.startCount, reason: 'no new start: $e');
+      expect(e.index, 0);
+      return e;
+    }
+
+    /// Polls the position until it passes [ms]: the output really plays
+    /// (and renders) again; returns the first read.
+    Future<int> playsPast(int ms) async {
+      final first = (await audio.getState()).positionMs;
+      final deadline = DateTime.now().add(_timeout);
+      var now = first;
+      while (now <= ms && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        now = (await audio.getState()).positionMs;
+      }
+      expect(now, greaterThan(ms), reason: 'never played past $ms ms');
+      return first;
+    }
+
+    await send('play', true);
+    // Played a little first, so the pause has a position to hold.
+    await playsPast(200);
+    final paused = await send('pause', false);
+    expect(paused.positionMs, greaterThan(0));
+    await send('togglePlayPause', true);
+    // A pause sent at once after a resume held a position 22 ms behind the
+    // first one (CI: paused at 213 ms, again at 191 ms): before the
+    // output's first render the node's time seems to read one IO buffer
+    // back. So the second pause comes once the position has moved on.
+    final first = await playsPast(paused.positionMs);
+    // ignore: avoid_print
+    print(
+      'IOS resumed: first read $first ms, paused at '
+      '${paused.positionMs} ms',
+    );
+    final again = await send('togglePlayPause', false);
+    expect(again.positionMs, greaterThan(paused.positionMs));
+    expect(again.positionMs, lessThan(6000));
+  });
+
+  testWidgets('the lock screen\'s scrub moves to the position', (tester) async {
+    final long = await _noiseWav('remote_long', 0, _rate * 6);
+    const q = 'ios-remote-seek';
+    await audio.setQueue(q, [EngineItem(id: '$q:0', uri: long)]);
+    final ready = await reaches(
+      q,
+      (e) => e.status == EngineStatus.ready,
+      reason: 'ready',
+    );
+    expect((await audio.getSessionInfo()).commands, contains('seek'));
+    expect(await audio.debugEngine('remote:seek:2500'), 'seek sent');
+    final moved = await reaches(
+      q,
+      (e) => e.status == EngineStatus.ready && e.positionMs != 0,
+      reason: 'moved by the scrub',
+    );
+    expect(moved.positionMs, closeTo(2500, 1));
+    expect(moved.playWhenReady, isFalse, reason: 'still paused: $moved');
+    expect(moved.startCount, ready.startCount, reason: 'a seek starts nothing');
+    expect(moved.index, 0);
+    expect((await audio.getSessionInfo()).positionMs, closeTo(2500, 1));
+  });
+
   testWidgets('the output names the route and the achieved rate', (
     tester,
   ) async {
