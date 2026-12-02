@@ -82,5 +82,7 @@ gh pr checks <n> --watch --interval 30      # run in the background; jobs: host,
 gh pr merge <n> --squash --delete-branch    # once green (standing OK)
 ```
 
-App PRs run `.github/workflows/app.yml` (jobs: check, android, android-integration, ios). Merge only after
+App PRs run `.github/workflows/app.yml` (jobs: check, goldens, android, android-integration, `ios (1/2)` and
+`ios (2/2)`, then app-gate). The iOS integration tests are a matrix of shards (`mobile/tool/ios_integration_tests.sh
+SHARD COUNT`; add a shard by adding a number to `matrix.shard`). app-gate is not a required check. Merge only after
 `gh pr checks <n> --watch` exits 0; never pipe `gh pr merge` through tail or grep; confirm with `gh pr view <n> --json state`.

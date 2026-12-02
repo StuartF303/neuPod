@@ -31,6 +31,9 @@ fi
 shard="${1:-1}"
 count="${2:-1}"
 case "$shard$count" in *[!0-9]*) echo "::error::usage: $0 [--list] SHARD COUNT" >&2; exit 2 ;; esac
+# Base 10: in $(( )) a leading zero makes a number octal, so a count of "08" failed as "value too great for base".
+shard=$((10#$shard))
+count=$((10#$count))
 if [ "$count" -lt 1 ] || [ "$shard" -lt 1 ] || [ "$shard" -gt "$count" ]; then
   echo "::error::shard $shard of $count is out of range" >&2
   exit 2
@@ -66,8 +69,8 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 {
   echo "### iOS integration tests, shard $shard/$count"
   echo
-  echo "| file | passed | skipped | minutes |"
-  echo "| --- | ---: | ---: | ---: |"
+  echo "| file | result | passed | skipped | minutes |"
+  echo "| --- | --- | ---: | ---: | ---: |"
 } >> "$summary"
 
 total=0
@@ -76,21 +79,33 @@ for file in "${files[@]}"; do
   name=$(basename "$file" .dart)
   start=$SECONDS
   echo "::group::$file"
-  flutter build ios --config-only --simulator --debug --no-codesign "$file"
-  (cd ios && xcodebuild build-for-testing \
-    -workspace Runner.xcworkspace -scheme Runner -configuration Debug \
-    -destination "id=$UDID" -derivedDataPath ../build/ios_integ \
-    -quiet)
+  # A build that fails before any test runs still gets its row in the job summary, then stops the shard.
+  build_status=0
+  flutter build ios --config-only --simulator --debug --no-codesign "$file" || build_status=$?
+  if [ "$build_status" -eq 0 ]; then
+    (cd ios && xcodebuild build-for-testing \
+      -workspace Runner.xcworkspace -scheme Runner -configuration Debug \
+      -destination "id=$UDID" -derivedDataPath ../build/ios_integ \
+      -quiet) || build_status=$?
+  fi
+  if [ "$build_status" -ne 0 ]; then
+    echo "::endgroup::"
+    minutes=$(awk -v s=$((SECONDS - start)) 'BEGIN { printf "%.1f", s / 60 }')
+    echo "| $name | build failed (exit $build_status) | | | $minutes |" >> "$summary"
+    echo "::error::$file: the build failed (exit $build_status) before any test ran"
+    exit "$build_status"
+  fi
   echo "Waiting for the simulator to finish booting"
   xcrun simctl bootstatus "$UDID" -b
-  # No retry: a Dart test failure fails XCTest, which fails xcodebuild, which fails this script; a hang is caught by
-  # XCTest's time allowance, then by the step timeout.
+  # No retry: a Dart test failure fails XCTest, which fails xcodebuild, which fails this script (after its summary
+  # row); a hang is caught by XCTest's time allowance, then by the step timeout.
+  test_status=0
   (cd ios && xcodebuild test-without-building \
     -workspace Runner.xcworkspace -scheme Runner -configuration Debug \
     -destination "id=$UDID" -derivedDataPath ../build/ios_integ \
     -parallel-testing-enabled NO \
     -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
-    -resultBundlePath "../build/ios_integ/$name.xcresult") 2>&1 | tee "build/ios_integ/$name.log"
+    -resultBundlePath "../build/ios_integ/$name.xcresult") 2>&1 | tee "build/ios_integ/$name.log" || test_status=$?
   echo "::endgroup::"
   counts=$(python3 -I -c '
 import re, sys
@@ -116,13 +131,19 @@ for n in skipped:
 ' "build/ios_integ/$name.log")
   read -r passed skipped <<< "$counts"
   minutes=$(awk -v s=$((SECONDS - start)) 'BEGIN { printf "%.1f", s / 60 }')
-  echo "| $name | $passed | $skipped | $minutes |" >> "$summary"
+  if [ "$test_status" -ne 0 ]; then
+    echo "| $name | failed (exit $test_status) | $passed | $skipped | $minutes |" >> "$summary"
+    echo "::error::$file failed (xcodebuild exit $test_status): $passed passed, $skipped skipped before the failure"
+    exit "$test_status"
+  fi
   if [ "$passed" -eq 0 ]; then
+    echo "| $name | ran no tests | $passed | $skipped | $minutes |" >> "$summary"
     echo "::error::$file ran no tests (none reported, or all skipped)"
     exit 1
   fi
+  echo "| $name | ok | $passed | $skipped | $minutes |" >> "$summary"
   echo "$file: $passed passed, $skipped skipped, $minutes min"
   total=$((total + passed))
 done
-echo "| **total** | **$total** | | **$(awk -v s=$SECONDS 'BEGIN { printf "%.1f", s / 60 }')** |" >> "$summary"
+echo "| **total** | | **$total** | | **$(awk -v s=$SECONDS 'BEGIN { printf "%.1f", s / 60 }')** |" >> "$summary"
 echo "OK: shard $shard/$count: ${#files[@]} files, $total tests passed"
