@@ -9,11 +9,18 @@ class MemoryResumeStore implements ResumeStore {
   int clears = 0;
   int placeWrites = 0;
 
+  /// When set, each queue save and clear is added to it, in order (a test
+  /// can share the player's call log to see the two in order).
+  List<String>? log;
+
   @override
   Future<(ResumeQueue?, ResumePlace?)> load() async => (queue, place);
 
   @override
-  Future<void> saveQueue(ResumeQueue q) async => queue = q;
+  Future<void> saveQueue(ResumeQueue q) async {
+    log?.add('resume.saveQueue(${q.engineQueueId})');
+    queue = q;
+  }
 
   @override
   Future<void> savePlace(ResumePlace p) async {
@@ -24,6 +31,7 @@ class MemoryResumeStore implements ResumeStore {
   @override
   Future<void> clear() async {
     clears++;
+    log?.add('resume.clear');
     queue = null;
     place = null;
   }

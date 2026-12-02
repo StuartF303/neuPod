@@ -409,7 +409,6 @@ final class QueueController {
       if (q.shuffle == mode) return;
       _session.setShuffle(mode, entropy: entropy());
       await _reorder();
-      await _saveQueue();
     });
   }
 
@@ -669,10 +668,12 @@ final class QueueController {
     if (step == null) return;
     _items = List.unmodifiable(items);
     await _setPlayerQueue();
-    await player.play();
-    await _syncEngineModes();
+    // The record next, naming the engine's new queue: nothing below needs
+    // to come first, and a death before it would leave the old queue's id.
     _generation++;
     await _saveQueue();
+    await player.play();
+    await _syncEngineModes();
     await _savePlace(force: true, position: Duration.zero);
     await _handPlan();
   }
@@ -683,8 +684,8 @@ final class QueueController {
     final q = _session.queue;
     if (wrapped && !_sameOrder()) {
       await _setPlayerQueue();
+      await _saveQueue(); // the new queue's id, before anything else
       await _handPlan();
-      await _saveQueue();
     } else {
       await player.skipTo(q.position);
     }
@@ -693,14 +694,14 @@ final class QueueController {
   }
 
   /// The queue's order changed around the song playing (shuffle on or off):
-  /// the player takes it, at the same place.
+  /// the player takes it, at the same place, and the queue is saved (with
+  /// the engine's new queue id, when it took a new queue).
   Future<void> _reorder() async {
-    if (_sameOrder()) {
-      await _handPlan();
-      return;
+    if (!_sameOrder()) {
+      final position = await player.positions().first;
+      await _setPlayerQueue(position: position);
     }
-    final position = await player.positions().first;
-    await _setPlayerQueue(position: position);
+    await _saveQueue();
     await _handPlan();
   }
 
