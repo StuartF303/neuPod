@@ -22,6 +22,9 @@
 // time has caught up with the end; the track must still end, and a gapless
 // join still happen, on time.
 //
+// And a session interruption (a call) or headphones unplugged: the engine
+// pauses and stays paused; today's behaviour, pinned.
+//
 // iOS only (the name holds `_ios_`): Android's Media3 engine has no
 // equivalent of AVAudioEngine's configuration change.
 
@@ -441,6 +444,97 @@ void main() {
       waitMs: 2000,
       mustWaitMs: 2000,
       intentKept: true,
+    );
+  });
+
+  // A call or another app's audio (the session's interruption), and
+  // headphones unplugged. Today's behaviour, pinned: the engine pauses, says
+  // so to Dart, and never resumes by itself, whatever the interruption's end
+  // says (whether it should resume after a call is an open owner question).
+  // `interruptBegan` and `interruptEnded:<resume|noresume>` post the
+  // session's notification (the system's own stop of the engine is not
+  // faked); `routeLost` runs the route-change handler with headphones in the
+  // previous route, the current route being the simulator's own.
+
+  /// Plays vorbis to the interrupt point, sends [action], and checks the
+  /// engine paused there and told Dart; then [after] (if given), and checks
+  /// it is still paused at the same place 1.5 s later; then plays the rest.
+  Future<void> pausesAndStaysPaused(
+    String q,
+    String action, {
+    String? after,
+    String? replyContains,
+  }) async {
+    const name = 'vorbis_44k_st.ogg';
+    final total = durationMs(name);
+    final before = await playPastInterruptPoint(q, [name]);
+    final reply = await audio.debugEngine(action);
+    debugPrint('debugEngine($action): $reply');
+    if (replyContains != null) expect(reply, contains(replyContains));
+    final paused = await reaches(
+      q,
+      (e) => !e.playWhenReady,
+      reason: 'paused by $action',
+    );
+    expect(paused.status, EngineStatus.ready, reason: '$paused');
+    expect(paused.isPlaying, isFalse, reason: '$paused');
+    expect(paused.index, 0);
+    expect(paused.startCount, before.startCount);
+    expect(paused.errorMessage, isNull);
+    expect(paused.positionMs, greaterThanOrEqualTo(before.positionMs - 50));
+    expect(paused.positionMs, lessThan(total));
+
+    if (after != null) {
+      debugPrint('debugEngine($after): ${await audio.debugEngine(after)}');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    final still = await audio.getState();
+    expect(still.status, EngineStatus.ready, reason: '$still');
+    expect(still.playWhenReady, isFalse, reason: 'resumed by itself: $still');
+    expect(still.isPlaying, isFalse, reason: '$still');
+    expect(
+      (still.positionMs - paused.positionMs).abs(),
+      lessThanOrEqualTo(50),
+      reason: 'paused at ${paused.positionMs}, 1.5 s later $still',
+    );
+
+    // Play reloads from there and plays the rest, as the same start.
+    final clock = Stopwatch()..start();
+    await audio.play();
+    final ended = await reaches(
+      q,
+      (e) => e.status == EngineStatus.ended,
+      reason: 'ended',
+    );
+    final rest = total - still.positionMs;
+    debugPrint(
+      '$action: the remaining $rest ms took '
+      '${clock.elapsedMilliseconds} ms',
+    );
+    expect(clock.elapsedMilliseconds, greaterThanOrEqualTo(rest - _earlyByMs));
+    expect(ended.positionMs, total);
+    expect(ended.startCount, before.startCount);
+    expect(ended.errorMessage, isNull);
+  }
+
+  for (final resume in ['resume', 'noresume']) {
+    testWidgets('an interruption pauses and tells Dart; its end '
+        '($resume) leaves it paused (current behaviour)', (tester) async {
+      await pausesAndStaysPaused(
+        'interrupt-session-$resume',
+        'interruptBegan',
+        after: 'interruptEnded:$resume',
+      );
+    });
+  }
+
+  testWidgets('headphones unplugged: it pauses and stays paused (current '
+      'behaviour)', (tester) async {
+    await pausesAndStaysPaused(
+      'interrupt-route-lost',
+      'routeLost',
+      // The simulator's route has no personal output left: an unplug.
+      replyContains: 'playWhenReady false',
     );
   });
 

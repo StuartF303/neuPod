@@ -174,6 +174,21 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       if action.hasPrefix("remote:") {
         return nowPlaying.debugRemote(String(action.dropFirst("remote:".count)))
       }
+      // `xctest`: whether this run was launched by `xcodebuild test` and has
+      // loaded its test bundle yet: `none`, `pending` or `loaded`. XCTest
+      // loads it inside the app, on the main thread, some seconds after
+      // launch, and the main thread stands still meanwhile (up to about 2 s
+      // on CI), so a timed test waits for it first.
+      if action == "xctest" {
+        let env = ProcessInfo.processInfo.environment
+        let launched =
+          env.keys.contains { $0.hasPrefix("XCTest") || $0.hasPrefix("XCInject") }
+          || (env["DYLD_INSERT_LIBRARIES"] ?? "").contains("XCTest")
+        if Bundle.allBundles.contains(where: { $0.bundlePath.hasSuffix(".xctest") }) {
+          return "loaded"
+        }
+        return launched ? "pending" : "none"
+      }
       do {
         return try engine.debugEngine(action)
       } catch {

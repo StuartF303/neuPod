@@ -96,7 +96,16 @@ final class NowPlaying {
     /// Debug builds only: runs the handler a remote command reaches, as the
     /// system would deliver it (only while the command is enabled), and
     /// says what was done. The test hook behind `debugEngine("remote:…")`.
+    /// `seek:<ms>` is the lock screen's scrub (changePlaybackPosition) to
+    /// that position.
     func debugRemote(_ name: String) -> String {
+      if name.hasPrefix("seek:") {
+        guard let ms = Int64(name.dropFirst("seek:".count)) else { return "no such command: \(name)" }
+        let command = MPRemoteCommandCenter.shared().changePlaybackPositionCommand
+        guard command.isEnabled else { return "seek is disabled" }
+        Self.scrub(engine, toSeconds: Double(ms) / 1000)
+        return "seek sent"
+      }
       guard let (command, action) = debugHandlers[name] else { return "no such command: \(name)" }
       guard command.isEnabled else { return "\(name) is disabled" }
       action(engine)
@@ -136,7 +145,7 @@ final class NowPlaying {
         guard let engine = self?.engine,
           let event = event as? MPChangePlaybackPositionCommandEvent
         else { return .commandFailed }
-        engine.seek(toMs: Int64(event.positionTime * 1000))
+        Self.scrub(engine, toSeconds: event.positionTime)
         return .success
       }
     }
@@ -146,6 +155,11 @@ final class NowPlaying {
     c.skipBackwardCommand.isEnabled = false
     c.seekForwardCommand.isEnabled = false
     c.seekBackwardCommand.isEnabled = false
+  }
+
+  /// What the lock screen's scrub (changePlaybackPosition) does.
+  private static func scrub(_ engine: AudioEngine, toSeconds seconds: TimeInterval) {
+    engine.seek(toMs: Int64(seconds * 1000))
   }
 
   /// Art from the item's artUri (the app's art cache), else embedded in the
