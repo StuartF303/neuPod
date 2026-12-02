@@ -22,7 +22,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:neupod/audio/test_media.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
-import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
+import 'support/engine_driver.dart'
+    show afterXcTestStarted, underCapture, untilUndisturbed;
 
 const _timeout = Duration(seconds: 30);
 const _rate = 44100;
@@ -54,6 +55,13 @@ void main() {
     await audio.setGapless(true);
   }
 
+  // XCTest's own start inside the app stands the main thread still for up
+  // to about 2 s; wait it out before the plays, whose waits are set against
+  // the tracks' lengths (as alac_flac_test.dart does).
+  setUpAll(() async {
+    // ignore: avoid_print
+    print(await afterXcTestStarted(audio));
+  });
   setUp(reset);
   tearDownAll(reset);
 

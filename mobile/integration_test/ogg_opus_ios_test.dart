@@ -26,7 +26,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
-import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
+import 'support/engine_driver.dart'
+    show afterXcTestStarted, underCapture, untilUndisturbed, watchingStalls;
 
 const _timeout = Duration(seconds: 30);
 const _fixtures = 'integration_test/assets/audio';
@@ -140,6 +141,10 @@ void main() {
     await audio.play();
     await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'warm-up');
     await audio.clear();
+    // And XCTest's own start inside the app, which stands the main thread
+    // still for up to about 2 s, before anything is timed (as
+    // alac_flac_test.dart does).
+    debugPrint(await afterXcTestStarted(audio));
   });
 
   /// Where a timed play's capture goes (read only for its dropouts).
@@ -150,20 +155,37 @@ void main() {
   /// without one), and returns what it measured once a play had no
   /// dropout. [everyAttempt] checks what does not depend on the clock, on
   /// every attempt, disturbed or not.
+  ///
+  /// Nor is a play during which the app's main thread stood still for more
+  /// than half a second (maxStall and watchingStalls,
+  /// support/engine_driver.dart): the events cannot reach the test
+  /// meanwhile, so the clock would measure the stall, not the engine.
   Future<T> undisturbed<T>(
     String what,
     Future<T> Function() play, {
     void Function(T measured)? everyAttempt,
-  }) => untilUndisturbed(what, () async {
-    final (measured, cap) = await underCapture(
-      audio,
-      capturePath,
-      play,
-      max: const Duration(seconds: 5),
+  }) async {
+    final (measured, stall) = await untilUndisturbed(
+      what,
+      () async {
+        final (played, cap) = await underCapture(
+          audio,
+          capturePath,
+          () => watchingStalls(play),
+          max: const Duration(seconds: 5),
+        );
+        everyAttempt?.call(played.$1);
+        return (played, cap);
+      },
+      reset: audio.clear,
+      stallOf: (r) => r.$2,
     );
-    everyAttempt?.call(measured);
-    return (measured, cap);
-  }, reset: audio.clear);
+    debugPrint(
+      '$what: the main thread stood still for at most '
+      '${stall.inMilliseconds} ms',
+    );
+    return measured;
+  }
 
   /// Plays [names] as one queue from the top and returns the events, timed.
   Future<List<(Duration, EngineEvent)>> playOnce(

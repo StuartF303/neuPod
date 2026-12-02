@@ -52,7 +52,13 @@ void main() {
   final driver = EngineDriver(audio);
   late AudioFixtures fixtures;
 
-  setUpAll(() async => fixtures = await AudioFixtures.load());
+  setUpAll(() async {
+    fixtures = await AudioFixtures.load();
+    // XCTest's own start inside the app stands the main thread still for
+    // up to about 2 s (as alac_flac_test.dart waits it out).
+    // ignore: avoid_print
+    if (Platform.isIOS) print(await afterXcTestStarted(audio));
+  });
   setUp(driver.reset);
   tearDownAll(driver.reset);
 

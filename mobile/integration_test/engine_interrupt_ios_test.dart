@@ -38,7 +38,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
-import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
+import 'support/engine_driver.dart'
+    show afterXcTestStarted, underCapture, untilUndisturbed, watchingStalls;
 
 const _timeout = Duration(seconds: 30);
 const _fixtures = 'integration_test/assets/audio';
@@ -142,6 +143,10 @@ void main() {
     await reaches(q, (e) => e.status == EngineStatus.ready, reason: 'ready');
     await audio.play();
     await reaches(q, (e) => e.status == EngineStatus.ended, reason: 'warm-up');
+    // And XCTest's own start inside the app, which stands the main thread
+    // still for up to about 2 s, before anything is timed (as
+    // alac_flac_test.dart does).
+    debugPrint(await afterXcTestStarted(audio));
   });
 
   setUp(audio.clear);
@@ -207,6 +212,7 @@ void main() {
       EngineEvent before,
       List<(Duration, EngineEvent)> after,
       EngineEvent ended,
+      Duration stall,
     })
   >
   interruptAndPlayOut(
@@ -223,18 +229,22 @@ void main() {
       if (e.queueId == q) after.add((clock.elapsed, e));
     });
     try {
-      if (arm != null) {
-        debugPrint('debugEngine($arm): ${await audio.debugEngine(arm)}');
-      }
-      final reply = await audio.debugEngine(action);
-      debugPrint('debugEngine($action): $reply');
-      if (replyContains != null) expect(reply, contains(replyContains));
-      final ended = await reaches(
-        q,
-        (e) => e.status == EngineStatus.ended,
-        reason: 'ended',
-      );
-      return (before: before, after: after, ended: ended);
+      // The longest the main thread stood still meanwhile, printed with
+      // the timing: a stall holds the events back while the clock runs.
+      final (ended, stall) = await watchingStalls(() async {
+        if (arm != null) {
+          debugPrint('debugEngine($arm): ${await audio.debugEngine(arm)}');
+        }
+        final reply = await audio.debugEngine(action);
+        debugPrint('debugEngine($action): $reply');
+        if (replyContains != null) expect(reply, contains(replyContains));
+        return reaches(
+          q,
+          (e) => e.status == EngineStatus.ended,
+          reason: 'ended',
+        );
+      });
+      return (before: before, after: after, ended: ended, stall: stall);
     } finally {
       await sub.cancel();
     }
@@ -276,7 +286,8 @@ void main() {
     ).inMilliseconds;
     debugPrint(
       '$name (${arm == null ? '' : '$arm, '}$action): interrupted at '
-      '${r.before.positionMs} ms; the remaining $rest ms took $took ms',
+      '${r.before.positionMs} ms; the remaining $rest ms took $took ms '
+      '(main thread stood still for at most ${r.stall.inMilliseconds} ms)',
     );
 
     // Not ended by the stop: the rest of the track was played.
@@ -374,7 +385,8 @@ void main() {
     ).inMilliseconds;
     debugPrint(
       'gapless vorbis ($action): interrupted at ${r.before.positionMs} ms; B '
-      'began $join ms later (A had $restOfA ms left), the end $end ms later',
+      'began $join ms later (A had $restOfA ms left), the end $end ms later '
+      '(main thread stood still for at most ${r.stall.inMilliseconds} ms)',
     );
 
     expect(join, greaterThanOrEqualTo(restOfA - _earlyByMs));
@@ -622,16 +634,32 @@ void main() {
       String q,
       List<String> names, {
       required void Function(List<(Duration, EngineEvent)> events) everyAttempt,
-    }) => untilUndisturbed(q, () async {
-      final (events, cap) = await underCapture(
-        audio,
-        '${Directory.systemTemp.path}/neupod_interrupt_it/$q.wav',
-        () => playOnce(q, names),
-        max: const Duration(seconds: 5),
+    }) async {
+      // A play during which the main thread stood still for more than half
+      // a second is set up again too (maxStall and watchingStalls,
+      // support/engine_driver.dart): the end cannot reach the test
+      // meanwhile, so the clock would measure the stall.
+      final (events, stall) = await untilUndisturbed(
+        q,
+        () async {
+          final (played, cap) = await underCapture(
+            audio,
+            '${Directory.systemTemp.path}/neupod_interrupt_it/$q.wav',
+            () => watchingStalls(() => playOnce(q, names)),
+            max: const Duration(seconds: 5),
+          );
+          everyAttempt(played.$1);
+          return (played, cap);
+        },
+        reset: audio.clear,
+        stallOf: (r) => r.$2,
       );
-      everyAttempt(events);
-      return (events, cap);
-    }, reset: audio.clear);
+      debugPrint(
+        '$q: the main thread stood still for at most '
+        '${stall.inMilliseconds} ms',
+      );
+      return events;
+    }
 
     testWidgets('a natural end is still an end, on time', (tester) async {
       const name = 'vorbis_44k_st.ogg';
