@@ -336,6 +336,9 @@ void main() {
               (e) => e.status == EngineStatus.ended,
               reason: 'ended',
             );
+            // As Next and a new queue do: the prepare held 800 ms comes
+            // back here, not in the next test.
+            await Future<void>.delayed(const Duration(milliseconds: 900));
           }),
         );
         await droppedOnce('seek');
@@ -414,6 +417,9 @@ void main() {
               (e) => e.status == EngineStatus.ended,
               reason: 'ended',
             );
+            // As Next and a new queue do: the prepare held 800 ms comes
+            // back here, not in the next test.
+            await Future<void>.delayed(const Duration(milliseconds: 900));
           }),
         );
         await droppedOnce('gapless off');

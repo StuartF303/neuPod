@@ -17,8 +17,10 @@
 // On iOS a timed play during which the output dropped out (an audio
 // overload, which a loaded CI simulator has: see EngineDriver.undisturbed)
 // is not measured: the play runs under the engine's PCM capture only to
-// read its dropouts, and is set up again, up to three times. A play
-// without a dropout is checked as before. Android reports no dropouts.
+// read its dropouts, and is set up again, up to three times. So is one
+// during which the app's main thread stood still for over 0.5 s (XCTest
+// starting its session in the app mid-play, as CI saw once). A play
+// without either is checked as before. Android reports neither.
 
 import 'dart:async';
 import 'dart:convert';
@@ -33,7 +35,8 @@ import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
-import 'support/engine_driver.dart' show underCapture, untilUndisturbed;
+import 'support/engine_driver.dart'
+    show underCapture, untilUndisturbed, watchingStalls;
 
 const _timeout = Duration(seconds: 30);
 const _assets = 'integration_test/assets/audio';
@@ -133,18 +136,29 @@ void main() {
   /// [maxAttempts] times. On iOS each play runs under a PCM capture, kept
   /// only for its dropouts (EngineDriver.undisturbed says why a play with
   /// one is not measured). Android has no such signal: it plays once.
+  ///
+  /// Nor is a play during which the app's main thread stood still for more
+  /// than half a second (maxStall and watchingStalls,
+  /// support/engine_driver.dart): on iOS the end cannot reach the test
+  /// meanwhile, so the clock would measure the stall, not the engine.
   Future<T> undisturbed<T>(String what, Future<T> Function() play) async {
     if (!Platform.isIOS) return play();
-    return untilUndisturbed(
+    final (result, stall) = await untilUndisturbed(
       what,
       () => underCapture(
         audio,
         '${Directory.systemTemp.path}/neupod_capture/alac_flac.wav',
-        play,
+        () => watchingStalls(play),
         max: const Duration(seconds: 5),
       ),
       reset: () => player.setQueue(const []),
+      stallOf: (r) => r.$2,
     );
+    debugPrint(
+      '$what: the main thread stood still for at most '
+      '${stall.inMilliseconds} ms',
+    );
+    return result;
   }
 
   /// Plays [name] alone and checks the format, the duration and the end.

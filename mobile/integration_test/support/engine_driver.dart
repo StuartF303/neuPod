@@ -193,27 +193,81 @@ extension Undisturbed on EngineDriver {
 /// returned for the caller's checks, which fail the test as they would on
 /// the first attempt. Every attempt with a dropout is printed (`DROPOUT`),
 /// and if all of them had one the test fails ("nothing measured").
+///
+/// [stallOf], for a play timed by the wall clock: how long the app's main
+/// thread stood still during the attempt ([watchingStalls]). An attempt
+/// with a stall over [maxStall] is not measured either, and is printed
+/// (`STALL`); the same three attempts in all.
 Future<T> untilUndisturbed<T>(
   String what,
   Future<(T, PcmCapture)> Function() attempt, {
   required Future<void> Function() reset,
+  Duration Function(T result)? stallOf,
 }) async {
   final seen = <String>[];
   for (var i = 1; i <= maxAttempts; i++) {
     final (result, cap) = await attempt();
-    if (cap.dropouts.isEmpty) return result;
-    final line =
-        'attempt $i of $maxAttempts: the output dropped out at capture '
-        'frame(s) ${cap.dropouts}';
-    // ignore: avoid_print
-    print('DROPOUT $what: $line; setting the case up again');
+    final stall = stallOf?.call(result);
+    final stalled = stall != null && stall > maxStall;
+    if (cap.dropouts.isEmpty && !stalled) return result;
+    final String line;
+    if (cap.dropouts.isNotEmpty) {
+      line =
+          'attempt $i of $maxAttempts: the output dropped out at capture '
+          'frame(s) ${cap.dropouts}';
+      // ignore: avoid_print
+      print('DROPOUT $what: $line; setting the case up again');
+    } else {
+      line =
+          'attempt $i of $maxAttempts: the main thread stood still for '
+          '${stall!.inMilliseconds} ms';
+      // ignore: avoid_print
+      print('STALL $what: $line; setting the case up again');
+    }
     seen.add(line);
     await reset();
   }
   throw StateError(
-    '$what: the output dropped out in every attempt, nothing measured: '
-    '${seen.join('; ')}',
+    '$what: the output dropped out or the main thread stalled in every '
+    'attempt, nothing measured: ${seen.join('; ')}',
   );
+}
+
+/// The longest the main thread may stand still in a play timed by the
+/// wall clock ([untilUndisturbed] `stallOf`).
+const maxStall = Duration(milliseconds: 500);
+
+/// Runs [run] and returns its result with the longest time the Dart event
+/// loop went without running meanwhile (a 20 ms periodic timer's longest
+/// gap between ticks).
+///
+/// On iOS Dart runs on the app's main thread (Flutter's merged platform and
+/// UI threads), the thread that also runs the engine's completions and
+/// sends its events, so while it stands still an `ended` cannot reach the
+/// test, and the wall clock runs on. CI saw this when XCTest started its
+/// session inside the app process (`Test Suite 'All tests' started`) in
+/// the middle of a timed play, instead of during the warm-up as usual: a
+/// 0.5 s ALAC file measured 2.17 s with no dropout. A stall the engine
+/// itself caused on the main thread looks the same, so a stall in every
+/// attempt still fails the test.
+Future<(T, Duration)> watchingStalls<T>(Future<T> Function() run) async {
+  final clock = Stopwatch()..start();
+  var last = Duration.zero;
+  var longest = Duration.zero;
+  void tick() {
+    final now = clock.elapsed;
+    if (now - last > longest) longest = now - last;
+    last = now;
+  }
+
+  final timer = Timer.periodic(const Duration(milliseconds: 20), (_) => tick());
+  try {
+    final result = await run();
+    tick();
+    return (result, longest);
+  } finally {
+    timer.cancel();
+  }
 }
 
 /// Runs [run] under a PCM capture to [path] (replaced) and returns its
