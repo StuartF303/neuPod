@@ -50,6 +50,12 @@ into a database file opened as the app opens it (SQLite in a background isolate)
 | Memory | the library view's lists under 50 MB at 20,000 | lead call | reported, not enforced (RSS is noisy across runners) | reported |
 | Scroll smoothness | no dropped frames scrolling Songs at 20,000 | spec (test table) | the device check: the host cannot measure frames | |
 
+**The phone's folder listing is not in the host run** (2026-12-08). The host test lists folders with `dart:io`; on the
+iPhone the listing is the storage plugin's, and the owner measured a rescan with nothing changed at 100 s for 20,000
+tracks and 10 s for 1,890 (no file read again: the listing asked iOS for each file's iCloud status, see decision 0004).
+`integration_test/rescan_unchanged_ios_test.dart` now holds the iOS listing to the same 0.5 ms a track on the
+simulator (1,000 tracks: 1,044 ms before the fix, 78 to 87 ms after).
+
 ### Numbers (2026-11-26)
 
 **M1** is the build Mac (Apple M1, 8 GB, macOS 27.2.1, Flutter 3.50.1); **CI** is the app workflow's `check` job on

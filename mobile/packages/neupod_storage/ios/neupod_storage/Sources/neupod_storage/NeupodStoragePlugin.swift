@@ -510,9 +510,24 @@ final class Walk {
   /// Pages of this walk are listed here, one at a time, off the plugin's
   /// queue (see `nextWalkBatch`).
   let queue = DispatchQueue(label: "net.stuartfraser.neupod_storage.walk")
-  private static let keys: [URLResourceKey] = [
-    .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .ubiquitousItemDownloadingStatusKey,
-  ]
+  /// What every entry needs: file system metadata, answered from the
+  /// directory listing.
+  private static let localKeys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+  /// Plus, under an iCloud root, the download status. Any `ubiquitous*` key
+  /// is asked of the system's file provider daemon file by file, about 2 ms
+  /// a file on the simulator and 5 ms on an iPhone 15 Pro: asked of every
+  /// file, it made a rescan with nothing changed take 100 s at 20,000
+  /// tracks (docs/app/PROGRESS.md, Note of 2026-12-08). The app's Documents
+  /// folder is the slow one: "On My iPhone" goes through the file provider,
+  /// so each answer is a round trip, and it is always nil there. A folder
+  /// that is not in iCloud holds nothing that is (outside iCloud
+  /// `isUbiquitousItem` is false or nil, and so is the download status), so
+  /// the status is asked only under a root in iCloud, or one whose answer
+  /// cannot be read. A file evicted by any provider is still found from the
+  /// placeholder name and the dataless flag, which cost nothing extra.
+  private static let iCloudKeys: [URLResourceKey] = localKeys + [.ubiquitousItemDownloadingStatusKey]
+  /// [localKeys] or [iCloudKeys], chosen once for the root.
+  private let keys: [URLResourceKey]
   /// How long a page waits for its coordinated read to start before giving
   /// up on it (another process holding a write on the folder, a provider
   /// that does not answer). The walk then ends incomplete: the scan keeps
@@ -537,6 +552,19 @@ final class Walk {
     self.root = root
     let flag = ErrorFlag()
     errors = flag
+    var rootURL = root
+    rootURL.removeAllCachedResourceValues()
+    // In iCloud: true. Not: false, or no value (the volume has no iCloud
+    // storage; the app's Documents folder answers so). Asked once, for the
+    // root; a root whose answer cannot be read is taken as in iCloud.
+    let inICloud: Bool
+    do {
+      inICloud = try rootURL.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem ?? false
+    } catch {
+      inICloud = true
+    }
+    let keys = inICloud ? Self.iCloudKeys : Self.localKeys
+    self.keys = keys
     // Hidden files are not skipped by the enumerator, so iCloud placeholders
     // (".Name.ext.icloud") are seen; other hidden names are skipped below.
     // A placeholder downloaded while the walk runs may be seen twice (as the
@@ -544,7 +572,7 @@ final class Walk {
     // it is still one track.
     guard
       let e = FileManager.default.enumerator(
-        at: root, includingPropertiesForKeys: Self.keys, options: [],
+        at: root, includingPropertiesForKeys: keys, options: [],
         errorHandler: { _, _ in
           flag.hit = true  // an unreadable folder: carry on, but the walk is not complete
           return true
@@ -583,7 +611,7 @@ final class Walk {
           incomplete = true
           continue
         }
-        let values = try? url.resourceValues(forKeys: Set(Self.keys))
+        let values = try? url.resourceValues(forKeys: Set(keys))
         if values?.isDirectory == true {
           if name.hasPrefix(".") { enumerator.skipDescendants() }
           continue
