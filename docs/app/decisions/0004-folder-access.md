@@ -56,9 +56,9 @@ macOS-only; iOS bookmarks of picker URLs are implicitly scoped), resolve it at l
 `startAccessingSecurityScopedResource()` active for each library root while the app runs. Children of the root are
 then ordinary paths that `dart:io` and AVFoundation can open from any isolate. Listing is `FileManager` enumeration
 with `fileSizeKey`, `contentModificationDateKey` (and `ubiquitousItemDownloadingStatusKey` only under a root that is
-in iCloud, see below), inside `NSFileCoordinator` as Apple asks. iCloud items not on the device appear as hidden `.Name.ext.icloud` placeholders (or with status
-`notDownloaded`); we list them as tracks greyed `Not downloaded` with folder-convention names, and never download
-on our own (see risks).
+in iCloud, see below), inside `NSFileCoordinator` as Apple asks. iCloud items not on the device appear as hidden
+`.Name.ext.icloud` placeholders (or with status `notDownloaded`); we list them as tracks greyed `Not downloaded` with
+folder-convention names, and never download on our own (see risks).
 
 ## Decision
 
@@ -175,12 +175,13 @@ download the file. Built as follows.
   resource values read the inode and the provider's metadata; neither materialises the file. A placeholder is listed
   under the real file's name **and URL**, so the track's URI does not change once the file arrives. Size is 0.
 - **The status key costs a round trip a file** (2026-12-08). Any `ubiquitous*` resource value is answered by the file
-  provider, not the directory listing: about 2 ms a file on the simulator, about 5 ms on an iPhone 15 Pro, where it made
-  a rescan with nothing changed take 100 s at 20,000 tracks in Documents. The walk asks the root's `isUbiquitousItem`
-  once and asks each file's downloading status only under a root that is in iCloud (or whose answer cannot be read);
-  Documents and other local folders answer nil or false, and hold nothing in iCloud. The placeholder name and the
-  dataless flag are checked for every file as before, so a file evicted by any provider is still caught. A picked iCloud
-  Drive folder still pays the round trip per file. Test: `integration_test/rescan_unchanged_ios_test.dart`.
+  provider, not the directory listing: about 2 ms a file on the simulator, about 5 ms on an iPhone 15 Pro, where it
+  made a rescan with nothing changed take 100 s at 20,000 tracks in Documents. The walk asks the root's
+  `isUbiquitousItem` once and asks each file's downloading status only under a root that is in iCloud (or whose
+  answer cannot be read); Documents and other local folders answer nil or false, and hold nothing in iCloud. The
+  placeholder name and the dataless flag are checked for every file as before, so a file evicted by any provider is
+  still caught. A picked iCloud Drive folder still pays the round trip per file. Test:
+  `integration_test/rescan_unchanged_ios_test.dart`.
 - **Security-scoped bookmarks.** The bookmark of a picked iCloud Drive folder covers the files in it whether or not they
   are downloaded; access is held for the root as before, so metadata reads, the download request and the later read all
   work under it. Nothing new is bookmarked per file.

@@ -26,6 +26,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -33,7 +34,11 @@ import 'package:neupod/data/db/library_database.dart';
 import 'package:neupod/data/db/open_library_database.dart';
 import 'package:neupod/data/platform/storage_folder_access.dart';
 import 'package:neupod/data/scan/local_library_scanner.dart';
+import 'package:neupod/domain/library/library_ports.dart';
+import 'package:neupod_audio/neupod_audio.dart';
 import 'package:neupod_storage/neupod_storage.dart';
+
+import 'support/engine_driver.dart' show afterXcTestStarted, watchingStalls;
 
 /// Files per folder: enough that the time per track is not the scan's fixed
 /// cost (the database, the folder list).
@@ -42,6 +47,11 @@ const perFolder = 500;
 /// Decision 0013's budget for a rescan with nothing changed: 10 s for 20,000
 /// tracks.
 const budgetPerTrack = Duration(microseconds: 500);
+
+/// A rescan during which the main thread stood still longer than this is
+/// timed again, once (as the timed playback tests do, engine_driver.dart):
+/// the stall is the simulator's, not the listing's.
+const maxStall = Duration(milliseconds: 500);
 
 const _fixtures = [
   'flac16_44k_st.flac',
@@ -73,13 +83,21 @@ void main() {
   final storage = NeupodStorage();
 
   // As in folder_access_test.dart: on iOS wait for accessibility before a
-  // test.
+  // test. Then, as every timed iOS file does (#212), wait out XCTest's own
+  // start inside the app, which stands the main thread still for up to
+  // about 2 s, before anything is timed.
   setUpAll(() async {
     if (!Platform.isIOS) return;
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (!binding.platformDispatcher.semanticsEnabled &&
         DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    final audio = NeupodAudio();
+    try {
+      debugPrint(await afterXcTestStarted(audio));
+    } finally {
+      await audio.dispose();
     }
   });
 
@@ -92,21 +110,24 @@ void main() {
         '${Directory.systemTemp.parent.path}/Documents/neupod_rescan_it',
       );
       final dbDir = Directory('${Directory.systemTemp.path}/neupod_rescan_db');
+      final db = openLibraryDatabase(() async => dbDir.path);
+      StorageRoot? added;
+      // Registered before anything is written, so a failed write leaves
+      // nothing in Documents.
+      addTearDown(() async {
+        await db.close();
+        if (added != null) await storage.removeRoot(added.id);
+        for (final d in [picked, docs, dbDir]) {
+          if (d.existsSync()) d.deleteSync(recursive: true);
+        }
+      });
       for (final d in [picked, docs, dbDir]) {
         if (d.existsSync()) d.deleteSync(recursive: true);
         d.createSync(recursive: true);
       }
       await _fill(picked);
       await _fill(docs);
-      final root = await storage.debugAddRoot(picked.path);
-      final db = openLibraryDatabase(() async => dbDir.path);
-      addTearDown(() async {
-        await db.close();
-        await storage.removeRoot(root.id);
-        for (final d in [picked, docs, dbDir]) {
-          if (d.existsSync()) d.deleteSync(recursive: true);
-        }
-      });
+      final root = added = await storage.debugAddRoot(picked.path);
 
       LocalLibraryScanner scanner() => LocalLibraryScanner(
         folders: StorageFolderAccess(storage),
@@ -164,22 +185,34 @@ void main() {
       expect(compared, 2 * perFolder);
       expect(mismatched, isEmpty, reason: 'first mismatch per field: $example');
 
-      final clock = Stopwatch()..start();
-      final again = await scanner().scan().last.timeout(
-        const Duration(minutes: 3),
-      );
-      clock.stop();
-      // ignore: avoid_print
-      print(
-        'NEUPOD_RESCAN found ${again.filesFound} read ${again.filesRead} '
-        'in ${clock.elapsedMilliseconds} ms '
-        '(first scan read ${first.filesRead})',
-      );
-      expect(again.done, isTrue);
-      expect(again.filesFound, first.filesFound);
-      expect(again.filesRead, 0, reason: 'nothing changed: nothing to read');
+      // The rescan, timed; every attempt must read nothing.
+      Future<(ScanProgress, Duration, Duration)> rescan(int attempt) async {
+        final clock = Stopwatch()..start();
+        final (again, stall) = await watchingStalls(
+          () => scanner().scan().last.timeout(const Duration(minutes: 3)),
+        );
+        clock.stop();
+        // ignore: avoid_print
+        print(
+          'NEUPOD_RESCAN attempt $attempt: found ${again.filesFound} '
+          'read ${again.filesRead} in ${clock.elapsedMilliseconds} ms, '
+          'longest main-thread stall ${stall.inMilliseconds} ms '
+          '(first scan read ${first.filesRead})',
+        );
+        expect(again.done, isTrue);
+        expect(again.filesFound, first.filesFound);
+        expect(again.filesRead, 0, reason: 'nothing changed: nothing to read');
+        return (again, clock.elapsed, stall);
+      }
+
+      var (again, took, stall) = await rescan(1);
+      if (stall > maxStall) {
+        // ignore: avoid_print
+        print('STALL rescan: ${stall.inMilliseconds} ms; timing it again');
+        (again, took, stall) = await rescan(2);
+      }
       expect(
-        clock.elapsed,
+        took,
         lessThan(budgetPerTrack * again.filesFound),
         reason: 'decision 0013: under 0.5 ms a track',
       );

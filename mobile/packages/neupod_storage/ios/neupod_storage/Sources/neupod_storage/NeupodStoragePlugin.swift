@@ -526,8 +526,25 @@ final class Walk {
   /// cannot be read. A file evicted by any provider is still found from the
   /// placeholder name and the dataless flag, which cost nothing extra.
   private static let iCloudKeys: [URLResourceKey] = localKeys + [.ubiquitousItemDownloadingStatusKey]
-  /// [localKeys] or [iCloudKeys], chosen once for the root.
-  private let keys: [URLResourceKey]
+  /// [localKeys] or [iCloudKeys], chosen once for the root on the first
+  /// page, so on the walk's own `queue`: a provider slow to answer for the
+  /// root then holds up only this walk, never the plugin's queue.
+  private lazy var keys: [URLResourceKey] = Self.keys(forRoot: root)
+
+  /// In iCloud: true. Not: false, or no value (the volume has no iCloud
+  /// storage; the app's Documents folder answers so). A root whose answer
+  /// cannot be read is taken as in iCloud.
+  private static func keys(forRoot root: URL) -> [URLResourceKey] {
+    var url = root
+    url.removeAllCachedResourceValues()
+    let inICloud: Bool
+    do {
+      inICloud = try url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem ?? false
+    } catch {
+      inICloud = true
+    }
+    return inICloud ? iCloudKeys : localKeys
+  }
   /// How long a page waits for its coordinated read to start before giving
   /// up on it (another process holding a write on the folder, a provider
   /// that does not answer). The walk then ends incomplete: the scan keeps
@@ -552,27 +569,16 @@ final class Walk {
     self.root = root
     let flag = ErrorFlag()
     errors = flag
-    var rootURL = root
-    rootURL.removeAllCachedResourceValues()
-    // In iCloud: true. Not: false, or no value (the volume has no iCloud
-    // storage; the app's Documents folder answers so). Asked once, for the
-    // root; a root whose answer cannot be read is taken as in iCloud.
-    let inICloud: Bool
-    do {
-      inICloud = try rootURL.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem ?? false
-    } catch {
-      inICloud = true
-    }
-    let keys = inICloud ? Self.iCloudKeys : Self.localKeys
-    self.keys = keys
     // Hidden files are not skipped by the enumerator, so iCloud placeholders
     // (".Name.ext.icloud") are seen; other hidden names are skipped below.
     // A placeholder downloaded while the walk runs may be seen twice (as the
     // placeholder and as the file); the scanner keys on the relative path, so
-    // it is still one track.
+    // it is still one track. Only the local keys are prefetched with the
+    // listing; under an iCloud root the download status is asked file by
+    // file in `next`.
     guard
       let e = FileManager.default.enumerator(
-        at: root, includingPropertiesForKeys: keys, options: [],
+        at: root, includingPropertiesForKeys: Self.localKeys, options: [],
         errorHandler: { _, _ in
           flag.hit = true  // an unreadable folder: carry on, but the walk is not complete
           return true
@@ -597,6 +603,7 @@ final class Walk {
     coordinator.coordinate(readingItemAt: root, options: [.immediatelyAvailableMetadataOnly], error: &coordError) { _ in
       watchdog.cancel()
       ran = true
+      let keys = Set(self.keys)  // the root's answer, read on the first page
       while out.count < limit {
         guard let url = enumerator.nextObject() as? URL else {
           done = true
@@ -611,7 +618,7 @@ final class Walk {
           incomplete = true
           continue
         }
-        let values = try? url.resourceValues(forKeys: Set(keys))
+        let values = try? url.resourceValues(forKeys: keys)
         if values?.isDirectory == true {
           if name.hasPrefix(".") { enumerator.skipDescendants() }
           continue
