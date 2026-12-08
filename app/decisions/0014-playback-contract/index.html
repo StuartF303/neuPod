@@ -1,0 +1,2109 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Replacement logic board and firmware for the iPod Classic 6G">
+      
+      
+      
+        <link rel="canonical" href="https://stuartf303.github.io/neuPod/app/decisions/0014-playback-contract/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>0014: The phase 4 playback contract - neuPod</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#0014-the-phase-4-playback-contract" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="neuPod" class="md-header__button md-logo" aria-label="neuPod" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            neuPod
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0014: The phase 4 playback contract
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/StuartF303/neuPod" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    StuartF303/neuPod
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="neuPod" class="md-nav__button md-logo" aria-label="neuPod" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    neuPod
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/StuartF303/neuPod" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    StuartF303/neuPod
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../constitution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Constitution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../requirements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Requirements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Firmware
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Firmware
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime (RTOS, tasks, boot)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../audio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audio (I2S, tones, WAV)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../bluetooth/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bluetooth (BTstack, settings store)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../wifi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wi-Fi (lwIP, clock, secrets)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../ui-input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wheel input widgets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Touch input (600x450 boards)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../y2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Innioasis Y2 platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../esp32s3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ESP32-S3 platform (dev board)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Hardware
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../wiring-phase1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Phase 1 wiring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../click-wheel-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Click-wheel protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../display-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display bring-up tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    microSD storage and tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../rp2350-amoled241/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Waveshare RP2350 AMOLED dev board
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../i2c-peripherals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I2C peripherals (fuel gauge, haptics)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../bench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bench practice and test order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../teardown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Donor teardown (photos, findings)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture decision records
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0001-rp2350-phase1-platform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 RP2350 as Phase 1 platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0002-display-st7789-spi-phase1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 ST7789 SPI display
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0003-audio-quality-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 Audio quality policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0004-donor-ipod-classic-6g/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Donor iPod Classic 6G
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0005-firmware-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Firmware architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0006-storage-microsd-sdio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Storage microSD SDIO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0007-bluetooth-audio-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Bluetooth audio path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0008-card-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Card format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0009-rtos-freertos-smp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 RTOS FreeRTOS (amended)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0010-ui-lvgl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 UI toolkit LVGL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0011-bare-metal-audio-core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0011 Bare-metal audio core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0012-audio-codec-final-board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0012 Final-board audio codec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0013-bluetooth-ram-psram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0013 BT stage 2 RAM and PSRAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0014-ota-ab-partitions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0014 OTA A/B partitions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0015-clock-plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0015 Clock plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0016-gapless-playback-and-play-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0016 Gapless playback and the play queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0017-music-library-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0017 Music library index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0018-ui-resolution-profiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0018 UI resolution profiles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0019-bluetooth-audio-sink-boundary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0019 Bluetooth audio boundary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0020-hold/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0020 Hold
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0021-power-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0021 Power and sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0022-one-player-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0022 One player UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0023-headphone-jack-reuse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0023 Headphone jack reuse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Context
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decision
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#resume-the-queue-controller-prs-190-and-the-scan-complete-follow-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resume (the queue controller, PRs #190 and the scan-complete follow-up)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sources
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="0014-the-phase-4-playback-contract">0014: The phase 4 playback contract<a class="headerlink" href="#0014-the-phase-4-playback-contract" title="Permanent link">&para;</a></h1>
+<p>Status: Accepted (2026-11-30) · Owner: Architect · Builds on <a href="../0001-audio-engine/">0001</a>, <a href="../0002-media-session/">0002</a>
+and <a href="../0011-ratings-and-play-counts/">0011</a></p>
+<h2 id="context">Context<a class="headerlink" href="#context" title="Permanent link">&para;</a></h2>
+<p>Phase 4 (playback) has several pieces of work that run in parallel: the iOS engine, the Android engine, the Ogg decoders
+on iOS, the ALAC decoder on Android, and the Dart queue controller (the port of <code>app/runtime/play_queue.c</code>). They all
+meet at the engine plugin's Pigeon contract (<code>mobile/packages/neupod_audio/pigeon/messages.dart</code>) and the domain's
+<code>Player</code> port. If each piece added what it needed to the contract, the generated files would be edited in parallel and
+the engines would drift. So the whole contract is set once, here, before that work starts. This note covers the shape
+of the contract only. Each engine package does the behaviour, from the list in the package README ("Phase 4 contract").</p>
+<p>What the contract had to settle:</p>
+<ul>
+<li><strong>Queue editing</strong> with entry ids that survive edits. The ids were <code>&lt;queueId&gt;:&lt;index&gt;</code>, which stop being unique after
+  an insert.</li>
+<li><strong>Repeat and gapless decided by the engine.</strong> The lock screen's and Bluetooth's Next, the end of a track, and
+  repeat-one gapless all reach the engine with no Dart involved. On Android the Flutter engine may not even be running.
+  Decision 0001 had kept repeat in Dart, and noted that repeat-one gapless would need the engine to know the mode.</li>
+<li><strong>Shuffle under repeat all.</strong> The firmware starts a new shuffled round at each wrap, and the round never opens with
+  the song that just ended when there is a choice (<code>pick_wrap_first</code>, <code>wrap</code> and <code>pq_peek_auto</code> in
+  <code>app/runtime/play_queue.c</code>). Repeat one applies only to automatic advances, so Next still moves on (<code>pq_auto_next</code>).
+  Gapless can be turned off, and the queue still advances (<code>player_gapless_enabled</code>, default On).</li>
+<li><strong>A start counter for play counts.</strong> Previous after three seconds and repeat one restart the same entry. The firmware
+  counts each restart as a new start (<code>track_id</code>, <code>begin_track</code> in <code>app/runtime/player.c</code>). The app could not see
+  restarts (gap logged in decision 0011).</li>
+<li>The output route, the achieved output rate and depth, whether the queue ended or was stopped, a way to adopt a queue
+  the Android service kept alive, a debug-only PCM capture for the audio tests, and file seams so that decoders can be
+  added without editing the engine classes.</li>
+</ul>
+<h2 id="decision">Decision<a class="headerlink" href="#decision" title="Permanent link">&para;</a></h2>
+<p><strong>Queue.</strong> <code>insert</code>, <code>remove</code>, <code>move</code>, <code>clear</code> (already native) are on the <code>Player</code> port as <code>insert</code>, <code>removeAt</code>,
+<code>move</code> and <code>clear</code>. An entry id is <code>&lt;queueId&gt;:&lt;n&gt;</code>, where n counts every entry ever added to that queue, so an id
+never repeats within a queue. <code>EngineItem.trackId</code> carries the library's track id. <code>getQueue()</code> returns an
+<code>EngineQueue</code> (queue id, items, index, round, repeat, gapless), and <code>Player.adoptQueue()</code> uses it to take over a queue
+the Android service kept playing. <code>NeupodPlayer</code> finds the current entry in its mirror by entry id, not by index, so an
+event sent just before an edit still lands on the right entry. If an event names an entry the mirror does not have,
+<code>NeupodPlayer</code> reads the queue back with <code>getQueue</code>, and keeps showing the index it had until the read-back answers.
+A read-back can cross one of Dart's own edits: <code>NeupodPlayer</code> counts its edits, drops a read-back taken before the
+latest edit and reads again, and a read-back asked for while one is running runs after it rather than being dropped.
+The index arithmetic is in <code>domain/playback/queue_edits.dart</code>, shared with the fakes.</p>
+<p><strong>Repeat</strong> is <code>setRepeatMode(off | one | all)</code>, applied by the engine with the firmware's rules, and reported back in
+every event (<code>EngineEvent.repeatMode</code>). Android's session can change it from a Bluetooth or system control.</p>
+<p><strong>The next shuffled round is handed over in advance.</strong> The shuffle order stays a Dart rule. Dart computes the order of
+the <em>next</em> round ahead of time and gives it to the engine with <code>setNextRound(itemIds)</code>: every entry id once, the first
+opening the round. At the wrap, the engine reorders its queue to that order, plays from index 0 (gaplessly where it
+can, since it knows the next entry in advance), adds one to <code>EngineEvent.round</code>, and the order is used up. A null order,
+or none given, wraps in the same order, which is shuffle off. Any queue edit drops the order on both sides, and Dart
+then gives a new one. When <code>NeupodPlayer</code> sees <code>round</code> change, it applies the order it gave, then checks that the
+event's entry is at the event's index. If it is not (for example, the wrap happened before the order arrived), it reads
+the queue back. So a wrap never waits on Dart, even from the lock screen with no Flutter engine, and the firmware's
+rules stay in one Dart port. After a wrap, the queue controller gives the order for the round after.</p>
+<p>An order is tied to a round: <code>setNextRound(afterRound, itemIds)</code> is taken only while the engine's round is still
+<code>afterRound</code>, and is otherwise refused with <code>stale-round</code>. Without that, an order that reached the engine just after
+the wrap it was meant for would be kept for the wrap after, while Dart thought it used up. <code>Player.setNextRound</code>
+returns false for a stale round, and the controller gives the next round's order when it sees <code>PlayerState.round</code>
+move. <code>NeupodPlayer</code> treats an order as the next round only after the engine has taken it, and drops it when the
+engine refuses it (<code>bad-round</code>) or when the round or the queue changed while the call was in flight. It reads the queue
+back once after every wrap, whatever it applied. <code>adoptQueue</code> clears the engine's next round (<code>setNextRound(round,
+null)</code>), because an order an earlier player gave is unknown to the new one.</p>
+<p><strong>A known difference from the firmware: laps with no Dart.</strong> The firmware reshuffles every round. Here the engine
+wraps into the order Dart gave. A later wrap with no new order keeps the queue's order, which is the last round
+handed over. While Dart runs, the queue controller gives a new order after every wrap, so each round is shuffled anew.
+Only when the Flutter engine is gone for more than one lap (Android's service playing on alone) is the same shuffled
+round played again. Accepted: the alternative is a native copy of the shuffle (see Alternatives).</p>
+<p><strong>Previous</strong> follows <code>pq_prev</code>: whole seconds played count, so it restarts the track from 4.0 s (floor(position s) &gt;
+3, <code>PLAY_QUEUE_RESTART_S</code>) and goes to the previous entry before that. This is the Dart port's rule (<code>QueueSession</code>).
+The spec's "after three seconds" means the same thing. On the first entry Previous always restarts and never wraps to
+the last, even under repeat all. iOS compares whole seconds. Android sets Media3's <code>maxSeekToPreviousPositionMs</code> to
+3999: 3.999 s goes back, 4.000 s restarts.</p>
+<p><strong>Unplayable entries: the engine applies the firmware's rule</strong> (lead decision, 30 November 2026). The rule is
+<code>service()</code> in <code>app/runtime/player.c</code> (lines 412 to 424) and <code>QueueSession.service</code> in the Dart port:
+- An entry the queue reached by itself fails: the end of a track, a gapless or loaded advance, a wrap, or an earlier
+  skip. It is skipped with Next's move (<code>pq_next</code>), never repeat one's, so a failed entry is never retried by repeat
+  one.
+- Without repeat all, the skip happens only while a later entry follows. Under repeat all it wraps, for at most one lap
+  of failed entries in a row (the queue's length in skips), so an all-broken queue ends in the error.
+- An entry the user chose fails (setQueue, skipTo, Next, Previous, play): it is not skipped, and the error stays.
+- An entry that starts playing resets the count.</p>
+<p>The engine applies the rule, not Dart, because on Android the session may play on with no Flutter engine. Exactly one
+side acts. <code>EngineEvent.skipsUnplayable</code> says which: an engine that applies the rule sets it true, and Dart then never
+skips. The stubs in this PR set it false, and until they apply the rule <code>NeupodPlayer</code> keeps phase 1's interim skip
+(any failed entry, once). The engine packages implement the rule and set the flag.</p>
+<p><strong>Gapless</strong> is <code>setGapless(on)</code>, default On. Off still moves to the next entry by itself, with an ordinary stop and
+start. <code>PlayerState.gapless</code> shows it, read back from the engine when a queue is adopted.</p>
+<p><strong>Events.</strong>
+- <code>startCount</code> goes up by one each time an entry starts from its top or is loaded to play. That includes a new entry, a
+  wrap, a resume at a saved position, Previous after three seconds, repeat one, and Play after the end. It does not go
+  up on a seek, on pause or play, or when the engine reschedules after a route change. Only changes matter: a new engine
+  may start counting from any number. Today Android's count lives in the plugin, so it starts again at 0 with every new
+  Flutter engine while the service plays on. A consumer counts a change as a start only while the engine is the same
+  one, and never counts a drop as a start. <code>PlayerState.startCount</code> carries it.
+- <code>round</code> counts the wraps.
+- <code>output</code> is an <code>EngineOutput</code>: route, name, sample rate and bit depth, where the rate and depth are what the
+  platform reports for the output, never a bit-perfect claim. The route is one of <code>unknown</code>, <code>speaker</code>,
+  <code>wiredHeadphones</code>, <code>lineOut</code>, <code>usb</code>, <code>hdmi</code>, <code>bluetooth</code>, <code>wireless</code> (AirPlay and other network outputs), <code>car</code>,
+  <code>hearingAid</code> or <code>other</code>. That covers every iOS port type and Android device type with room to spare. The icon rule
+  (owner decision 13) maps these to the device's icons: no icon for the speaker, the jack plug for wired outputs, the
+  external-speaker icon for wireless outputs.
+- <strong>Ended versus idle:</strong> <code>ended</code> means the last entry played out by itself, with repeat off. The queue and the index
+  are kept, so play counting sees the firmware's <code>PLAYER_ENDED</code> and the UI can offer Play again. <code>idle</code> with the queue
+  kept and no error means a command stopped playback, and <code>EngineEvent.stopReason</code> says which: <code>nextAtEnd</code> for Next on
+  the last entry with repeat off or one (the firmware's <code>player_next</code> at <code>PQ_END</code>), <code>stop</code> for a plain Stop (Android's
+  session <code>stop</code>: Bluetooth, a car, a watch). The reason is null at every other time, and any start, play, new queue
+  or <code>clear</code> drops it. The engine never empties a queue on its own. Dart decides when Now Playing goes idle: on
+  <code>nextAtEnd</code> it ends the queue as the device does, on <code>stop</code> it keeps it.</p>
+<p><em>Amended 2026-12-01.</em> The first version had no <code>stopReason</code>: <code>idle</code> with the queue kept was taken to mean Next at the
+  end. But a plain Stop from a Bluetooth device, a car or a watch reaches Android's session as <code>stop</code> and looks the
+  same, and the firmware does different things with the two. Next at the end clears the resume record and goes idle
+  (<code>app/runtime/player.c:654-660</code>, <code>rs_queue_clear</code> and <code>go_idle</code>); Stop keeps the place for the next boot
+  (<code>player.c:827-840</code>, which also goes idle but saves the place with <code>playing</code> false). The queue controller could not
+  tell them apart, so it left the queue alone in both cases (PROGRESS.md, 2026-12-01 Notes). What is covered: (1) the
+  app running, or the Android service alive with the app gone: <code>stopReason</code> is a state, so the controller sees it on the
+  next event or, at launch, in the queue it adopts, and ends the queue; (2) the process killed between the Next and the
+  next launch (Android: a Bluetooth Next with no Flutter engine, then the service and process gone): the engine writes
+  the ended queue's id to disk (<code>EngineQueue.endedQueueId</code>, SharedPreferences on Android, UserDefaults on iOS), and the
+  resume record keeps the id the engine knew its queue by, and a launch that finds no queue but that id clears the
+  record (first, then the engine) only when the two ids match; another id is stale, and only the engine's copy is
+  dropped. The id is dropped by any new queue, an insert into an empty queue, <code>clear</code>, the removal of the current entry
+  (on both engines: on iOS that loads another entry or clears, and Android was aligned with it), or a start of that
+  queue again. Android writes it with <code>commit()</code>, so it is on disk before the process can be killed. After a plain Stop,
+  Next behaves exactly as when not stopped, on every path (the app, the lock screen, the notification, which Media3
+  keeps up after a Stop): it moves on, and on the last entry gives <code>nextAtEnd</code>. It keeps the play intent the Stop
+  found (on Android a stop leaves Media3's <code>playWhenReady</code> alone): after a Stop while playing, a remote Next plays the
+  next entry; after a Stop while paused, it loads the next entry and stays paused. Whether Stop should clear the queue
+  as the device does is a question for the owner; until then Stop keeps it. iOS now offers the lock screen's Next on
+  the last entry too, as Android already did, so a headset's or Bluetooth's Next there reaches the rule. Android's
+  session is also told the engine's own available commands, so a Media3 controller's Next on the last entry is not
+  refused.</p>
+<p><em>Amended 2026-12-01 (later).</em> No controller may change the speed, the pitch or the player's volume, or set the
+  device volume through the session: Android's engine never offers <code>COMMAND_SET_SPEED_AND_PITCH</code>, <code>COMMAND_SET_VOLUME</code>
+  or the device-volume set and adjust commands, the session takes them from every controller, and the engine's setters
+  for speed, pitch and volume do nothing. A speed would time-stretch the samples (by Sonic, or, with float output,
+  which bypasses Sonic, by the AudioTrack's playback params) and a volume would be a track gain in the mixer, against
+  the constitution's no-processing rule. The system volume stays the system's (owner decision 10): the session plays
+  locally, so the volume keys and the device's volume bar adjust the stream without the player.</p>
+<p><strong>PCM capture</strong> (debug builds only) is <code>startPcmCapture(path, maxDurationMs)</code> and <code>stopPcmCapture() -&gt; PcmCapture?</code>.
+It writes a WAV file of the engine's own rendered PCM (decoded, before the system mixer) to a path the test supplies.
+The result has the file's format and a mark (entry id and frame) where each entry's audio starts, so a gapless join
+test can find the join without guessing. It also lists the dropouts (<code>dropouts</code>, capture frames): where the output
+skipped a render cycle (an audio overload, frequent on a loaded CI simulator), so that a stretch of the entry was never
+rendered and the capture holds silence there. A test does not measure such a capture; it sets the case up again (at
+most three attempts, <code>untilUndisturbed</code> in <code>integration_test/support/engine_driver.dart</code>; most plays timed by the
+clock run under a capture for their dropouts too, one started with <code>holdAtEnd: false</code> so the engine's end path is the
+one it takes without a capture; the interruption cases in <code>engine_interrupt_ios_test</code> do not), and a capture with no
+dropout must pass. iOS reads a jump forward in the
+output unit's sample time; Android captures before the AudioTrack, where an underrun takes nothing out, and reports
+none. On iOS it is compiled out of release builds (<code>#if DEBUG</code>). On Android it is
+inert unless the app is debuggable. In a release Dart build, <code>NeupodAudio</code> throws before it reaches the engine.</p>
+<p><strong>Seams.</strong>
+- iOS: <code>TrackSource.swift</code>, a <code>TrackSource</code> protocol (processing format, length, file format, schedule on the node)
+  with <code>AVAudioFileSource</code> for the system formats, and <code>TrackSources.open</code>, the one place that chooses a source. The
+  engine now plays sources, not <code>AVAudioFile</code>s. An Ogg/Opus source goes in its own file, plus one line in
+  <code>TrackSources.open</code>.
+- Android: <code>NeupodRenderersFactory.kt</code> (a <code>DefaultRenderersFactory</code>) builds the service's renderers. The ALAC renderer
+  is added in <code>buildAudioRenderers</code>, and float or 24-bit output and the PCM capture go in <code>buildAudioSink</code>.</p>
+<p><strong>This PR's native side</strong> implements queue editing, <code>getQueue</code>, storing and reporting the modes, checking the next
+round (<code>bad-round</code>, <code>stale-round</code>), the start counter, and the 4.0 s skip-back boundary. The rest are stubs that keep
+today's behaviour:
+- repeat, gapless and the next round are stored but not applied;
+- the route is <code>unknown</code>;
+- <code>skipsUnplayable</code> is false, so Dart still skips;
+- PCM capture answers <code>unimplemented</code> in debug builds.</p>
+<p>The engine packages fill these in. <code>integration_test/playback_contract_test.dart</code> checks the contract on the emulator
+and the simulator:
+- the queue read back through the Android session;
+- entry ids through edits;
+- the start count on a restart;
+- the 3.9 s and 4.0 s Previous boundary;
+- the next round's refusals.</p>
+<h3 id="resume-the-queue-controller-prs-190-and-the-scan-complete-follow-up">Resume (the queue controller, PRs #190 and the scan-complete follow-up)<a class="headerlink" href="#resume-the-queue-controller-prs-190-and-the-scan-complete-follow-up" title="Permanent link">&para;</a></h3>
+<p>The resume rules are written down in <code>mobile/lib/domain/playback/resume.dart</code> (the firmware's <code>resume.c</code> rules and
+where the app keeps more). The parts that depend on the library:</p>
+<ul>
+<li>The record keeps each entry's file; songs are found again by file, not by library id.</li>
+<li><code>sources.last_complete_scan</code> (library schema 6) is set when a scan lists that folder in full. Every folder held gets
+  its row at the start of each scan, available or not, so a folder never listed (unavailable, or cut off by a kill)
+  shows as such. A song not found is gone when its file lies under the root of a folder listed in full (the root its
+  tracks share), or when every folder has been (a removed folder's songs then too); otherwise it is not known yet.
+  <code>ScanProgress.firstComplete</code> marks a folder's first complete scan, after which the app tries the restore again if
+  nothing is playing.</li>
+<li>A song there but unplayable for now (an iCloud file not on the phone) is not gone either.</li>
+<li>Songs not known yet, like unplayable ones, are left out of a restored queue, and the record is then rewritten without
+  them (the restored queue saves its own). If the saved song is one of them, nothing is restored and the record is kept.</li>
+<li>An engine that comes back empty with its start count dropped (Android's service recreated under the live app) is not
+  an end: the queue is restored from the record. Emptied with the count kept (a Clear from other code), the record goes.</li>
+<li>The record is cleared when the queue runs out, when every song in it is gone, or when its two parts do not match;
+  never because the library could not be read.</li>
+<li>A song not found by its file's URI is looked for by where it was (its folder and relative path), for a folder that
+  comes back under a new identity (removed and added again, picked again after a restore, an iOS container that
+  moved), only where exactly one file fits: <a href="../0017-resume-fallback/">0017</a>.</li>
+</ul>
+<h2 id="alternatives-considered">Alternatives considered<a class="headerlink" href="#alternatives-considered" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Keep repeat in Dart, and have the engine ask Dart at each track end.</strong> Rejected: the lock screen, Bluetooth and the
+  end of a track reach the engine with no Dart, and on Android the service plays on with no Flutter engine at all.
+  Asking Dart at the join also costs the gapless join.</li>
+<li><strong>Port the shuffle to Kotlin and Swift, so the engine can make its own rounds.</strong> Rejected: that would be three copies
+  of the firmware's rule (C, Dart and native), two of them without the vector tests against the compiled C that the
+  Dart port gets (constitution II).</li>
+<li><strong>Have the engine wrap in the same order, and Dart reorder afterwards with <code>setQueue</code>.</strong> Rejected: the first track of
+  the new round would be the old round's first, which can be the song that just ended, against the firmware's rule.
+  The join would also not be gapless.</li>
+<li><strong>Hand over only the next round's first entry</strong> (<code>wrap_first</code>, as <code>pq_peek_auto</code> does). Rejected: after the wrap the
+  engine needs the whole order, because the lock screen's Next must work at once.</li>
+<li><strong>Entry ids as indexes, or as track ids.</strong> Indexes change with every edit, and the same track can be queued twice.
+  Kept <code>&lt;queueId&gt;:&lt;n&gt;</code>, now with n never reused.</li>
+<li><strong>A separate "stop reason" field for ended versus idle.</strong> Rejected at first (2026-11-30) as redundant: the status,
+  the kept queue and the error seemed to say it all. Taken up on 2026-12-01 as <code>EngineEvent.stopReason</code>, for idle
+  only: <code>ended</code> still needs no reason, but idle covers both Next at the end and a plain Stop, which the firmware
+  handles differently (see "Ended versus idle").</li>
+<li><strong>A one-off "queue ended" event instead of a state field.</strong> Rejected: with no Flutter engine listening (Android's
+  service lives on) the event would be lost, and the app at its next launch would bring back a queue the user had
+  ended. A field on the state is read again by <code>getState</code> and <code>adoptQueue</code>, and <code>EngineQueue.endedQueueId</code> on disk
+  covers the process dying in between.</li>
+<li><strong>PCM capture by recording the device's output (a loopback).</strong> Rejected: not possible on iOS, and on Android it would
+  record the system mixer's resampled output, not the engine's.</li>
+</ul>
+<h2 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Firmware (read only): <code>app/runtime/play_queue.c</code> (<code>pq_next</code>, <code>pq_auto_next</code>, <code>pq_prev</code>, <code>pq_peek_auto</code>, <code>pq_commit</code>,
+  <code>wrap</code>, <code>pick_wrap_first</code>), <code>app/include/play_queue.h</code>, <code>app/runtime/player.c</code> (<code>player_gapless_enabled</code>,
+  <code>begin_track</code>, <code>apply_next</code>, <code>track_over</code>, <code>player_next</code>, <code>player_stop</code>, <code>go_idle</code>, <code>rs_queue_clear</code>).</li>
+<li>Media3 1.11.1: <code>DefaultRenderersFactory.buildAudioRenderers</code> and <code>buildAudioSink</code> (checked against the 1.11.1
+  artefact); <code>Player.EVENT_MEDIA_ITEM_TRANSITION</code>.</li>
+<li>Apple: <code>AVAudioPlayerNode.scheduleSegment</code> and <code>scheduleBuffer</code>; <code>AVAudioSession.Port</code>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Documentation licensed CC BY 4.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

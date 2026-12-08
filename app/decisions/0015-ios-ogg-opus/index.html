@@ -1,0 +1,2250 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Replacement logic board and firmware for the iPod Classic 6G">
+      
+      
+      
+        <link rel="canonical" href="https://stuartf303.github.io/neuPod/app/decisions/0015-ios-ogg-opus/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>0015: Ogg Vorbis and Ogg Opus on iOS - neuPod</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#0015-ogg-vorbis-and-ogg-opus-on-ios" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="neuPod" class="md-header__button md-logo" aria-label="neuPod" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            neuPod
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0015: Ogg Vorbis and Ogg Opus on iOS
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/StuartF303/neuPod" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    StuartF303/neuPod
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="neuPod" class="md-nav__button md-logo" aria-label="neuPod" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    neuPod
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/StuartF303/neuPod" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    StuartF303/neuPod
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../constitution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Constitution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../requirements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Requirements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Firmware
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Firmware
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime (RTOS, tasks, boot)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../audio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audio (I2S, tones, WAV)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../bluetooth/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bluetooth (BTstack, settings store)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../wifi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wi-Fi (lwIP, clock, secrets)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../ui-input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wheel input widgets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Touch input (600x450 boards)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../y2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Innioasis Y2 platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../esp32s3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ESP32-S3 platform (dev board)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Hardware
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../wiring-phase1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Phase 1 wiring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../click-wheel-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Click-wheel protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../display-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display bring-up tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    microSD storage and tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../rp2350-amoled241/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Waveshare RP2350 AMOLED dev board
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../i2c-peripherals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I2C peripherals (fuel gauge, haptics)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../bench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bench practice and test order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../teardown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Donor teardown (photos, findings)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture decision records
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0001-rp2350-phase1-platform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 RP2350 as Phase 1 platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0002-display-st7789-spi-phase1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 ST7789 SPI display
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0003-audio-quality-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 Audio quality policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0004-donor-ipod-classic-6g/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Donor iPod Classic 6G
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0005-firmware-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Firmware architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0006-storage-microsd-sdio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Storage microSD SDIO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0007-bluetooth-audio-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Bluetooth audio path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0008-card-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Card format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0009-rtos-freertos-smp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 RTOS FreeRTOS (amended)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0010-ui-lvgl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 UI toolkit LVGL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0011-bare-metal-audio-core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0011 Bare-metal audio core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0012-audio-codec-final-board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0012 Final-board audio codec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0013-bluetooth-ram-psram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0013 BT stage 2 RAM and PSRAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0014-ota-ab-partitions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0014 OTA A/B partitions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0015-clock-plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0015 Clock plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0016-gapless-playback-and-play-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0016 Gapless playback and the play queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0017-music-library-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0017 Music library index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0018-ui-resolution-profiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0018 UI resolution profiles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0019-bluetooth-audio-sink-boundary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0019 Bluetooth audio boundary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0020-hold/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0020 Hold
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0021-power-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0021 Power and sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0022-one-player-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0022 One player UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/0023-headphone-jack-reuse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0023 Headphone jack reuse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Context
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Context">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#does-avaudiofile-decode-ogg-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Does AVAudioFile decode Ogg now?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decision
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences-and-risks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Consequences and risks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sources
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="0015-ogg-vorbis-and-ogg-opus-on-ios">0015: Ogg Vorbis and Ogg Opus on iOS<a class="headerlink" href="#0015-ogg-vorbis-and-ogg-opus-on-ios" title="Permanent link">&para;</a></h1>
+<p>Status: Accepted (2026-11-30) · Owner: Audio engineer · Carries out owner decision 5 (spec, 21 November 2026) and the
+iOS side of <a href="../0001-audio-engine/">0001</a>; fills the <code>TrackSource</code> seam of <a href="../0014-playback-contract/">0014</a></p>
+<h2 id="context">Context<a class="headerlink" href="#context" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The spec's formats include Opus and Ogg Vorbis. Owner decision 5: on iOS they are played through bundled Xiph
+  decoders (libogg, libvorbis, libopus, BSD-3), because iOS has no decoder for them that apps can use.</li>
+<li>Playback rules: gapless between consecutive tracks of the same format, no resampling or processing in the app
+  (spec, Playback; constitution V). The fixtures' manifest requires the exact length for lossy files: the Vorbis
+  granule and the Opus pre-skip and end granule trimmed, with no allowance.</li>
+<li>The app's minimum is iOS 18 (decision 0001). The engine is one <code>AVAudioPlayerNode</code>; the current track and the next
+  are scheduled back to back, each by its <code>TrackSource</code> (0014). A source must schedule its whole range at once,
+  because the engine schedules the next track's range straight after it.</li>
+<li>Team rules: packages chosen from current release history, no network fetch at build time beyond what SwiftPM
+  already resolves, licences kept current.</li>
+</ul>
+<h3 id="does-avaudiofile-decode-ogg-now">Does AVAudioFile decode Ogg now?<a class="headerlink" href="#does-avaudiofile-decode-ogg-now" title="Permanent link">&para;</a></h3>
+<p>Checked 2026-11-30 with the fixtures <code>vorbis_44k_st.ogg</code> (44100 frames) and <code>opus_48k_st.opus</code> (48000 frames):</p>
+<table>
+<thead>
+<tr>
+<th>System</th>
+<th>Ogg Vorbis</th>
+<th>Ogg Opus</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macOS 27.2 (this Mac)</td>
+<td>Opens, <code>length</code> 44100, but reading returns <strong>43972</strong> frames: 128 short, so not exact and not gapless</td>
+<td>Opens and reads 48000 frames</td>
+</tr>
+<tr>
+<td>iOS 27.2 simulator (Xcode 27.2 on this Mac, checked 2026-12-01)</td>
+<td><strong>Does not open</strong>: <code>ExtAudioFileOpenURL</code> fails with <code>1685348671</code> (<code>dta?</code>, unsupported data format), for both Vorbis fixtures</td>
+<td>Opens (<code>opus</code> format), <code>length</code> 48000, reads exactly 48000 frames</td>
+</tr>
+<tr>
+<td>iOS 26.5 simulator (CI)</td>
+<td>Not checked here; CI runs the Ogg tests through the bundled decoders, which do not depend on it</td>
+<td>Not checked</td>
+</tr>
+<tr>
+<td>iOS 18 (the minimum)</td>
+<td>No Apple document lists Ogg; decision 0001's sources found no Vorbis decoder for apps</td>
+<td>Same</td>
+</tr>
+<tr>
+<td>iOS 27 on a real iPhone</td>
+<td>Not checked on a device</td>
+<td>Not checked</td>
+</tr>
+</tbody>
+</table>
+<p>So the system cannot be relied on for either format across iOS 18 to 27, and where it opens Vorbis it is not exact.
+The bundled decoders are used on every iOS version, and they are chosen by the file's content before AVAudioFile is
+tried, so a later iOS that opens Ogg itself does not change what plays.</p>
+<h2 id="options-considered">Options considered<a class="headerlink" href="#options-considered" title="Permanent link">&para;</a></h2>
+<p>All checked on 2026-11-30 against GitHub's API and downloads.xiph.org.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Versions (date)</th>
+<th>Licence</th>
+<th>Build</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Vendored Xiph C sources as SwiftPM C targets</strong></td>
+<td>libogg 1.3.6 (2025-06-16), libvorbis 1.3.7 (2020-07-04, still the latest; commits to Aug 2026), libopus 1.6.1 (the release the fixtures' <code>opusenc</code> used; commits to 27 Nov 2026), opusfile 0.12 (2020-06-27, still the latest; commits to Mar 2026)</td>
+<td>BSD-3-Clause, all four</td>
+<td>Compiled from source by Xcode with the plugin. Nothing fetched</td>
+<td>We pin and update the sources ourselves (<code>scripts/app/vendor_xiph.sh</code>)</td>
+</tr>
+<tr>
+<td>sbooth <code>ogg-</code>, <code>vorbis-</code>, <code>opus-binary-xcframework</code> (SwiftPM binary targets)</td>
+<td>ogg 0.1.3 (2025-11-30), vorbis 0.1.2 (2024-11-15), opus 0.3.0 (2026-02-13); no opusfile</td>
+<td>BSD-3-Clause (opus repo: no SPDX id on GitHub)</td>
+<td>Prebuilt xcframeworks downloaded by SwiftPM</td>
+<td>One maintainer, 2 to 10 stars. Prebuilt binaries we cannot rebuild from the repo, a network fetch at resolution, and no opusfile, so Opus seeking, pre-skip and end trimming would be ours to write</td>
+</tr>
+<tr>
+<td>SFBAudioEngine 0.15.0 (2026-11-12)</td>
+<td></td>
+<td>MIT, pulls the binary xcframeworks above and more</td>
+<td>SwiftPM, many binary dependencies</td>
+<td>A whole player engine (its own AVAudioEngine graph and decoders for many formats); we need two decoders for the engine we have</td>
+</tr>
+<tr>
+<td>alta/swift-opus 0.0.2 (2022-02-28)</td>
+<td></td>
+<td>BSD-3-Clause</td>
+<td>SwiftPM, vendors libopus</td>
+<td>Opus packets only (no Ogg, no Vorbis), no release since 2022</td>
+</tr>
+<tr>
+<td>AVAudioFile only</td>
+<td></td>
+<td></td>
+<td></td>
+<td>See the table above: not on iOS 18, not exact for Vorbis where it opens</td>
+</tr>
+<tr>
+<td>FFmpeg (as media_kit)</td>
+<td></td>
+<td>LGPL</td>
+<td></td>
+<td>Rejected in 0001 (LGPL relinking in App Store builds, size)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="decision">Decision<a class="headerlink" href="#decision" title="Permanent link">&para;</a></h2>
+<p><strong>Vendor the four Xiph libraries as C targets of the <code>neupod_audio</code> Swift package</strong>, and play Ogg through a new
+<code>OggTrackSource</code>:</p>
+<ul>
+<li><strong>Sources.</strong> <code>scripts/app/vendor_xiph.sh</code> downloads the four release tarballs from downloads.xiph.org, checks their
+  SHA-256 (libogg's and libvorbis's against the GitHub release assets, Opus's against Xiph's <code>SHA256SUMS.txt</code>), and
+  copies only the library C files the build uses into <code>ios/neupod_audio/Sources/XiphOgg</code>, <code>XiphVorbis</code>, <code>XiphOpus</code> and
+  <code>XiphOpusfile</code>, each with its <code>COPYING</code>. Files are unchanged; we write only the module maps and libogg's
+  <code>config_types.h</code> (configure's output for Apple platforms). <code>--check</code> rebuilds the tree and diffs it. Left out:
+  tests, docs, build systems, the Vorbis encoder (<code>vorbisenc.c</code> and its tables), Opus's x86/ARM/MIPS code and DNN
+  models, opusfile's <code>http.c</code> (no network code at all, <code>OP_DISABLE_HTTP</code>). libopus's own encoder files stay in (its
+  library is one unit); the linker drops what is not called.</li>
+<li><strong>Build.</strong> Portable C, configure's defaults for a float build (<code>OPUS_BUILD</code>, <code>USE_ALLOCA</code>, <code>HAVE_LRINT(F)</code>), no
+  assembly or intrinsics: decoding is far faster than real time without them. Xcode builds it with the plugin; no
+  CocoaPods path (the app uses Swift Package Manager only).</li>
+<li><strong>Decoding.</strong> vorbisfile and opusfile. Both give the exact length from the granule positions (<code>ov_pcm_total</code>,
+  <code>op_pcm_total</code>), trim the start (Opus pre-skip) and the end padding, and seek to the sample. PCM is 32-bit float at
+  the stream's own rate and channel count, in the same standard format AVAudioFile gives, so an Ogg track joins
+  gaplessly with the next whenever the engine's rule allows (same rate, channels and layout), Ogg or not. Opus
+  always decodes at 48 kHz, its coding rate; the header's "input rate" is informational and is not resampled to.
+  The Opus header's output gain is applied, as the Opus spec requires; no ReplayGain or R128 track gain. Channels
+  are mapped from the Vorbis order (Vorbis I 4.3.9, also Opus mapping family 1) to Core Audio layouts for 1 to 8
+  channels; Opus mapping family 255 and more than 8 channels are discrete, in file order. A chained file whose links
+  change rate or channel count is refused. The format line reads <code>VORBIS 44.1</code>, <code>OPUS 48</code> (codec <code>vorbis</code> or
+  <code>opus</code>, no bit depth).</li>
+<li><strong>Scheduling.</strong> The engine wants the whole range scheduled at once, ahead of the next track's. <code>OggTrackSource</code>
+  schedules every buffer of the range at once, but the buffers share a ring of 16 chunks of 32768 frames (about
+  11 s at 48 kHz, 4 MB for stereo). Buffer <code>k</code> points at slot <code>k % 16</code>. A background queue decodes chunk <code>k</code> once
+  the node has consumed chunk <code>k - 16</code>; the first two chunks are decoded before <code>schedule</code> returns, so the start
+  never waits. AVAudioPlayerNode reads a buffer's memory when it plays it, not when it is scheduled (checked by
+  offline rendering, below). Memory stays a few MB per track however long the track is, and the next track is
+  ready many seconds before the join. When the engine lets go of a source (a seek, a skip, a new queue), decoding
+  for it stops.</li>
+<li><strong>Choosing.</strong> <code>TrackSources.open</code> reads the file's first page: <code>OggS</code>, then a first packet of <code>\x01vorbis</code> or
+  <code>OpusHead</code>. That goes to <code>OggTrackSource</code>, whatever the file is called; anything else (Ogg FLAC and Speex
+  included) goes to AVAudioFile as before.</li>
+<li><strong>Failures.</strong> A file that does not open, has no readable length, or whose first audio does not decode throws from
+  <code>TrackSources.open</code>, so the engine reports the entry as unplayable like any other (<code>EngineEvent.errorMessage</code>).
+  Damage later in a file (a lost page) is skipped; what cannot be decoded plays as silence for the rest of the
+  scheduled range, never as old audio from the ring.</li>
+</ul>
+<h2 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Host build of the vendored sources (every object linked explicitly, so no missing symbol hides in an archive):
+  all four fixtures decode to exactly the manifest's frame counts (44100, 48000, 32989, 33161), RMS within 0.02 dB of
+  the manifest's -11.07.</li>
+<li>Offline rendering through <code>AVAudioEngine</code> (manual rendering mode) with <code>OggTrackSource</code> on an <code>AVAudioPlayerNode</code>,
+  compared with a straight decode: bit-identical for the single fixtures, the gapless Vorbis pair scheduled back to
+  back (66150 frames, the join included), a 30 s Vorbis and Opus (past the ring, so the slot reuse is exercised), the
+  30 s Vorbis twice in a row, and seeks a third of the way in (Vorbis bit-identical; Opus within 0.002 after 0.1 s,
+  as Opus's decoder state after a seek legitimately differs from a straight decode, with no shift). Six-channel Opus
+  maps to the same channels as Apple's own Opus decoder on macOS 27.</li>
+<li><code>integration_test/ogg_opus_ios_test.dart</code> on the iOS simulator: the reported format, the exact duration, playback
+  ending on time (by the wall clock, after an untimed warm-up play), a seek, the gapless Vorbis pair joining without
+  a reload at exactly frame 32989 (the engine's PCM capture, 0014) and on time, a Vorbis file named <code>.m4a</code> played by
+  content, and a damaged Ogg failing as unplayable. The Vorbis and Opus cases of <code>audio_decode_test.dart</code> and
+  <code>gapless_join_test.dart</code> check the rendered PCM frame by frame.</li>
+<li><strong>An early end found on the way, in the engine, not the decoder.</strong> One run saw the Vorbis file "end" 0 ms after it
+  started. The cause: when the system stops <code>AVAudioEngine</code> (a route or hardware-format change, session
+  reactivation), the player node calls the current segment's <code>.dataPlayedBack</code> completion at once, and that can reach
+  the main actor before <code>AVAudioEngineConfigurationChange</code> invalidates the schedule, so the engine took the stop for
+  the end of the track (or a gapless advance). Traced on the simulator with a debug hook that stops the engine and
+  posts the configuration change 100 ms later (<code>debugEngine("configurationChange")</code>): the completion arrived 9 ms
+  after the stop with the engine stopped and the node's sample time unknown, and the track ended with 691 ms left
+  (FLAC through AVAudioFile likewise, 7 ms; the gapless Vorbis pair skipped to B after 24 ms).</li>
+<li><strong>How the engine tells a stop from an end</strong> (after review). A completion is a stop only when the engine is not
+  running or the node has no render time: the position is held and the configuration change reloads from it, or the
+  engine reloads by itself 0.5 s later if no configuration change comes. A running node whose sample time is short of
+  the end is not a stop: its time moves once per render cycle, and <code>.dataPlayedBack</code> can come first, by up to a cycle
+  (4096 frames, 93 ms, when iOS is locked in the background). The engine looks again once the rest should have
+  rendered, and never invalidates for it. A first version allowed 20 ms and invalidated otherwise, which on a device
+  could have stalled a natural end.</li>
+<li>Bounded (follow-up to #194): the engine looks again at most 0.25 s later each time, and a node time that has not
+    moved for 0.2 s (over two 93 ms cycles) while the engine runs is a stop. Without that, a stall the engine was not
+    told of would have waited out the rest of the track, and a time stuck for good would have been looked at for
+    ever. <code>freezeNode</code> pins the engine's reading of the node's time and delivers its completion early. It is a fake:
+    a disconnected or paused node reports not playing, and AVAudioEngine has no public way to stop a node's time
+    while it says it plays, so it tests the engine's decision, not the system's behaviour.</li>
+<li>If the fallback reload cannot start the output (too soon after the system stopped it), it keeps the play intent
+    and <code>needsReload</code>, shows no error, and retries once 1.5 s later; a configuration change or an interruption in
+    between still reloads or pauses as usual. <code>failNextStart</code> makes the next start throw.</li>
+<li>On the simulator, the session gives the 93 ms buffer it is asked for (<code>ioBufferDuration</code> 0.0929 s), but every
+    natural completion there arrived with the node's time already at the end (11 of 11 traced), so the large-buffer
+    tests guard the end and the join with that buffer but cannot show the early completion. <code>earlyCompletion</code>
+    delivers the completion a third of the way in, with the node playing. With the 20 ms rule put back, the single
+    track and the gapless pair both stalled (30 s, no end, no join); with the fix both end and join on time. The real
+    timing is on the device checklist.</li>
+<li>A media services reset builds a new engine and node and reloads where it was, playing on or staying paused.
+    Every scheduled source is cancelled before the node is stopped (<code>TrackSource.cancel</code>), so a stopped Ogg feed stops
+    decoding at once.</li>
+<li><code>engine_interrupt_ios_test.dart</code> covers all of these: the configuration change race (an Ogg file, an AVAudioFile, a
+  gapless pair), a stop with no notification, a media services reset playing and paused, an early completion (a
+  track, a gapless pair), a node whose time stands still, a fallback reload whose start fails, and a natural end and a
+  gapless join with a 93 ms IO buffer (the preference found is put back after).</li>
+<li><strong>Hostile headers and failed seeks</strong> (after review). A Vorbis or Opus header claiming more than 8 channels, or a
+  Vorbis rate outside 8 to 384 kHz, is reported unplayable before anything is allocated for it (tested with the
+  fixture's rate rewritten to 4 kHz and 400 kHz, CRC recomputed). A failed <code>ov_pcm_seek</code> or <code>op_pcm_seek</code> leaves the
+  decoder exhausted, so the rest is silence rather than audio from the wrong place; a ring slot is cleared once the
+  node has consumed it, so a decoder that falls behind gives silence, not audio a ring old.</li>
+<li>Run on the iOS 27.2 simulator (iPhone 17, debug, 2026-12-01) with the engine fix, all passing:
+  <code>ogg_opus_ios_test.dart</code> (Vorbis played 1000 ms in 1043 ms by the wall clock, Opus in 1056 ms, the last 400 ms
+  after a seek in 458 ms, the gapless pair's join at 792 ms and end at 1552 ms);
+  <code>engine_interrupt_ios_test.dart</code> (interrupted at about 310 ms, the rest took 948 ms for Vorbis and 925 ms for
+  FLAC, against 670 and 691 ms of audio; the gapless pair moved to B 625 ms after, with 439 ms of A left);
+  <code>playback_ios_engine_test.dart</code>, <code>alac_flac_test.dart</code>; and the test engineer's <code>playback_rules_test.dart</code>,
+  <code>gapless_join_test.dart</code> (<code>gapless_vorbis</code>: B's first frame at A's 32989, offset 0, window correlation 0.9980 at
+  lag 0) and <code>audio_decode_test.dart</code> (the Vorbis and Opus cases: exactly the manifest's frame count, the RMS in
+  tolerance, best lag 0), from branch <code>test/app-playback-rules</code>.</li>
+</ul>
+<h2 id="consequences-and-risks">Consequences and risks<a class="headerlink" href="#consequences-and-risks" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>App size:</strong> about 384 KB. Measured 2026-12-01 with <code>flutter build ios --release --no-codesign</code> (Xcode 27.2,
+  arm64), this branch against the same tree without the Xiph targets and <code>OggTrackSource</code>: the Runner binary grows
+  from 990,032 to 1,383,272 bytes (+393,240), <code>Runner.app</code> from 22,028 to 22,412 KB, and the zipped app by
+  201,512 bytes (about 197 KB). The frameworks (App, Flutter, sqlite3) are unchanged.</li>
+<li><strong>Updates are ours.</strong> Security fixes in the Xiph libraries must be watched for and vendored with the script. libogg
+  and libopus release every year or two; libvorbis and opusfile have had no release since 2020 but are maintained.</li>
+<li><strong>Only a real iPhone shows:</strong> decoding speed and battery on an older phone (the ring gives 11 s of headroom at
+  48 kHz, 2.7 s at 192 kHz Vorbis), whether a real iPhone opens Ogg in AVAudioFile where the simulator does not (it
+  does not change what plays), the gapless join measured by ear and by capture on the device, and, locked in the
+  background (a 93 ms IO buffer), whether <code>.dataPlayedBack</code> comes before the node's time reaches the end and the end
+  and the join still land on time (the simulator never shows it; <code>earlyCompletion</code> stands in for it). A real media
+  services reset (Settings, Developer, Reset Media Services) should leave playback where it was.</li>
+<li><strong>Decoding at a gapless join: measured, then moved off the main thread</strong> (2026-12-01). At a join the engine opens
+  and pre-schedules the entry after the new current one (<code>AudioEngine.scheduleNext</code>): the file opened (Ogg: the
+  headers, <code>op_pcm_total</code>/<code>ov_pcm_total</code>, the check's 4096-frame decode), then, for Ogg, a seek, two 32768-frame chunks
+  decoded and one buffer made and scheduled per chunk of the whole track. The same code (<code>TrackSource.swift</code>,
+  <code>OggTrackSource.swift</code>, <code>AlacCheck.swift</code>, built <code>-O</code> against Homebrew's libogg, libvorbis, opus and opusfile) timed
+  natively on the M-series Mac the simulator runs on, against an <code>AVAudioEngine</code> in offline rendering; warm runs 2 to
+  6 of each, the first (codec load) left out. The simulator itself could not be used (the Mac's disk was full); its
+  Debug build compiles the Xiph sources without optimisation, so it would be slower still. Main-thread time per join:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>File (240 s unless said)</th>
+<th>Before: all on main</th>
+<th>After: off main (open, prepare)</th>
+<th>After: on main (schedule)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FLAC 16/44.1</td>
+<td>0.8 to 1.3 ms</td>
+<td>0.3 to 0.4 ms</td>
+<td>0.3 to 0.4 ms</td>
+</tr>
+<tr>
+<td>ALAC 16/44.1 (with the ALAC check, decision 0016)</td>
+<td>2.6 to 2.8 ms</td>
+<td>2.3 to 2.6 ms</td>
+<td>0.3 ms</td>
+</tr>
+<tr>
+<td>MP3 256k</td>
+<td>0.3 to 0.4 ms</td>
+<td>0.2 to 0.8 ms</td>
+<td>0.1 ms</td>
+</tr>
+<tr>
+<td>AAC 256k</td>
+<td>1.9 to 2.0 ms</td>
+<td>1.7 to 1.9 ms</td>
+<td>0.3 ms</td>
+</tr>
+<tr>
+<td>Vorbis q6</td>
+<td>3.6 to 7.5 ms</td>
+<td>3.2 to 3.6 ms</td>
+<td>0.2 to 0.4 ms</td>
+</tr>
+<tr>
+<td>Opus 160k</td>
+<td>3.9 to 4.3 ms</td>
+<td>3.7 to 4.2 ms</td>
+<td>0.3 to 0.5 ms</td>
+</tr>
+<tr>
+<td>Opus 64k, one hour</td>
+<td>7.8 to 13.5 ms</td>
+<td>4.0 to 4.3 ms</td>
+<td>3.4 to 5.6 ms</td>
+</tr>
+</tbody>
+</table>
+<p>An M-series core is two to four times an older iPhone's, so Vorbis and Opus joins (and any hour-long Ogg file) would
+  take more than a 60 Hz frame (16.7 ms) there, and the hour of Opus does on the Mac in some runs. So at a join (and
+  only there: a command already waits for the current track's own open) <code>scheduleNext(offMain:)</code> opens the source and
+  runs <code>TrackSource.prepare</code> (Ogg: the seek, the first chunks and every buffer) on a serial <code>neupod_audio.prepare</code>
+  queue, and schedules it on the node back on the main actor only if nothing changed meanwhile (the generation, the
+  current segment with nothing after it, the entry wanted, the format); otherwise it is dropped. The node and all
+  engine state stay on the main actor; the source is handed over once, one thread using it at a time. What stays on
+  the main thread is handing the buffers to the node: about 1 us per buffer, one per 0.7 s of audio (3 to 6 ms for
+  an hour). The join itself is unchanged (the node already plays the pre-scheduled segment).</p>
+<p>The rules around it (after review, 2026-12-01):
+  - <strong>Short entries stay on the main thread.</strong> When the new current entry is under 1 s (<code>offMainShortest</code>), its
+    follower is opened and scheduled on the main thread as before, so a short track (CI's 0.3 to 0.75 s fixtures, a
+    real short track) never risks its join on the queue's latency. From 1 s up the work goes to the queue.
+  - <strong>A late result is dropped.</strong> If the result comes back with the node within 100 ms (<code>lateMargin</code>, two render
+    cycles of iOS's largest 93 ms IO buffer) of the current segment's end, or past it, it is not scheduled: the node
+    may have played out, and a follower scheduled then would start after a gap that would pass for a gapless join.
+    The end then finds nothing pre-scheduled and loads the follower with an ordinary stop and start, as for a format
+    change; the load's flush drops anything still in flight.
+  - <strong>Stale work stops early.</strong> The queue reads the engine's generation (a lock-protected copy) before opening and
+    before preparing; a flush meanwhile skips the rest.
+  - <strong>No second open.</strong> A queue change that wants the entry a prepare in flight is already opening does not open it
+    again on the main thread.</p>
+<p>Tests (<code>engine_prepare_ios_test.dart</code>, iOS; debug hooks <code>delayPrepare:&lt;ms&gt;</code> to force the off-main path for short
+  entries and hold the result back, <code>prepareStats</code>, <code>liveOggFeeds</code>): a Vorbis A, B, A queue and an Opus track under
+  repeat one, both joined off main, start each entry exactly its length after the one before and repeat the first
+  play sample for sample; a result held back 800 ms past Next, a seek, repeat one, gapless off, a new queue or a media
+  services reset is dropped, with the start count and the capture's marks as the command alone gives (with a WAV and
+  with an Opus file as the follower); a result still out when a 0.3 s current entry ends is dropped and the follower
+  plays once, by a load; no Ogg feed outlives <code>clear()</code>. The pre-existing tests (<code>gapless_join_test</code>,
+  <code>playback_contract_test</code>, <code>playback_ios_engine_test</code>, <code>ogg_opus_ios_test</code>) keep the main-thread path covered: their
+  Ogg and gapless pairs are two-entry queues, or under 1 s, so none of them prepares off main.
+- <strong>Very long files</strong> (hours) schedule one buffer per 0.7 s up front, about 5,000 per hour. Cheap, but measured only
+  on the simulator.
+- Opus's patent licences: libopus's <code>COPYING</code> points to the royalty-free licences of Xiph.Org, Microsoft and
+  Broadcom; nothing further is required to ship it.</p>
+<h2 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Release history: <code>gh api repos/xiph/{ogg,vorbis,opus,opusfile}/releases</code> and <code>/tags</code>; downloads.xiph.org/releases;
+  <code>gh api repos/sbooth/{ogg,vorbis,opus}-binary-xcframework</code>, <code>sbooth/SFBAudioEngine</code>, <code>alta/swift-opus</code>.</li>
+<li>vorbisfile API (<code>ov_fopen</code>, <code>ov_pcm_total</code>, <code>ov_pcm_seek</code>, <code>ov_read_float</code>), opusfile API (<code>op_open_file</code>,
+  <code>op_pcm_total</code>, <code>op_pcm_seek</code>, <code>op_read_float</code>) in the vendored headers. Vorbis I specification 4.3.9 (channel
+  order); RFC 7845 (Ogg Opus: pre-skip, end trimming, output gain, mapping families).</li>
+<li>Apple: <code>AVAudioPCMBuffer(pcmFormat:bufferListNoCopy:deallocator:)</code>, <code>AVAudioPlayerNode.scheduleBuffer(_:completionCallbackType:completionHandler:)</code>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Documentation licensed CC BY 4.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
