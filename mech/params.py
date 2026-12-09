@@ -1,9 +1,21 @@
 """neuPod mechanical model — every dimension in one place.
 
-Units: mm.  Frame: origin at the midpoint of the two mid-frame locating pins,
-X across the device (+X = right when viewed from the front), Y along the device
-(+Y toward the LCD / headphone-jack end), Z toward the front glass.  Z = 0 is the
-REAR (component) face of the donor logic board, i.e. the face that looks at the ribs.
+Units: mm.  Two frames:
+
+  datum (used everywhere inside mech/): origin at the midpoint of the two mid-frame
+  locating pins, X across the device (+X = right when viewed from the front), Y along
+  the device (+Y toward the LCD / headphone-jack end), Z toward the front glass.
+  Z = 0 is the REAR (component) face of the logic board, which sits directly on the
+  front face of the frame's rib web.
+
+  world (every exported STEP/STL): the same axes, but X/Y centred on the case outline
+  and Z = 0 on the outer back face, so the device sits flat on the XY plane, face up,
+  top end at +Y.  to_world() converts; WORLD_SHIFT is the offset.
+
+Frame orientation (30 Nov 2026, Stuart): the crossbar side of the mid-frame faces the
+FRONT panel (its top touches the back of the front panel, level with the display top).
+So scan 1106_03frame_top is the front face and frame-new1-btm the rear; the earlier
+stack had the frame upside down.
 
 Every value is registered with P(name, value, source, note).  `source` is one of
     measured   — caliper/ruler on the donor (Stuart, 5 Nov 2026 teardown)
@@ -43,12 +55,14 @@ DEPTH_MODEL = P("DEPTH_MODEL", os.environ.get("NEUPOD_DEPTH_MODEL", "derived"), 
 SHELL_L = P("SHELL_L", 103.5, "datasheet", "everymac, length (Y)")
 SHELL_W = P("SHELL_W", 61.8, "datasheet", "everymac, width (X)")
 SHELL_T = P("SHELL_T", 10.5, "datasheet", "everymac, thin; thick variant 13.5")
-SHELL_CORNER_R = P("SHELL_CORNER_R", 7.0, "estimate", "plan-view corner radius")
-BACK_SHELL_WALL = P("BACK_SHELL_WALL", 0.5, "estimate", "stainless back shell wall")
-BACK_SHELL_SIDE_H = P("BACK_SHELL_SIDE_H", 7.8, "scan",
-                      "inner floor to rim; outer scan: back face to rim 8.3 minus the wall (floor did not scan — polished steel)")
-FRONT_PLATE_T = P("FRONT_PLATE_T", 0.8, "estimate",
-                  "aluminium bezel + glass treated as one slab; measure at the wheel hole")
+SHELL_CORNER_R = P("SHELL_CORNER_R", 6.1, "scan", "plan-view outer corner radius (back_in scan, 5.85–6.35)")
+BACK_SHELL_WALL = P("BACK_SHELL_WALL", 0.5, "estimate", "back shell FLOOR thickness (the polished floor did not scan)")
+BACK_SHELL_SIDE_WALL = P("BACK_SHELL_SIDE_WALL", 1.05, "scan", "side wall thickness at the straight section (back_in: outer 62.1, inner 60.05)")
+BACK_DEPTH = P("BACK_DEPTH", 8.3, "scan", "outer back face to rim. CALIPER")
+RIM_BELOW_FRONT_IN = P("RIM_BELOW_FRONT_IN", 0.71, "measured",
+                       "back-shell rim below the inside face of the front panel = below the frame crossbar top (Stuart, 30 Nov)")
+INT_W = P("INT_W", 60.05, "scan", "back shell inner width, straight wall just below the rim (59.9 at 4–5 mm deep)")
+INT_L = P("INT_L", 101.3, "scan", "back shell inner length")
 HDD_CAVITY_T_STATED = P("HDD_CAVITY_T_STATED", 7.0, "measured",
                         "Stuart: 70x55x5 disk + 1 mm bumpers → 7 mm 'free cavity' (conflicts with envelope, see report)")
 
@@ -56,51 +70,65 @@ HDD_CAVITY_T_STATED = P("HDD_CAVITY_T_STATED", 7.0, "measured",
 # Datum: locating pins and the donor logic board
 PIN_D = P("PIN_D", 1.5, "estimate", "locating-pin diameter")
 PIN_PITCH = P("PIN_PITCH", 26.4, "photo", "pins stand where the lower vertical ribs meet the bottom wall, just outside each rib, either side of the dock (photo 16 scaled by the scanned strap width; too thin to scan). CALIPER")
-PIN_H = P("PIN_H", 2.5, "estimate", "pin height above the rib plane (through the board)")
+PIN_H = P("PIN_H", 0.9, "estimate", "pin height above the rib plane: through the 0.4 board, below the front panel (1.45 above the ribs)")
 
 BOARD_W = P("BOARD_W", 55.0, "measured", "donor 820-2437, X (scan 55.4 incl. edge bleed)")
 WHEEL_TO_TOP = P("WHEEL_TO_TOP", 17.2, "scan", "centre switch to the board's top main edge (pcb scan)")
 BOARD_TAB = P("BOARD_TAB", (20.0, 1.9), "scan", "tab at the top-edge centre, X × Y (teardown finding 11)")
-BOARD_T = P("BOARD_T", 1.0, "estimate", "donor board thickness; new board target 1.0–1.2")
+BOARD_T = P("BOARD_T", 0.4, "measured", "donor board thickness (Stuart: 0.4); new board target 1.0–1.2 needs a reworked frame")
 BOARD_DOCK_NOTCH = P("BOARD_DOCK_NOTCH", (19.5, 2.0), "scan", "donor notch in the dock edge for the 30-pin connector, width × depth (pcb scan edge dips at ±9.5; depth estimate)")
 BOARD_CORNER_R = P("BOARD_CORNER_R", 1.5, "estimate")
-DOCK_AP_W = P("DOCK_AP_W", 21.0, "measured", "dock hole in the back shell, width X, ends fully rounded (Stuart; scan 21.2)")
-DOCK_AP_H = P("DOCK_AP_H", 3.0, "measured", "dock hole height Z (scan reads 1.5 — edges eroded)")
+DOCK_AP_W = P("DOCK_AP_W", 23.0, "measured", "dock hole in the steel back shell, width X (insert removed; Stuart, 30 Nov). The old 21 was the plastic insert's opening")
+DOCK_AP_H = P("DOCK_AP_H", 4.0, "measured", "dock hole height Z in the steel (insert removed)")
+DOCK_AP_R = P("DOCK_AP_R", 0.5, "estimate", "small corner radius on the steel hole")
+DOCK_AP_TOP_BELOW_RIM = P("DOCK_AP_TOP_BELOW_RIM", 1.4, "measured", "rim to the top edge of the steel hole")
+DOCK_AP_WALL_T = P("DOCK_AP_WALL_T", 0.3, "measured", "steel thickness around the hole (the end wall is thinned there)")
+DOCK_INSERT = P("DOCK_INSERT", (30.0, 5.0, 1.5), "measured",
+                "black plastic dock bezel X × Z × FLANGE thickness (1.5 around the screw holes); a 0.3 lip in front passes through the steel hole, flush outside")
+DOCK_INSERT_SCREW_PITCH = P("DOCK_INSERT_SCREW_PITCH", 27.0, "measured", "two PH000 screws, centre to centre")
+DOCK_INSERT_SCREW_D = P("DOCK_INSERT_SCREW_D", 1.3, "estimate", "clearance hole for an M1.0–M1.2 screw. CALIPER: screw size and length")
+DOCK_BOSS_T = P("DOCK_BOSS_T", 1.05, "derived", "outer face to the screw-tab face = 0.3 steel + the 0.75 indent in the plastic (Stuart measured ~1.4 in the shell; hard to reach, CALIPER)")
+DOCK_BOSS_WH = P("DOCK_BOSS_WH", (2.5, 4.0), "measured", "screw step-ups are rectangular metal tabs, X × Z (Z hard to measure, ~4); the plastic has indents for them")
+DOCK_INSERT_EAR_T = P("DOCK_INSERT_EAR_T", 0.75, "measured", "plastic thickness where the screws go through (the tab indents take the other 0.75 of the 1.5 flange)")
 DOCK_AP_CX = P("DOCK_AP_CX", 0.4, "scan", "dock hole centre X (back_shell_in end wall)")
-DOCK_AP_ZC = P("DOCK_AP_ZC", -1.5, "scan", "dock hole centre Z in the datum: ~2 mm BEHIND the front board mid-plane. ±1 mm (shell floor did not scan) — CALIPER: hole centre to the back face")
+DOCK_AP_BELOW_RIM = P("DOCK_AP_BELOW_RIM", DOCK_AP_TOP_BELOW_RIM + DOCK_AP_H / 2, "derived", "dock hole centre below the back-shell rim (3.4; the scan read 3.6)")
 SCREW_D = P("SCREW_D", 1.6, "estimate", "board-to-frame screw hole dia (M1.4?)")
 SCREW_X = P("SCREW_X", 4.5, "measured", "board screws at ±X from the wheel centre on the middle (screw) rib = the two holes either side of the centre switch (Stuart, 6 Nov)")
 TOP_SCREW_POS = P("TOP_SCREW_POS", (13.0, 40.0), "photo", "top screw holes at ±X, Y (photo 18, which is upside down): either side of the top tab")
 
 # --------------------------------------------------------------------------- #
 # Mid-frame casting
-# Frame features in FRAME-CENTRED coordinates (suffix _F: origin at the casting's bbox centre, front view),
-# read off frame-new1-btm (front face) and 1106_03frame_top (rear face).  FRAME_PIN_YF ties them to the datum.
-FRAME_OUT = P("FRAME_OUT", (60.2, 101.2), "scan", "casting outline X × Y")
+# Frame features in FRAME-CENTRED coordinates (suffix _F: origin at the casting's centre, front view).
+# The geometry itself comes from the parametric scan model mech/frame/parametric/midframe.py; the values
+# here feed the pocket grid and the layouts.  X values read in the old (mirrored) front view were mirrored
+# on 30 Nov 2026 when the frame was turned the right way round.  FRAME_PIN_YF ties them to the datum.
+FRAME_OUT = P("FRAME_OUT", (58.9, 100.5), "scan", "casting outline X × Y over the side pads (clip ridges reach 60.1)")
 FRAME_PIN_YF = P("FRAME_PIN_YF", -47.2, "photo", "pin centres in frame coords: ~0.8 above the bottom-wall inner edge (photo 16)")
-FRAME_WALL_T = P("FRAME_WALL_T", 2.0, "scan", "outer wall thickness (1.6–2.4 along the walls)")
-FRAME_CORNER_R = P("FRAME_CORNER_R", 4.8, "scan", "outer plan-view corner radius (4.1–5.5 across the four corners, both scans)")
+FRAME_WALL_T = P("FRAME_WALL_T", 0.75, "scan", "outer wall thickness (0.75 plain, ~1.4 at the pads)")
+FRAME_CORNER_R = P("FRAME_CORNER_R", 4.4, "scan", "outer plan-view corner radius")
 POCKET_CORNER_R = P("POCKET_CORNER_R", 0.8, "photo", "fillet in the pocket corners (photo 16)")
-FRAME_WALL_FRONT_H = P("FRAME_WALL_FRONT_H", 4.0, "scan", "walls stand this far proud of the rib front face on the board side (3.6 lower half, 4.2 upper)")
-FRAME_WALLS_TO_FLOOR = P("FRAME_WALLS_TO_FLOOR", False, "scan", "rear: walls are flush with the rib rear face (they do not reach the shell floor)")
+CROSSBAR_FRONT_H = P("CROSSBAR_FRONT_H", 1.45, "measured", "crossbar top above the rib-web front face: 6.75 over the crossbar − 5.30 elsewhere (calipers, 30 Nov)")
+FRAME_WALL_REAR_D = P("FRAME_WALL_REAR_D", 4.1, "scan", "outer walls reach this far behind the rib-web front face (toward the back shell)")
+FRAME_STRAP_REAR_D = P("FRAME_STRAP_REAR_D", 5.3, "measured", "rib-web front face to the rear face of the dock strap = 5.30 overall (calipers)")
+FRAME_WALLS_TO_FLOOR = P("FRAME_WALLS_TO_FLOOR", False, "scan", "the walls stop well short of the shell floor")
 RIB_W = P("RIB_W", 2.1, "scan", "vertical rib width in plan (2.0–2.2)")
 SCREW_RIB_YF = P("SCREW_RIB_YF", -21.6, "scan", "horizontal (screw) rib centre, full width between the walls")
 SCREW_RIB_W = P("SCREW_RIB_W", 2.6, "scan")
 CROSS_RIB_YF = P("CROSS_RIB_YF", -35.5, "scan", "short rib across the lower centre column")
 CROSS_RIB_W = P("CROSS_RIB_W", 2.2, "scan")
 LOWER_RIB_X = P("LOWER_RIB_X", 12.4, "scan", "lower vertical ribs at ±X (dock strap → screw rib)")
-UPPER_RIB_X = P("UPPER_RIB_X", (-16.0, 15.9), "scan", "upper vertical ribs (screw rib → divider): they step OUT from the lower ones")
+UPPER_RIB_X = P("UPPER_RIB_X", (-15.9, 16.0), "scan", "upper vertical ribs (screw rib → divider): they step OUT from the lower ones")
 DIVIDER_YF = P("DIVIDER_YF", (-4.1, -0.5), "scan", "bar between the grid and the LCD window")
-DIVIDER_REAR_PROUD = P("DIVIDER_REAR_PROUD", 1.3, "scan", "divider stands proud of the rib rear face (toward the back shell); flush with the ribs on the front")
-DOCK_STRAP_F = P("DOCK_STRAP_F", (-13.2, -48.9, 13.4, -45.3), "scan", "strap over the dock connector at wall-top height, x0 y0 x1 y1")
-DOCK_STRAP_T = P("DOCK_STRAP_T", 1.0, "estimate", "strap thickness (Z)")
+DIVIDER_REAR_PROUD = P("DIVIDER_REAR_PROUD", 0.0, "scan", "the divider (crossbar) is flush with the ribs at the rear; it stands CROSSBAR_FRONT_H proud at the FRONT")
+DOCK_STRAP_F = P("DOCK_STRAP_F", (-13.4, -48.9, 13.2, -45.3), "scan", "strap behind the dock connector at the rear of the frame, x0 y0 x1 y1")
+DOCK_STRAP_T = P("DOCK_STRAP_T", 0.75, "measured", "strap thickness (Z), calipers")
 FRAME_BOTTOM_WALL_YF = P("FRAME_BOTTOM_WALL_YF", -48.0, "scan", "inner edge of the bottom wall")
 LCD_WINDOW_YF = P("LCD_WINDOW_YF", (-0.5, 48.1), "scan", "LCD window in the casting (upper half)")
 ADHESIVE_STRIP_T = P("ADHESIVE_STRIP_T", 0.3, "estimate", "LCD adhesive strip on the divider")
-RIB_GAP = P("RIB_GAP", 0.5, "estimate", "board rear face to rib front face (component height under a rib). CALIPER: does the board sit on the ribs?")
-RIB_T = P("RIB_T", 1.4, "estimate", "rib thickness Z; scan-derived if the dock strap is 1.0 thick (strap rear face sits 4.4 in front of the rib rear plane). CALIPER")
+RIB_GAP = P("RIB_GAP", 0.0, "measured", "board rear face to rib front face: the board sits on the ribs, sandwiched against the front panel (Stuart)")
+RIB_T = P("RIB_T", 0.35, "scan", "rib web thickness Z (set by the front/rear scan registration). CALIPER")
 BOSS_D = P("BOSS_D", 3.0, "estimate", "screw boss diameter on the screw rib")
-FRAME_DOCK_GAP_X = P("FRAME_DOCK_GAP_X", 15.1, "scan", "the bottom wall is open between ±X for the dock")
+FRAME_DOCK_GAP_X = P("FRAME_DOCK_GAP_X", 12.4, "scan", "between ±X the bottom end is the dock pocket (strap behind it); the end band is continuous outside it")
 SCREWS_ARE_WHEEL_HOLES = P("SCREWS_ARE_WHEEL_HOLES", True, "measured", "confirmed: the holes beside the centre switch are the screw holes in the middle bar")
 
 # --------------------------------------------------------------------------- #
@@ -215,28 +243,33 @@ WHEEL_CY = P("WHEEL_CY", 0.0, "derived", "set below: on the screw rib")
 BOARD_FRONT_Z = P("BOARD_FRONT_Z", BOARD_T, "derived", "wheel-facing face of the board")
 RIB_Z_TOP = P("RIB_Z_TOP", -RIB_GAP, "derived", "rib FRONT face (toward the board)")
 RIB_Z_BACK = P("RIB_Z_BACK", -RIB_GAP - RIB_T, "derived", "rib rear face = front of the HDD cavity in the lower half")
-Z_FRONT_IN = P("Z_FRONT_IN", RIB_Z_TOP + FRAME_WALL_FRONT_H, "derived", "inner face of the front plate = frame wall top")
-WHEEL_T = P("WHEEL_T", Z_FRONT_IN - BOARD_FRONT_Z - SWITCH_H, "derived", "room for the wheel sub-assembly between switch tops and the bezel")
+Z_FRONT_IN = P("Z_FRONT_IN", RIB_Z_TOP + CROSSBAR_FRONT_H, "derived", "inner face of the front plate = frame crossbar top = display top")
+WHEEL_T = P("WHEEL_T", Z_FRONT_IN - BOARD_FRONT_Z - SWITCH_H, "derived", "switch tops to the front plate's inner face (the wheel itself sits in the front plate)")
+Z_RIM = P("Z_RIM", Z_FRONT_IN - RIM_BELOW_FRONT_IN, "derived", "back-shell rim")
+FRONT_PLATE_T = P("FRONT_PLATE_T", SHELL_T - BACK_DEPTH - RIM_BELOW_FRONT_IN, "derived",
+                  "front panel (bezel + glass) as one slab: what the 10.5 envelope leaves")
 Z_FRONT_OUT = P("Z_FRONT_OUT", Z_FRONT_IN + FRONT_PLATE_T, "derived", "front glass surface")
 if DEPTH_MODEL == "stated":
     Z_BACK_IN = P("Z_BACK_IN", RIB_Z_BACK - HDD_CAVITY_T_STATED, "derived", "forced by the 7 mm stated cavity")
+    Z_BACK_OUT = P("Z_BACK_OUT", Z_BACK_IN - BACK_SHELL_WALL, "derived")
 else:
-    Z_BACK_IN = P("Z_BACK_IN", Z_FRONT_OUT - SHELL_T + BACK_SHELL_WALL, "derived", "inner floor of the back shell")
-Z_BACK_OUT = P("Z_BACK_OUT", Z_BACK_IN - BACK_SHELL_WALL, "derived")
+    Z_BACK_OUT = P("Z_BACK_OUT", Z_RIM - BACK_DEPTH, "derived", "outer back face")
+    Z_BACK_IN = P("Z_BACK_IN", Z_BACK_OUT + BACK_SHELL_WALL, "derived", "inner floor of the back shell")
+BACK_SHELL_SIDE_H = P("BACK_SHELL_SIDE_H", Z_RIM - Z_BACK_IN, "derived", "inner floor to rim")
 ENVELOPE_T_ACTUAL = P("ENVELOPE_T_ACTUAL", Z_FRONT_OUT - Z_BACK_OUT, "derived", "what the stack adds up to")
-Z_RIM = P("Z_RIM", Z_BACK_IN + BACK_SHELL_SIDE_H, "derived", "back-shell rim")
-INT_W = P("INT_W", SHELL_W - 2 * BACK_SHELL_WALL, "derived")
-INT_L = P("INT_L", SHELL_L - 2 * BACK_SHELL_WALL, "derived")
+DOCK_AP_ZC = P("DOCK_AP_ZC", Z_RIM - DOCK_AP_BELOW_RIM, "derived", "dock hole centre Z")
 INT_Y0 = P("INT_Y0", FRAME_CY - INT_L / 2, "derived", "shell inner bottom end (shell centred on the frame)")
 INT_Y1 = P("INT_Y1", FRAME_CY + INT_L / 2, "derived", "shell inner top end")
 FRAME_X = P("FRAME_X", FRAME_OUT[0] / 2, "derived")
 FRAME_Y0 = P("FRAME_Y0", FRAME_CY - FRAME_OUT[1] / 2, "derived")
 FRAME_Y1 = P("FRAME_Y1", FRAME_CY + FRAME_OUT[1] / 2, "derived")
 FRAME_IN_W = P("FRAME_IN_W", FRAME_OUT[0] - 2 * FRAME_WALL_T, "derived")
-FRAME_Z_BACK = P("FRAME_Z_BACK", Z_BACK_IN + 0.2 if FRAME_WALLS_TO_FLOOR else RIB_Z_BACK, "derived", "rear of the casting walls")
+FRAME_Z_BACK = P("FRAME_Z_BACK", RIB_Z_TOP - FRAME_WALL_REAR_D, "derived", "rear of the casting walls")
+FRAME_Z_REARMOST = P("FRAME_Z_REARMOST", RIB_Z_TOP - FRAME_STRAP_REAR_D, "derived", "rear face of the dock strap")
 DIVIDER_Y0 = P("DIVIDER_Y0", YF(DIVIDER_YF[0]), "derived")
 DIVIDER_Y1 = P("DIVIDER_Y1", YF(DIVIDER_YF[1]), "derived")
 FRAME_DIVIDER_Z_BACK = P("FRAME_DIVIDER_Z_BACK", RIB_Z_BACK - DIVIDER_REAR_PROUD, "derived", "rear face of the divider")
+FRAME_DIVIDER_Z_FRONT = P("FRAME_DIVIDER_Z_FRONT", Z_FRONT_IN, "derived", "front face of the divider (crossbar)")
 SCREW_RIB_Y = P("SCREW_RIB_Y", YF(SCREW_RIB_YF), "derived")
 PARAMS["WHEEL_CY"]["value"] = WHEEL_CY = SCREW_RIB_Y          # screws beside the centre switch go into this rib
 BOARD_TOP_Y = P("BOARD_TOP_Y", WHEEL_CY + WHEEL_TO_TOP, "derived", "main top edge (the tab adds BOARD_TAB[1])")
@@ -269,6 +302,15 @@ BATT_POCKET_Y1 = P("BATT_POCKET_Y1", INSERT_Y0, "derived", "old cell pocket ends
 BATT_POCKET_Y0 = P("BATT_POCKET_Y0", INSERT_Y0 - BATT_POCKET[1], "derived")
 TAPTIC_POS = P("TAPTIC_POS", (JACK_X0 - 0.5 - HAPTIC_TAPTIC[0] / 2, INSERT_Y0 - 0.3 - HAPTIC_TAPTIC[1] / 2), "derived",
                "Taptic Engine centre: on the back-shell floor at the top end, long axis along X, right up against the jack/hold module (Stuart, 6 Nov)")
+
+# World frame for exports: case-centred X/Y, Z = 0 on the outer back face (sits flat, face up, top at +Y)
+WORLD_SHIFT = P("WORLD_SHIFT", (0.0, -FRAME_CY, -Z_BACK_OUT), "derived", "datum → world translation")
+
+
+def to_world(shape):
+    """cq.Workplane / Shape in the datum → world frame (for STEP/STL export)."""
+    return shape.translate(WORLD_SHIFT)
+
 
 def table(sources=("estimate", "photo")):
     """Markdown table of parameters filtered by source."""

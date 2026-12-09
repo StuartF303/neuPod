@@ -1,0 +1,3 @@
+_*.npz
+_scanframe.stl
+__pycache__/
