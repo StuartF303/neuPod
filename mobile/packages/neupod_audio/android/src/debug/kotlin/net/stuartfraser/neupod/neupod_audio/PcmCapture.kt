@@ -119,6 +119,9 @@ object PcmRecorder {
     /** Where renderer times fall in the file: (capture frame, renderer time µs), oldest first. */
     private val anchors = ArrayDeque<LongArray>()
 
+    /** DIAG: log the next input buffer's time. */
+    private var logNextPts = false
+
     /** The renderer time of the frames the direct path is about to write. */
     private var directPts = C.TIME_UNSET
 
@@ -181,6 +184,10 @@ object PcmRecorder {
                 val frameSize = Util.getPcmFrameSize(inputEncoding, inputChannels)
                 if (buffer.position() > from && frameSize > 0 && inputRate > 0) {
                     // The renderer time of the part taken: a buffer taken in parts keeps its time.
+                    if (logNextPts) {
+                        logNextPts = false
+                        android.util.Log.i("flutter", "DIAG capture: first buffer after the edit flush at $presentationTimeUs, frames $frames")
+                    }
                     if (presentationTimeUs != lastInputPts) {
                         lastInputPts = presentationTimeUs
                         lastInputFrom = from
@@ -220,6 +227,10 @@ object PcmRecorder {
                 AudioSink.CURRENT_POSITION_NOT_SET
             }
             synchronized(lock) {
+                if (editReseek()) {
+                    android.util.Log.i("flutter", "DIAG capture: edit flush, heard $heard")
+                    logNextPts = true
+                }
                 if (heard != AudioSink.CURRENT_POSITION_NOT_SET && editReseek()) cutBackTo(heard)
             }
             sinkFlushed()
@@ -271,6 +282,7 @@ object PcmRecorder {
         if (!running || rate == 0) return
         val anchor = anchors.lastOrNull { it[1] <= heardUs } ?: return
         val heardFrame = anchor[0] + ((heardUs - anchor[1]) * rate + 500_000) / 1_000_000
+        android.util.Log.i("flutter", "DIAG capture cut: heard $heardUs anchor ${anchor[0]}@${anchor[1]} -> $heardFrame of $frames; anchors ${anchors.toList().takeLast(4).map { "${it[0]}@${it[1]}" }}")
         if (heardFrame < anchor[0] || heardFrame >= frames) return
         val frameSize = Util.getPcmFrameSize(encoding, channels)
         try {

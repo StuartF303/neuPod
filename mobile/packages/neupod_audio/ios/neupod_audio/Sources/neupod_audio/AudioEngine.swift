@@ -1397,10 +1397,19 @@ final class AudioEngine {
   /// skip a little, and one read before the node reports its time would
   /// start the track again (#215's review).
   private func rescheduleCurrent(_ index: Int) {
+    #if DEBUG
+      NSLog("neupod DIAG reschedule: positionMs \(positionMs) status \(status) needsReload \(needsReload) running \(engine.isRunning) nodePlaying \(node.isPlaying) scheduled \(scheduled.map { "\($0.id)@\($0.timelineStart)+\($0.startFrame)/\($0.frameCount)" })")
+    #endif
     guard let frame = renderedFrame(), let segment = scheduled.first else {
+      #if DEBUG
+        NSLog("neupod DIAG reschedule: no rendered frame, load at \(positionMs) ms")
+      #endif
       load(index, positionMs: positionMs)
       return
     }
+    #if DEBUG
+      NSLog("neupod DIAG reschedule: rendered frame \(frame)")
+    #endif
     load(index, frame: min(frame, segment.startFrame + AVAudioFramePosition(segment.frameCount)))
   }
 
@@ -1427,6 +1436,9 @@ final class AudioEngine {
     }
     guard let start = node.playerTime(forNodeTime: next) else { return nil }
     let cycle = next.sampleTime - first.sampleTime
+    #if DEBUG
+      NSLog("neupod DIAG rendered: first \(first.sampleTime) next \(next.sampleTime) nodeRate \(next.sampleRate) player \(start.sampleTime) playerRate \(start.sampleRate) timelineStart \(segment.timelineStart) startFrame \(segment.startFrame)")
+    #endif
     guard cycle > 0 else { return nil }
     let rendered = start.sampleTime + cycle - segment.timelineStart
     guard rendered >= 0 else { return nil }
