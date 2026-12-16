@@ -166,8 +166,9 @@ object PcmRecorder {
             synchronized(lock) {
                 if (ptsWanted) {
                     ptsWanted = false
-                    // A flush's start is marked before its first buffer; a configured stream's after.
-                    if (startPts.isNotEmpty() && startPts.last() == C.TIME_UNSET && boundary == Boundary.NONE) {
+                    // A start with nothing written since (a flush's, marked before its first buffer)
+                    // takes it; otherwise it is a configured stream's, marked later.
+                    if (startPts.isNotEmpty() && startPts.last() == C.TIME_UNSET && starts.last() == frames) {
                         startPts[startPts.size - 1] = presentationTimeUs
                     } else {
                         nextPts = presentationTimeUs
@@ -345,7 +346,15 @@ object PcmRecorder {
 
     /** A stream starts at the current frame ([flush]: a flush's, whose first buffer comes after). Lock held. */
     private fun mark(flush: Boolean = false) {
-        if (!running || starts.lastOrNull() == frames) return
+        if (!running) return
+        if (starts.lastOrNull() == frames) {
+            // The same start: it takes a configured stream's first buffer time if it has none.
+            if (!flush && startPts.last() == C.TIME_UNSET && nextPts != C.TIME_UNSET) {
+                startPts[startPts.size - 1] = nextPts
+                nextPts = C.TIME_UNSET
+            }
+            return
+        }
         starts.add(frames)
         startPts.add(if (flush) C.TIME_UNSET else nextPts)
         nextPts = C.TIME_UNSET
