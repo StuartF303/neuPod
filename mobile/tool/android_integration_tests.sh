@@ -53,18 +53,6 @@ system_log() {
   echo "::endgroup::"
 }
 
-# The per-app Java heap the device gives (run 46734082322's OutOfMemoryError reported a 16 MiB growth limit), for the
-# record: Media3's read-ahead lives there (PlaybackService.TARGET_BUFFER_BYTES).
-echo "java heap: growth limit $(dadb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'), max $(dadb shell getprop dalvik.vm.heapsize | tr -d '\r')" || true
-# DIAGNOSTIC (heap investigation): the heap properties, the init rules that set them and the boot order.
-echo "::group::DIAG heap properties and boot order"
-dadb shell 'getprop | grep -E "heap|qemu|zygote|boot_completed|init.svc.qemu"' || true
-dadb shell grep -n -i -e heap -e qemu-props -e 'on boot' -e zygote-start /vendor/etc/init/hw/init.ranchu.rc || true
-dadb shell 'grep -H -i dalvik /system/build.prop /vendor/build.prop /product/build.prop /default.prop /vendor/default.prop' 2>/dev/null || true
-dadb logcat -d -v monotonic -b all | grep -E -i "qemu-props|heapsize|ZygoteInit|Zygote  |init    : (starting|Command|processing action \((boot|zygote-start|late-init)\))|START com.android.internal.os" | head -80 || true
-dadb shell 'ps -A -o PID,STIME,NAME | grep -E "zygote|qemu-props|init$"' || true
-echo "::endgroup::"
-
 # NEUPOD_EMULATOR_PHONE_HEAP=1 (the CI job sets it): give the emulator a phone's Java heap before any test. The API 29
 # emulator image sets dalvik.vm.heapsize only in its `on boot` rules (init.ranchu.rc), which init runs about 0.3 s after
 # it has started the zygote (CI boot log: zygote started at 6.416 s, `on boot` from 6.457 s, the ranchu rules after
@@ -109,6 +97,32 @@ if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ]; then
   phone_heap
 fi
 
+# The app's own Java heap for a file, from its NeupodHeap lines (MainActivityTest.startHeapLog): the limit
+# (Runtime.maxMemory(), what an OutOfMemoryError is measured against) and the highest use logged. With
+# NEUPOD_EMULATOR_PHONE_HEAP=1 a limit under a phone's 256 MiB fails the run: the heap restart did not take.
+heap_check() {
+  local lines max peak pid
+  # The last process's lines only (logcat -c does not always clear the previous file's).
+  lines=$(dadb logcat -d -v process -s NeupodHeap:V | grep 'NeupodHeap' || true)
+  pid=$(printf '%s\n' "$lines" | grep 'maxMemory' | tail -1 | sed -n 's/^[A-Z]( *\([0-9]*\)).*/\1/p')
+  [ -n "$pid" ] && lines=$(printf '%s\n' "$lines" | grep "^[A-Z]( *$pid)" || true)
+  max=$(printf '%s\n' "$lines" | sed -n 's/.*maxMemory .*(\([0-9]*\) bytes).*/\1/p' | tail -1)
+  peak=$(printf '%s\n' "$lines" | sed -n 's/.*peak used \([0-9.]* MiB\).*/\1/p' | tail -1)
+  if [ -z "$max" ]; then
+    echo "  java heap: no NeupodHeap line from the app"
+    if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ]; then
+      echo "::error::$1: the app logged no heap limit"
+      exit 1
+    fi
+    return 0
+  fi
+  echo "  java heap: limit $((max / 1048576)) MiB (Runtime.maxMemory), peak used ${peak:-under 1 MiB}"
+  if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ] && [ "$max" -lt $((256 * 1048576)) ]; then
+    echo "::error::$1: the app's Java heap limit is $((max / 1048576)) MiB, under a phone's 256 MiB"
+    exit 1
+  fi
+}
+
 per_file_timeout="${PER_FILE_TIMEOUT:-8m}"
 for file in "${files[@]}"; do
   if [ "$file" = integration_test/folder_access_test.dart ]; then
@@ -142,7 +156,7 @@ for file in "${files[@]}"; do
   fi
   poller=
   if [ "$file" = integration_test/output_rate_test.dart ]; then
-    # DIAGNOSTIC: heap dumps near the limit, pulled while the app is installed (Gradle uninstalls it after).
+    # TEMP DIAGNOSTIC: heap dumps, pulled while the app is installed (Gradle uninstalls it after).
     extra=(-Pandroid.testInstrumentationRunnerArguments.neupodHeapDump=true)
     mkdir -p build/heapdumps
     ( while true; do for f in $(dadb shell ls /sdcard/Android/data/net.stuartfraser.neupod/files/ 2>/dev/null | tr -d '\r'); do dadb pull "/sdcard/Android/data/net.stuartfraser.neupod/files/$f" "build/heapdumps/$f" || true; done; sleep 2; done ) &
@@ -152,7 +166,6 @@ for file in "${files[@]}"; do
   (cd android && timeout --kill-after=30s "$per_file_timeout" \
     ./gradlew app:connectedDebugAndroidTest -Ptarget="$PWD/../$file" ${extra[@]+"${extra[@]}"}) || status=$?
   if [ -n "$poller" ]; then kill "$poller" 2>/dev/null || true; ls -la build/heapdumps || true; fi
-  echo "app heap ($file):"; dadb logcat -d -s NeupodHeap:V | grep NeupodHeap | sed 's/^/  /' || true
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
     if [ "$status" -eq 124 ]; then
@@ -187,5 +200,6 @@ for path in sys.argv[1:]:
   fi
   echo "$file: $(printf '%s\n' "$names" | wc -l | tr -d ' ') passed"
   printf '%s\n' "$names" | sed 's/^/  /'
+  heap_check "$file"
 done
 echo "OK: ${#files[@]} integration test files passed"
