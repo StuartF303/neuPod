@@ -53,9 +53,77 @@ system_log() {
   echo "::endgroup::"
 }
 
-# The per-app Java heap the device gives (run 46734082322's OutOfMemoryError reported a 16 MiB growth limit), for the
-# record: Media3's read-ahead lives there (PlaybackService.TARGET_BUFFER_BYTES).
-echo "java heap: growth limit $(dadb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'), max $(dadb shell getprop dalvik.vm.heapsize | tr -d '\r')" || true
+# NEUPOD_EMULATOR_PHONE_HEAP=1 (the CI job sets it): give the emulator a phone's Java heap before any test. The API 29
+# emulator image sets dalvik.vm.heapsize only in its `on boot` rules (init.ranchu.rc), which init runs about 0.3 s after
+# it has started the zygote (CI boot log: zygote started at 6.416 s, `on boot` from 6.457 s, the ranchu rules after
+# `class_start hal` at 6.740 s), and the image sets no dalvik.vm.heapgrowthlimit. The zygote reads both as it starts;
+# when it finds neither, every app it forks gets the runtime's built-in -Xmx16m: Runtime.maxMemory() was 16 MiB in
+# every file of run 49846481312 although getprop said 512m. It is a race: in run 49849634676 the zygote read the
+# property late and the app got 512 MiB, so the limit changed from boot to boot. A phone sets both in its build
+# properties, before init starts any service: a Pixel's growth limit is 256 MiB (AOSP phone-xhdpi-6144-dalvik-heap.mk:
+# 256m, heapsize 512m). So set a phone's values and restart the framework, which starts a zygote that reads them. Needs
+# adb root (emulator images).
+phone_heap() {
+  echo "::group::emulator heap: a phone's (growth limit 256m, max 512m), then restart the framework"
+  adb root
+  adb wait-for-device
+  local before now deadline
+  before=$(dadb shell pidof system_server | tr -d '\r')
+  dadb shell setprop dalvik.vm.heapgrowthlimit 256m
+  dadb shell setprop dalvik.vm.heapsize 512m
+  dadb shell setprop sys.boot_completed 0
+  dadb shell stop
+  dadb shell start
+  deadline=$((SECONDS + 240))
+  while true; do
+    now=$(dadb shell pidof system_server 2>/dev/null | tr -d '\r' || true)
+    if [ -n "$now" ] && [ "$now" != "$before" ] \
+      && [ "$(dadb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+      break
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "::error::the framework did not come back within 240 s of the heap restart"
+      exit 1
+    fi
+    sleep 2
+  done
+  adb unroot || true
+  adb wait-for-device
+  # As after a boot (android-emulator-runner): the settings it changed persist, the lock screen does not.
+  dadb shell input keyevent 82 || true
+  echo "system_server $before -> $now; heap properties: growth limit" \
+    "$(dadb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'), max $(dadb shell getprop dalvik.vm.heapsize | tr -d '\r')"
+  echo "::endgroup::"
+}
+if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ]; then
+  phone_heap
+fi
+
+# The app's own Java heap for a file, from its NeupodHeap lines (MainActivityTest.startHeapLog): the limit
+# (Runtime.maxMemory(), what an OutOfMemoryError is measured against) and the highest use logged. With
+# NEUPOD_EMULATOR_PHONE_HEAP=1 a limit under a phone's 256 MiB fails the run: the heap restart did not take.
+heap_check() {
+  local lines max peak pid
+  # The last process's lines only (logcat -c does not always clear the previous file's).
+  lines=$(dadb logcat -d -v process -s NeupodHeap:V | grep 'NeupodHeap' || true)
+  pid=$(printf '%s\n' "$lines" | grep 'maxMemory' | tail -1 | sed -n 's/^[A-Z]( *\([0-9]*\)).*/\1/p')
+  [ -n "$pid" ] && lines=$(printf '%s\n' "$lines" | grep "^[A-Z]( *$pid)" || true)
+  max=$(printf '%s\n' "$lines" | sed -n 's/.*maxMemory .*(\([0-9]*\) bytes).*/\1/p' | tail -1)
+  peak=$(printf '%s\n' "$lines" | sed -n 's/.*peak used \([0-9.]* MiB\).*/\1/p' | tail -1)
+  if [ -z "$max" ]; then
+    echo "  java heap: no NeupodHeap line from the app"
+    if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ]; then
+      echo "::error::$1: the app logged no heap limit"
+      exit 1
+    fi
+    return 0
+  fi
+  echo "  java heap: limit $((max / 1048576)) MiB (Runtime.maxMemory), peak used ${peak:-under 1 MiB}"
+  if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ] && [ "$max" -lt $((256 * 1048576)) ]; then
+    echo "::error::$1: the app's Java heap limit is $((max / 1048576)) MiB, under a phone's 256 MiB"
+    exit 1
+  fi
+}
 
 per_file_timeout="${PER_FILE_TIMEOUT:-8m}"
 for file in "${files[@]}"; do
@@ -125,5 +193,6 @@ for path in sys.argv[1:]:
   fi
   echo "$file: $(printf '%s\n' "$names" | wc -l | tr -d ' ') passed"
   printf '%s\n' "$names" | sed 's/^/  /'
+  heap_check "$file"
 done
 echo "OK: ${#files[@]} integration test files passed"
