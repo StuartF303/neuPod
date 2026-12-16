@@ -435,6 +435,14 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -feature RefCountPipe -noaudio -no-boot-anim -camera-back none -no-snapshot
           working-directory: mobile
           script: FOLDER_IT_APK=build/folder_it/app-debug.apk bash tool/android_integration_tests.sh && (cd android && timeout --kill-after=30s 5m ./gradlew --no-daemon :neupod_audio:connectedDebugAndroidTest)
+      # DIAGNOSTIC (heap investigation): the heap dumps of output_rate_test.dart.
+      - name: Heap dumps
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heapdumps
+          path: mobile/build/heapdumps
+          if-no-files-found: warn
 
   # iOS: simulator build without signing, then the integration tests on an iPhone simulator. macos-26 is Apple
   # silicon; Xcode 26.5 is the version on the owner's Mac (docs/app/ENVIRONMENT.md) and ships the iOS 26.5 simulator.

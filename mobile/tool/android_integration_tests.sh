@@ -56,6 +56,14 @@ system_log() {
 # The per-app Java heap the device gives (run 46734082322's OutOfMemoryError reported a 16 MiB growth limit), for the
 # record: Media3's read-ahead lives there (PlaybackService.TARGET_BUFFER_BYTES).
 echo "java heap: growth limit $(dadb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'), max $(dadb shell getprop dalvik.vm.heapsize | tr -d '\r')" || true
+# DIAGNOSTIC (heap investigation): the heap properties, the init rules that set them and the boot order.
+echo "::group::DIAG heap properties and boot order"
+dadb shell 'getprop | grep -E "heap|qemu|zygote|boot_completed|init.svc.qemu"' || true
+dadb shell 'for f in /init.rc /init.ranchu.rc /vendor/etc/init/hw/*.rc /vendor/etc/init/*.rc /system/etc/init/hw/*.rc; do [ -f $f ] && grep -n -H -i "heap\|qemu-props" $f; done' 2>/dev/null || true
+dadb shell 'grep -H -i dalvik /system/build.prop /vendor/build.prop /product/build.prop /default.prop /vendor/default.prop' 2>/dev/null || true
+dadb logcat -d -v monotonic -b all | grep -E -i "qemu-props|heapsize|ZygoteInit|Zygote  |init    : (starting|Command|processing action \((boot|zygote-start|late-init)\))|START com.android.internal.os" | head -80 || true
+dadb shell 'ps -A -o PID,STIME,NAME | grep -E "zygote|qemu-props|init$"' || true
+echo "::endgroup::"
 
 per_file_timeout="${PER_FILE_TIMEOUT:-8m}"
 for file in "${files[@]}"; do
@@ -88,9 +96,19 @@ for file in "${files[@]}"; do
   if [ "$file" = integration_test/media_store_test.dart ]; then
     extra=(-Pandroid.testInstrumentationRunnerArguments.neupodSeedMediaStore=true)
   fi
+  poller=
+  if [ "$file" = integration_test/output_rate_test.dart ]; then
+    # DIAGNOSTIC: heap dumps near the limit, pulled while the app is installed (Gradle uninstalls it after).
+    extra=(-Pandroid.testInstrumentationRunnerArguments.neupodHeapDump=true)
+    mkdir -p build/heapdumps
+    ( while true; do dadb pull /sdcard/Android/data/net.stuartfraser.neupod/files/. build/heapdumps/ >/dev/null 2>&1; sleep 2; done ) &
+    poller=$!
+  fi
   status=0
   (cd android && timeout --kill-after=30s "$per_file_timeout" \
     ./gradlew app:connectedDebugAndroidTest -Ptarget="$PWD/../$file" ${extra[@]+"${extra[@]}"}) || status=$?
+  if [ -n "$poller" ]; then kill "$poller" 2>/dev/null || true; ls -la build/heapdumps || true; fi
+  echo "app heap ($file):"; dadb logcat -d -s NeupodHeap:V | grep NeupodHeap | sed 's/^/  /' || true
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
     if [ "$status" -eq 124 ]; then

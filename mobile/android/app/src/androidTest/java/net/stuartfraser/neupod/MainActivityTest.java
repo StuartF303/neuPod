@@ -3,16 +3,20 @@
 package net.stuartfraser.neupod;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Debug;
+import android.util.Log;
 import android.provider.MediaStore;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 import dev.flutter.plugins.integration_test.FlutterTestRunner;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -40,10 +44,57 @@ public class MainActivityTest {
 
     @Override
     protected void beforeActivityLaunched() {
+      startHeapLog();
       if ("true".equals(InstrumentationRegistry.getArguments().getString("neupodSeedMediaStore"))) {
         seedMediaStore();
       }
     }
+  }
+
+  static final String HEAP_TAG = "NeupodHeap";
+
+  static String mib(long bytes) {
+    return String.format(java.util.Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
+  }
+
+  /** DIAGNOSTIC: logs the app's own Java heap limit and the peak use, and with neupodHeapDump=true dumps the heap once near the limit. */
+  static void startHeapLog() {
+    Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+    Runtime rt = Runtime.getRuntime();
+    Log.i(HEAP_TAG, "maxMemory " + mib(rt.maxMemory()) + " (" + rt.maxMemory() + " bytes); memoryClass " + am.getMemoryClass()
+        + " MiB, largeMemoryClass " + am.getLargeMemoryClass() + " MiB; used " + mib(rt.totalMemory() - rt.freeMemory()));
+    boolean dump = "true".equals(InstrumentationRegistry.getArguments().getString("neupodHeapDump"));
+    File dir = ctx.getExternalFilesDir(null);
+    Thread t = new Thread(() -> {
+      long peak = 0;
+      double[] marks = {0.5, 0.6, 0.7, 0.8};
+      int next = 0;
+      while (true) {
+        long used = rt.totalMemory() - rt.freeMemory();
+        if (used > peak + (256 << 10)) {
+          peak = used;
+          Log.i(HEAP_TAG, "peak used " + mib(peak) + " of " + mib(rt.maxMemory()));
+        }
+        if (dump && next < marks.length && used > marks[next] * rt.maxMemory()) {
+          String path = new File(dir, "heap-" + (int) (marks[next] * 100) + ".hprof").getPath();
+          next++;
+          try {
+            Debug.dumpHprofData(path);
+            Log.i(HEAP_TAG, "dumped " + path + " at " + mib(used));
+          } catch (IOException | RuntimeException e) {
+            Log.w(HEAP_TAG, "dump failed: " + e);
+          }
+        }
+        try {
+          Thread.sleep(50);
+        } catch (InterruptedException e) {
+          return;
+        }
+      }
+    }, "neupod-heap-log");
+    t.setDaemon(true);
+    t.start();
   }
 
   static final String SEED_DIR = "Music/neuPodIT/";
