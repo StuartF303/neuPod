@@ -52,9 +52,11 @@ import java.nio.ByteOrder
  *
  * **What is heard, at a queue edit's re-seek.** The capture is taken as the sink takes the PCM,
  * ahead of the AudioTrack by what it buffers. A flush drops what the AudioTrack has not played yet,
- * so at the flush of an edit's re-seek (below) the capture is cut back to what was heard: the sink's played position
- * (`getCurrentPositionUs`, renderer time), placed in the file by the renderer time of each start's
- * first buffer. Starts after that point (a next entry the sink had taken but nobody heard) go too.
+ * so at the flush of an edit's re-seek (below) the capture is cut back to what was heard: the
+ * sink's played position (`getCurrentPositionUs`, renderer time), placed in the file by the
+ * renderer times of the frames written ([anchors]: each write's first frame, from the input
+ * buffers' times in the order the tee gives them out). Starts after that point (a next entry the
+ * sink had taken but nobody heard) go too.
  * Without this, a flush mid-entry would show the unplayed stretch twice.
  *
  * **A queue edit's re-seek.** When an edit changes the entry after the current one once the
@@ -104,14 +106,21 @@ object PcmRecorder {
     private val starts = mutableListOf<Long>()
     private val entries = mutableListOf<String>()
 
-    /** The renderer time of each start's first buffer ([starts], index for index); unset until it comes. */
-    private val startPts = mutableListOf<Long>()
+    /**
+     * The sink's input not written to the capture yet, oldest first: each part's renderer time
+     * (µs) and frames. The tee gives the frames out in the same order.
+     */
+    private val inputTimes = ArrayDeque<LongArray>()
 
-    /** The first buffer's renderer time of a stream configured but not marked yet. */
-    private var nextPts = C.TIME_UNSET
+    /** The renderer time and start position of the input buffer last seen (it may come in parts). */
+    private var lastInputPts = C.TIME_UNSET
+    private var lastInputFrom = 0
 
-    /** The next buffer's renderer time is a stream's first. */
-    private var ptsWanted = false
+    /** Where renderer times fall in the file: (capture frame, renderer time µs), oldest first. */
+    private val anchors = ArrayDeque<LongArray>()
+
+    /** The renderer time of the frames the direct path is about to write. */
+    private var directPts = C.TIME_UNSET
 
     /** The channel of the file under [out], to cut it back at a flush. */
     private var file: java.nio.channels.FileChannel? = null
@@ -141,8 +150,6 @@ object PcmRecorder {
     fun wrap(sink: AudioSink): AudioSink = object : ForwardingAudioSink(sink) {
         override fun configure(config: AudioSink.AudioSinkConfig) {
             synchronized(lock) {
-                ptsWanted = true
-                nextPts = C.TIME_UNSET
                 val format = config.format
                 inputRate = format.sampleRate
                 inputChannels = format.channelCount
@@ -164,16 +171,6 @@ object PcmRecorder {
         override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
             val from = buffer.position()
             synchronized(lock) {
-                if (ptsWanted) {
-                    ptsWanted = false
-                    // A start with nothing written since (a flush's, marked before its first buffer)
-                    // takes it; otherwise it is a configured stream's, marked later.
-                    if (startPts.isNotEmpty() && startPts.last() == C.TIME_UNSET && starts.last() == frames) {
-                        startPts[startPts.size - 1] = presentationTimeUs
-                    } else {
-                        nextPts = presentationTimeUs
-                    }
-                }
                 if (boundary == Boundary.AT_NEXT_BUFFER) {
                     boundary = Boundary.NONE
                     mark()
@@ -181,6 +178,21 @@ object PcmRecorder {
             }
             val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             synchronized(lock) {
+                val frameSize = Util.getPcmFrameSize(inputEncoding, inputChannels)
+                if (buffer.position() > from && frameSize > 0 && inputRate > 0) {
+                    // The renderer time of the part taken: a buffer taken in parts keeps its time.
+                    if (presentationTimeUs != lastInputPts) {
+                        lastInputPts = presentationTimeUs
+                        lastInputFrom = from
+                    }
+                    val partPts = presentationTimeUs +
+                        (from - lastInputFrom).toLong() / frameSize * 1_000_000 / inputRate
+                    if (direct) {
+                        directPts = partPts
+                    } else {
+                        inputTimes.addLast(longArrayOf(partPts, ((buffer.position() - from) / frameSize).toLong()))
+                    }
+                }
                 if (direct && buffer.position() > from) {
                     // What the sink took, read in place (no copy and no duplicate on every buffer,
                     // capture or not: the trim must follow the stream either way), then the
@@ -222,14 +234,16 @@ object PcmRecorder {
 
     private fun sinkFlushed() = synchronized(lock) {
         trim.flushed()
+        // What the processors held is dropped with the flush.
+        inputTimes.clear()
+        lastInputPts = C.TIME_UNSET
         if (armed) {
             armed = false
             running = true
         }
         boundary = Boundary.NONE
         val before = starts.size
-        mark(flush = true)
-        ptsWanted = true
+        mark()
         // A re-seek of the entry playing after a queue edit: its own start again.
         val edited = editedEntry
         editedEntry = null
@@ -255,11 +269,9 @@ object PcmRecorder {
      */
     private fun cutBackTo(heardUs: Long) {
         if (!running || rate == 0) return
-        var i = starts.size - 1
-        while (i >= 0 && (startPts[i] == C.TIME_UNSET || startPts[i] > heardUs)) i--
-        if (i < 0) return
-        val heardFrame = starts[i] + ((heardUs - startPts[i]) * rate + 500_000) / 1_000_000
-        if (heardFrame < starts[i] || heardFrame >= frames) return
+        val anchor = anchors.lastOrNull { it[1] <= heardUs } ?: return
+        val heardFrame = anchor[0] + ((heardUs - anchor[1]) * rate + 500_000) / 1_000_000
+        if (heardFrame < anchor[0] || heardFrame >= frames) return
         val frameSize = Util.getPcmFrameSize(encoding, channels)
         try {
             out?.flush()
@@ -272,10 +284,8 @@ object PcmRecorder {
             return
         }
         frames = heardFrame
-        while (starts.size > i + 1 && starts.last() > heardFrame) {
-            starts.removeAt(starts.size - 1)
-            startPts.removeAt(startPts.size - 1)
-        }
+        while (anchors.isNotEmpty() && anchors.last()[0] >= heardFrame) anchors.removeLast()
+        while (starts.isNotEmpty() && starts.last() > heardFrame) starts.removeAt(starts.size - 1)
     }
 
     /**
@@ -297,10 +307,11 @@ object PcmRecorder {
         frames = 0
         boundary = Boundary.NONE
         starts.clear()
-        startPts.clear()
         entries.clear()
-        nextPts = C.TIME_UNSET
-        ptsWanted = false
+        inputTimes.clear()
+        anchors.clear()
+        lastInputPts = C.TIME_UNSET
+        directPts = C.TIME_UNSET
         editedEntry = null
         armed = afterFlush
         running = !afterFlush
@@ -355,20 +366,9 @@ object PcmRecorder {
         editedAt = android.os.SystemClock.elapsedRealtime()
     }
 
-    /** A stream starts at the current frame ([flush]: a flush's, whose first buffer comes after). Lock held. */
-    private fun mark(flush: Boolean = false) {
-        if (!running) return
-        if (starts.lastOrNull() == frames) {
-            // The same start: it takes a configured stream's first buffer time if it has none.
-            if (!flush && startPts.last() == C.TIME_UNSET && nextPts != C.TIME_UNSET) {
-                startPts[startPts.size - 1] = nextPts
-                nextPts = C.TIME_UNSET
-            }
-            return
-        }
-        starts.add(frames)
-        startPts.add(if (flush) C.TIME_UNSET else nextPts)
-        nextPts = C.TIME_UNSET
+    /** A stream starts at the current frame. Lock held. */
+    private fun mark() {
+        if (running && starts.lastOrNull() != frames) starts.add(frames)
     }
 
     /**
@@ -401,6 +401,7 @@ object PcmRecorder {
         }
         val bytes = ByteArray(take * frameSize)
         buffer.duplicate().get(bytes)
+        noteTimes(take)
         try {
             stream.write(bytes)
             frames += take
@@ -408,6 +409,35 @@ object PcmRecorder {
             running = false
         }
     }
+
+    /** Notes the renderer time of the [count] frames about to be written at [frames]. Lock held. */
+    private fun noteTimes(count: Int) {
+        val pts = if (direct) {
+            directPts
+        } else {
+            val front = inputTimes.firstOrNull() ?: return
+            front[0]
+        }
+        if (pts != C.TIME_UNSET) {
+            anchors.addLast(longArrayOf(frames, pts))
+            if (anchors.size > MAX_ANCHORS) anchors.removeFirst()
+        }
+        if (direct) return
+        var left = count.toLong()
+        while (left > 0) {
+            val front = inputTimes.firstOrNull() ?: return
+            if (front[1] <= left) {
+                left -= front[1]
+                inputTimes.removeFirst()
+            } else {
+                front[0] += left * 1_000_000 / rate
+                front[1] -= left
+                left = 0
+            }
+        }
+    }
+
+    private const val MAX_ANCHORS = 512
 
     private fun header(): ByteArray {
         val bits = if (encoding == C.ENCODING_INVALID) 16 else Util.getByteDepth(encoding) * 8
