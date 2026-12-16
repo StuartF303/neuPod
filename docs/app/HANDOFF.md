@@ -54,9 +54,29 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 
 ## Open follow-ups
 
-- The CI emulator gives the app a 16 MiB heap despite `heapsize` 512m; the cause is unverified. It hit again on main
-  after #213 (2026-12-08, run 48186409271: `output_rate_test.dart` out of memory; the rerun passed). #213 changed no
-  Android code.
+- Android, repeat one on a short file: Media3 queues up to 100 copies of it ahead (local playback reads 50 s ahead,
+  `MediaPeriodQueue.MAXIMUM_BUFFER_AHEAD_PERIODS`), and each copy holds about 200 KiB of Java heap, of which only its
+  64 KiB sample allocation counts against `TARGET_BUFFER_BYTES`. Heap dumps of `output_rate_test.dart` (1 s and 0.5 s
+  FLAC fixtures on repeat one, CI run 49851407971, taken after a GC) held 14, 29 and then 41 queued periods at 4.9,
+  7.9 and 10.2 MiB of app heap. Each period had one 64 KiB `Allocation`, a 64 KiB `DefaultExtractorInput.peekBuffer`,
+  a 32 KiB `FlacExtractor` buffer and about 28 KiB of `SampleQueue` arrays, plus its own `Loader` thread (65 threads in
+  the process). At the 4 MiB target that is about 64 copies and about 12 MiB, three times the intended read-ahead.
+  This is what filled the CI emulator's 16 MiB heap (below). On a phone a 2 s track on repeat one would, by the same
+  rules, queue some 16 to 25 copies: several MiB beyond the target and as many loader threads (estimated, not
+  measured). Not fixed: it is engine behaviour (the load control or the period queue) and wants its own change and
+  review. Measure it on the Pixel first.
+- The CI emulator's 16 MiB Java heap (`output_rate_test.dart` out of memory on main after #213, run 48186409271, and on
+  #218, run 49813933509) was a boot race in the API 29 image, now fixed in CI. The image sets `dalvik.vm.heapsize`
+  only in `init.ranchu.rc`'s `on boot` rules, about 0.3 s after init starts the zygote, and sets no growth limit. A
+  zygote that reads before then gives every app the runtime's default `-Xmx16m`. The app's own `Runtime.maxMemory()`
+  was 16 MiB in every file of run 49846481312 and 512 MiB in run 49849634676, while `getprop` said 512m both times.
+  The android-integration job now sets a phone's values (growth limit 256m, max 512m) and restarts the framework
+  before the tests (`NEUPOD_EMULATOR_PHONE_HEAP=1`, `phone_heap` in `tool/android_integration_tests.sh`). The script
+  prints each file's limit and peak heap use and fails a file whose app reports under 256 MiB. Peak use is up to 24
+  MiB (`playback_rules_test.dart`), so 16 MiB was never enough.
+- `alac_flac_test.dart`, "ALAC 16-bit 44.1 kHz plays to its end", the first file of the Android run, sometimes
+  measures 0.76 to 0.79 s from playing to ended against at least 0.85 s (runs 46755182681 and 49849634676; the
+  heap was 512 MiB in the second, so not the heap). Not investigated.
 - `folder_access_test.dart`, "iOS: an iCloud placeholder is listed not downloaded and never read", fails on the local
   simulator (iPhone 18 Pro, iOS 27.2, `flutter test -d`): 6 of 6 on main's storage plugin and 6 of 6 on #213's,
   each a timeout at line 284 waiting for the queue `here, away, again` to end at index 2. The listing and scan checks
@@ -65,7 +85,6 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
   simulator's audio output is the suspect. CI's XCTest route passes it. Find why the engine ends the queue when the
   audio session fails to attach, and check on a phone that a not-downloaded song in an album is skipped (2026-12-08).
 - iOS rescan: a picked iCloud Drive folder still asks every file for its download status (#213 fixed local folders).
-- `tool/android_integration_tests.sh` logs `getprop` heap values; log the app's own `Runtime.maxMemory()` instead.
 - No test times a cold first gapless Ogg join on iOS.
 - A debug comment in `PlaybackService.kt` about `Mp3GaplessExtractor` is slightly stale since #203.
 - `DirectTrim` keeps one transient copy per lossy hi-res buffer (garbage, not retained; #207).
