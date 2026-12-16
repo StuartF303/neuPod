@@ -346,6 +346,77 @@ class WalkBatch {
   }
 }
 
+/// A playlist file the user picked to import (`pickFile`), read-only.
+class PickedFile {
+  PickedFile({
+    required this.name,
+    required this.bytes,
+    required this.cut,
+    this.rootId,
+    this.relPath,
+  });
+
+  /// The file's name as the system shows it (`Night drive.m3u8`).
+  String name;
+
+  /// Its first bytes: at most the `maxBytes` asked for.
+  Uint8List bytes;
+
+  /// True when the file is longer than [bytes].
+  bool cut;
+
+  /// When the file is inside a root the app holds: that root's id, and the
+  /// file's path from the root (`Playlists/Night drive.m3u8`). Null
+  /// otherwise, or when the platform cannot tell.
+  String? rootId;
+
+  String? relPath;
+
+  List<Object?> _toList() {
+    return <Object?>[name, bytes, cut, rootId, relPath];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static PickedFile decode(Object result) {
+    result as List<Object?>;
+    return PickedFile(
+      name: result[0]! as String,
+      bytes: result[1]! as Uint8List,
+      cut: result[2]! as bool,
+      rootId: result[3] as String?,
+      relPath: result[4] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PickedFile || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(name, other.name) &&
+        _deepEquals(bytes, other.bytes) &&
+        _deepEquals(cut, other.cut) &&
+        _deepEquals(rootId, other.rootId) &&
+        _deepEquals(relPath, other.relPath);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PickedFile(name: $name, bytes: $bytes, cut: $cut, rootId: $rootId, relPath: $relPath)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -371,6 +442,9 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is WalkBatch) {
       buffer.putUint8(134);
       writeValue(buffer, value.encode());
+    } else if (value is PickedFile) {
+      buffer.putUint8(135);
+      writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
     }
@@ -394,6 +468,8 @@ class _PigeonCodec extends StandardMessageCodec {
         return StorageEntry.decode(readValue(buffer)!);
       case 134:
         return WalkBatch.decode(readValue(buffer)!);
+      case 135:
+        return PickedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -401,7 +477,8 @@ class _PigeonCodec extends StandardMessageCodec {
 }
 
 /// Read-only folder access. There is deliberately no call that writes,
-/// moves or deletes a file.
+/// moves or deletes a file in a folder the app holds; [exportFile] hands a
+/// playlist to the system's save dialog.
 class NeupodStorageApi {
   /// Constructor for [NeupodStorageApi]. The [binaryMessenger] named argument is
   /// available for dependency injection. If it is left null, the default
@@ -738,5 +815,84 @@ class NeupodStorageApi {
       isNullValid: false,
     );
     return pigeonVar_replyValue! as StorageRoot;
+  }
+
+  /// Shows the system file picker for one playlist file (`.m3u`, `.m3u8`)
+  /// and reads at most [maxBytes] of it, read-only: no grant is kept and the
+  /// file is never written. Returns null if the user cancelled. Android:
+  /// `ACTION_OPEN_DOCUMENT` (on-device storage only); iOS:
+  /// `UIDocumentPickerViewController` opening the file in place, its
+  /// security-scoped access held only for the read. The name is not
+  /// checked here: the caller checks it is a playlist.
+  Future<PickedFile?> pickFile(int maxBytes) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_storage.NeupodStorageApi.pickFile$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[maxBytes],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as PickedFile?;
+  }
+
+  /// Offers [bytes] as a new file named [name] through the system's save
+  /// dialog, where the user chooses the place: Android
+  /// `ACTION_CREATE_DOCUMENT` (a new document: SAF never replaces an
+  /// existing file) and the bytes written to that one new document only;
+  /// iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
+  /// in the app's temporary folder, which the system copies and the app then
+  /// removes. The app itself never writes into a library folder. Returns
+  /// false if the user cancelled.
+  Future<bool> exportFile(String name, Uint8List bytes) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_storage.NeupodStorageApi.exportFile$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[name, bytes],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// Debug builds only: reads the file at [uri] (`file://` on iOS; any URI
+  /// the content resolver opens on Android) as [pickFile] reads a picked
+  /// file, with no picker, so integration tests can check the read and the
+  /// root it is found in. Throws `unsupported` in release builds.
+  Future<PickedFile> debugReadFile(String uri, int maxBytes) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_storage.NeupodStorageApi.debugReadFile$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[uri, maxBytes],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as PickedFile;
   }
 }

@@ -141,8 +141,35 @@ class WalkBatch {
   final bool complete;
 }
 
+/// A playlist file the user picked to import (`pickFile`), read-only.
+class PickedFile {
+  PickedFile({
+    required this.name,
+    required this.bytes,
+    required this.cut,
+    this.rootId,
+    this.relPath,
+  });
+
+  /// The file's name as the system shows it (`Night drive.m3u8`).
+  final String name;
+
+  /// Its first bytes: at most the `maxBytes` asked for.
+  final Uint8List bytes;
+
+  /// True when the file is longer than [bytes].
+  final bool cut;
+
+  /// When the file is inside a root the app holds: that root's id, and the
+  /// file's path from the root (`Playlists/Night drive.m3u8`). Null
+  /// otherwise, or when the platform cannot tell.
+  final String? rootId;
+  final String? relPath;
+}
+
 /// Read-only folder access. There is deliberately no call that writes,
-/// moves or deletes a file.
+/// moves or deletes a file in a folder the app holds; [exportFile] hands a
+/// playlist to the system's save dialog.
 @HostApi()
 abstract class NeupodStorageApi {
   /// Shows the system folder picker. Returns the new (or already held) root,
@@ -235,4 +262,32 @@ abstract class NeupodStorageApi {
   /// resolution and walking without driving the system picker UI. Throws
   /// `unsupported` in release builds and on Android.
   StorageRoot debugAddRoot(String path);
+
+  /// Shows the system file picker for one playlist file (`.m3u`, `.m3u8`)
+  /// and reads at most [maxBytes] of it, read-only: no grant is kept and the
+  /// file is never written. Returns null if the user cancelled. Android:
+  /// `ACTION_OPEN_DOCUMENT` (on-device storage only); iOS:
+  /// `UIDocumentPickerViewController` opening the file in place, its
+  /// security-scoped access held only for the read. The name is not
+  /// checked here: the caller checks it is a playlist.
+  @asyncCallback
+  PickedFile? pickFile(int maxBytes);
+
+  /// Offers [bytes] as a new file named [name] through the system's save
+  /// dialog, where the user chooses the place: Android
+  /// `ACTION_CREATE_DOCUMENT` (a new document: SAF never replaces an
+  /// existing file) and the bytes written to that one new document only;
+  /// iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
+  /// in the app's temporary folder, which the system copies and the app then
+  /// removes. The app itself never writes into a library folder. Returns
+  /// false if the user cancelled.
+  @asyncCallback
+  bool exportFile(String name, Uint8List bytes);
+
+  /// Debug builds only: reads the file at [uri] (`file://` on iOS; any URI
+  /// the content resolver opens on Android) as [pickFile] reads a picked
+  /// file, with no picker, so integration tests can check the read and the
+  /// root it is found in. Throws `unsupported` in release builds.
+  @asyncCallback
+  PickedFile debugReadFile(String uri, int maxBytes);
 }

@@ -152,6 +152,36 @@ const _allowed = <_Allowed>[
     'the same temp file, moved over settings.json in the same folder (atomic write)',
   ),
   _Allowed(
+    'lib/data/playlists/file_playlist_store.dart',
+    'await f.delete();',
+    "a named playlist's own file (named/<id>.m3u8) in the app's backed-up "
+        'playlists folder, deleted when the owner deletes the playlist; never '
+        'a music file',
+  ),
+  _Allowed(
+    'lib/data/playlists/file_playlist_store.dart',
+    'await temp.delete();',
+    "the same playlist's temp file (named/<id>.m3u8.tmp) beside it",
+  ),
+  _Allowed(
+    'lib/data/playlists/file_playlist_store.dart',
+    'await file.parent.create(recursive: true);',
+    "the app's own playlists folder (playlists/, playlists/named/) in the "
+        'backed-up data directory, never a music folder',
+  ),
+  _Allowed(
+    'lib/data/playlists/file_playlist_store.dart',
+    'await temp.writeAsBytes(bytes, flush: true);',
+    "a kept playlist is written to a temp file beside it in the app's own "
+        'playlists folder',
+  ),
+  _Allowed(
+    'lib/data/playlists/file_playlist_store.dart',
+    'await temp.rename(file.path);',
+    'the same temp file, moved over its .m3u8 in the same folder (atomic '
+        'write, as the device writes On-The-Go)',
+  ),
+  _Allowed(
     'lib/data/art/art_cache.dart',
     'await Directory(d).create(recursive: true);',
     "the art cache's own directory under the app's support directory (decision 0010), never a music folder",
@@ -308,6 +338,37 @@ const _allowed = <_Allowed>[
         'neupod/neupod_audio/PcmCapture.kt',
     'RandomAccessFile(file, "rw").use { it.write(header()) }',
     "the same capture file's WAV header, in the app's own data folder",
+  ),
+  _Allowed(
+    'packages/neupod_storage/android/src/main/kotlin/net/stuartfraser/'
+        'neupod_storage/NeupodStoragePlugin.kt',
+    'val stream = resolver.openOutputStream(uri, "w")',
+    'exportFile: the one new, empty document the owner has just made in the '
+        "system's save dialog (ACTION_CREATE_DOCUMENT, which never replaces an "
+        'existing file); no other document is ever opened for writing',
+  ),
+  _Allowed(
+    'packages/neupod_storage/ios/neupod_storage/Sources/neupod_storage/'
+        'NeupodStoragePlugin.swift',
+    'try FileManager.default.createDirectory(at: folder, '
+        'withIntermediateDirectories: true)',
+    "exportFile: a neupod-export-<uuid> folder of its own in the app's "
+        'temporary folder, never a music folder',
+  ),
+  _Allowed(
+    'packages/neupod_storage/ios/neupod_storage/Sources/neupod_storage/'
+        'NeupodStoragePlugin.swift',
+    'try bytes.data.write(to: file, options: .atomic)',
+    "exportFile: the playlist's copy in that temporary folder, which the "
+        "system's save dialog copies to the place the owner chooses",
+  ),
+  _Allowed(
+    'packages/neupod_storage/ios/neupod_storage/Sources/neupod_storage/'
+        'NeupodStoragePlugin.swift',
+    'try? FileManager.default.removeItem(at: folder)',
+    'exportFile: removes that temporary folder once the dialog is done '
+        '(removeExportCopy checks it is a neupod-export- folder in the '
+        'temporary folder)',
   ),
 ];
 

@@ -402,6 +402,69 @@ struct WalkBatch: Hashable, CustomStringConvertible {
   }
 }
 
+/// A playlist file the user picked to import (`pickFile`), read-only.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct PickedFile: Hashable, CustomStringConvertible {
+  /// The file's name as the system shows it (`Night drive.m3u8`).
+  var name: String
+  /// Its first bytes: at most the `maxBytes` asked for.
+  var bytes: FlutterStandardTypedData
+  /// True when the file is longer than [bytes].
+  var cut: Bool
+  /// When the file is inside a root the app holds: that root's id, and the
+  /// file's path from the root (`Playlists/Night drive.m3u8`). Null
+  /// otherwise, or when the platform cannot tell.
+  var rootId: String? = nil
+  var relPath: String? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> PickedFile? {
+    let name = pigeonVar_list[0] as! String
+    let bytes = pigeonVar_list[1] as! FlutterStandardTypedData
+    let cut = pigeonVar_list[2] as! Bool
+    let rootId: String? = nilOrValue(pigeonVar_list[3])
+    let relPath: String? = nilOrValue(pigeonVar_list[4])
+
+    return PickedFile(
+      name: name,
+      bytes: bytes,
+      cut: cut,
+      rootId: rootId,
+      relPath: relPath
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      name,
+      bytes,
+      cut,
+      rootId,
+      relPath,
+    ]
+  }
+  static func == (lhs: PickedFile, rhs: PickedFile) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.name, rhs.name) && MessagesPigeonInternal.deepEquals(lhs.bytes, rhs.bytes) && MessagesPigeonInternal.deepEquals(lhs.cut, rhs.cut) && MessagesPigeonInternal.deepEquals(lhs.rootId, rhs.rootId) && MessagesPigeonInternal.deepEquals(lhs.relPath, rhs.relPath)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("PickedFile")
+    MessagesPigeonInternal.deepHash(value: name, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: bytes, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cut, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: rootId, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: relPath, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "PickedFile(name: \(String(describing: name)), bytes: \(String(describing: bytes)), cut: \(String(describing: cut)), rootId: \(String(describing: rootId)), relPath: \(String(describing: relPath)))"
+  }
+}
+
 private class MessagesPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
@@ -429,6 +492,8 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
       return StorageEntry.fromList(self.readValue() as! [Any?])
     case 134:
       return WalkBatch.fromList(self.readValue() as! [Any?])
+    case 135:
+      return PickedFile.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
     }
@@ -455,6 +520,9 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? WalkBatch {
       super.writeByte(134)
       super.writeValue(value.toList())
+    } else if let value = value as? PickedFile {
+      super.writeByte(135)
+      super.writeValue(value.toList())
     } else {
       super.writeValue(value)
     }
@@ -477,7 +545,8 @@ class MessagesPigeonCodec: FlutterStandardMessageCodec, @unchecked Sendable {
 
 
 /// Read-only folder access. There is deliberately no call that writes,
-/// moves or deletes a file.
+/// moves or deletes a file in a folder the app holds; [exportFile] hands a
+/// playlist to the system's save dialog.
 ///
 /// Generated protocol from Pigeon that represents a handler of messages from Flutter.
 protocol NeupodStorageApi {
@@ -549,6 +618,28 @@ protocol NeupodStorageApi {
   /// resolution and walking without driving the system picker UI. Throws
   /// `unsupported` in release builds and on Android.
   func debugAddRoot(path: String) throws -> StorageRoot
+  /// Shows the system file picker for one playlist file (`.m3u`, `.m3u8`)
+  /// and reads at most [maxBytes] of it, read-only: no grant is kept and the
+  /// file is never written. Returns null if the user cancelled. Android:
+  /// `ACTION_OPEN_DOCUMENT` (on-device storage only); iOS:
+  /// `UIDocumentPickerViewController` opening the file in place, its
+  /// security-scoped access held only for the read. The name is not
+  /// checked here: the caller checks it is a playlist.
+  func pickFile(maxBytes: Int64, completion: @escaping (Result<PickedFile?, Error>) -> Void)
+  /// Offers [bytes] as a new file named [name] through the system's save
+  /// dialog, where the user chooses the place: Android
+  /// `ACTION_CREATE_DOCUMENT` (a new document: SAF never replaces an
+  /// existing file) and the bytes written to that one new document only;
+  /// iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
+  /// in the app's temporary folder, which the system copies and the app then
+  /// removes. The app itself never writes into a library folder. Returns
+  /// false if the user cancelled.
+  func exportFile(name: String, bytes: FlutterStandardTypedData, completion: @escaping (Result<Bool, Error>) -> Void)
+  /// Debug builds only: reads the file at [uri] (`file://` on iOS; any URI
+  /// the content resolver opens on Android) as [pickFile] reads a picked
+  /// file, with no picker, so integration tests can check the read and the
+  /// root it is found in. Throws `unsupported` in release builds.
+  func debugReadFile(uri: String, maxBytes: Int64, completion: @escaping (Result<PickedFile, Error>) -> Void)
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -829,6 +920,78 @@ class NeupodStorageApiSetup {
       }
     } else {
       debugAddRootChannel.setMessageHandler(nil)
+    }
+    /// Shows the system file picker for one playlist file (`.m3u`, `.m3u8`)
+    /// and reads at most [maxBytes] of it, read-only: no grant is kept and the
+    /// file is never written. Returns null if the user cancelled. Android:
+    /// `ACTION_OPEN_DOCUMENT` (on-device storage only); iOS:
+    /// `UIDocumentPickerViewController` opening the file in place, its
+    /// security-scoped access held only for the read. The name is not
+    /// checked here: the caller checks it is a playlist.
+    let pickFileChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_storage.NeupodStorageApi.pickFile\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      pickFileChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let maxBytesArg = args[0] as! Int64
+        api.pickFile(maxBytes: maxBytesArg) { result in
+          switch result {
+          case .success(let res):
+            reply(wrapResult(res))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      pickFileChannel.setMessageHandler(nil)
+    }
+    /// Offers [bytes] as a new file named [name] through the system's save
+    /// dialog, where the user chooses the place: Android
+    /// `ACTION_CREATE_DOCUMENT` (a new document: SAF never replaces an
+    /// existing file) and the bytes written to that one new document only;
+    /// iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
+    /// in the app's temporary folder, which the system copies and the app then
+    /// removes. The app itself never writes into a library folder. Returns
+    /// false if the user cancelled.
+    let exportFileChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_storage.NeupodStorageApi.exportFile\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      exportFileChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let nameArg = args[0] as! String
+        let bytesArg = args[1] as! FlutterStandardTypedData
+        api.exportFile(name: nameArg, bytes: bytesArg) { result in
+          switch result {
+          case .success(let res):
+            reply(wrapResult(res))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      exportFileChannel.setMessageHandler(nil)
+    }
+    /// Debug builds only: reads the file at [uri] (`file://` on iOS; any URI
+    /// the content resolver opens on Android) as [pickFile] reads a picked
+    /// file, with no picker, so integration tests can check the read and the
+    /// root it is found in. Throws `unsupported` in release builds.
+    let debugReadFileChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_storage.NeupodStorageApi.debugReadFile\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      debugReadFileChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let uriArg = args[0] as! String
+        let maxBytesArg = args[1] as! Int64
+        api.debugReadFile(uri: uriArg, maxBytes: maxBytesArg) { result in
+          switch result {
+          case .success(let res):
+            reply(wrapResult(res))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      debugReadFileChannel.setMessageHandler(nil)
     }
   }
 }

@@ -458,6 +458,71 @@ data class WalkBatch (
     return "WalkBatch(entries=$entries, done=$done, complete=$complete)"
   }
 }
+
+/**
+ * A playlist file the user picked to import (`pickFile`), read-only.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class PickedFile (
+  /** The file's name as the system shows it (`Night drive.m3u8`). */
+  val name: String,
+  /** Its first bytes: at most the `maxBytes` asked for. */
+  val bytes: ByteArray,
+  /** True when the file is longer than [bytes]. */
+  val cut: Boolean,
+  /**
+   * When the file is inside a root the app holds: that root's id, and the
+   * file's path from the root (`Playlists/Night drive.m3u8`). Null
+   * otherwise, or when the platform cannot tell.
+   */
+  val rootId: String? = null,
+  val relPath: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PickedFile {
+      val name = pigeonVar_list[0] as String
+      val bytes = pigeonVar_list[1] as ByteArray
+      val cut = pigeonVar_list[2] as Boolean
+      val rootId = pigeonVar_list[3] as String?
+      val relPath = pigeonVar_list[4] as String?
+      return PickedFile(name, bytes, cut, rootId, relPath)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      name,
+      bytes,
+      cut,
+      rootId,
+      relPath,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PickedFile
+    return MessagesPigeonUtils.deepEquals(this.name, other.name) && MessagesPigeonUtils.deepEquals(this.bytes, other.bytes) && MessagesPigeonUtils.deepEquals(this.cut, other.cut) && MessagesPigeonUtils.deepEquals(this.rootId, other.rootId) && MessagesPigeonUtils.deepEquals(this.relPath, other.relPath)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.name)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.bytes)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.cut)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.rootId)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.relPath)
+    return result
+  }
+  override fun toString(): String {
+    return "PickedFile(name=$name, bytes=${bytes.contentToString()}, cut=$cut, rootId=$rootId, relPath=$relPath)"
+  }
+}
 private open class MessagesPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -491,6 +556,11 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
           WalkBatch.fromList(it)
         }
       }
+      135.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          PickedFile.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -520,6 +590,10 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         stream.write(134)
         writeValue(stream, value.toList())
       }
+      is PickedFile -> {
+        stream.write(135)
+        writeValue(stream, value.toList())
+      }
       else -> super.writeValue(stream, value)
     }
   }
@@ -528,7 +602,8 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
 
 /**
  * Read-only folder access. There is deliberately no call that writes,
- * moves or deletes a file.
+ * moves or deletes a file in a folder the app holds; [exportFile] hands a
+ * playlist to the system's save dialog.
  *
  * Generated interface from Pigeon that represents a handler of messages from Flutter.
  */
@@ -627,6 +702,34 @@ interface NeupodStorageApi {
    * `unsupported` in release builds and on Android.
    */
   fun debugAddRoot(path: String): StorageRoot
+  /**
+   * Shows the system file picker for one playlist file (`.m3u`, `.m3u8`)
+   * and reads at most [maxBytes] of it, read-only: no grant is kept and the
+   * file is never written. Returns null if the user cancelled. Android:
+   * `ACTION_OPEN_DOCUMENT` (on-device storage only); iOS:
+   * `UIDocumentPickerViewController` opening the file in place, its
+   * security-scoped access held only for the read. The name is not
+   * checked here: the caller checks it is a playlist.
+   */
+  fun pickFile(maxBytes: Long, callback: (Result<PickedFile?>) -> Unit)
+  /**
+   * Offers [bytes] as a new file named [name] through the system's save
+   * dialog, where the user chooses the place: Android
+   * `ACTION_CREATE_DOCUMENT` (a new document: SAF never replaces an
+   * existing file) and the bytes written to that one new document only;
+   * iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
+   * in the app's temporary folder, which the system copies and the app then
+   * removes. The app itself never writes into a library folder. Returns
+   * false if the user cancelled.
+   */
+  fun exportFile(name: String, bytes: ByteArray, callback: (Result<Boolean>) -> Unit)
+  /**
+   * Debug builds only: reads the file at [uri] (`file://` on iOS; any URI
+   * the content resolver opens on Android) as [pickFile] reads a picked
+   * file, with no picker, so integration tests can check the read and the
+   * root it is found in. Throws `unsupported` in release builds.
+   */
+  fun debugReadFile(uri: String, maxBytes: Long, callback: (Result<PickedFile>) -> Unit)
 
   companion object {
     /** The codec used by NeupodStorageApi. */
@@ -887,6 +990,68 @@ interface NeupodStorageApi {
               MessagesPigeonUtils.wrapError(exception)
             }
             reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_storage.NeupodStorageApi.pickFile$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val maxBytesArg = args[0] as Long
+            api.pickFile(maxBytesArg) { result: Result<PickedFile?> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(MessagesPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(MessagesPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_storage.NeupodStorageApi.exportFile$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val nameArg = args[0] as String
+            val bytesArg = args[1] as ByteArray
+            api.exportFile(nameArg, bytesArg) { result: Result<Boolean> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(MessagesPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(MessagesPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_storage.NeupodStorageApi.debugReadFile$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val uriArg = args[0] as String
+            val maxBytesArg = args[1] as Long
+            api.debugReadFile(uriArg, maxBytesArg) { result: Result<PickedFile> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(MessagesPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(MessagesPigeonUtils.wrapResult(data))
+              }
+            }
           }
         } else {
           channel.setMessageHandler(null)

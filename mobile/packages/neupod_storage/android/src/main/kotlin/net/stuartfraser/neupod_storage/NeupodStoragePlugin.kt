@@ -8,6 +8,7 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -15,11 +16,14 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.provider.DocumentsContract.Document
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.PluginRegistry
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -42,10 +46,14 @@ import java.util.concurrent.Executors
  *   does not hold it, so only when the user acts. Its walk is one MediaStore query: MediaStore only
  *   lists and opens the files; their tags are read from the bytes by the app, as the device reads them.
  *
+ * - [pickFile] opens one playlist file with ACTION_OPEN_DOCUMENT and reads it (read only, no grant kept);
+ *   [exportFile] offers a playlist through ACTION_CREATE_DOCUMENT, the system's save dialog, and writes
+ *   the bytes into the one new document the user made there, nowhere else.
+ *
  * Every ContentResolver (binder) call runs off the platform thread: walks and
  * root queries on one executor, opens on another (a provider can block an open).
- * Nothing here writes, moves or deletes a document, and no write permission is
- * ever requested or taken.
+ * Nothing here writes, moves or deletes a document of a folder the app holds, and no write permission
+ * is ever requested or taken (the export's one new document is the user's choice in the save dialog).
  */
 class NeupodStoragePlugin :
     FlutterPlugin,
@@ -58,6 +66,10 @@ class NeupodStoragePlugin :
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPick: ((Result<StorageRoot?>) -> Unit)? = null
     private var pendingCollection: ((Result<StorageRoot?>) -> Unit)? = null
+    private var pendingFile: ((Result<PickedFile?>) -> Unit)? = null
+    private var pendingFileMax = 0
+    private var pendingExport: ((Result<Boolean>) -> Unit)? = null
+    private var pendingExportBytes: ByteArray? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -151,6 +163,16 @@ class NeupodStoragePlugin :
             pendingCollection = null
             callback(Result.success(null))
         }
+        // And for a playlist file picker or save dialog: nothing picked, nothing saved.
+        pendingFile?.let { callback ->
+            pendingFile = null
+            callback(Result.success(null))
+        }
+        pendingExport?.let { callback ->
+            pendingExport = null
+            pendingExportBytes = null
+            callback(Result.success(false))
+        }
     }
 
     private fun detachActivity() {
@@ -167,7 +189,7 @@ class NeupodStoragePlugin :
             callback(Result.failure(FlutterError("no-activity", "no activity to show the picker from")))
             return
         }
-        if (pendingPick != null) {
+        if (dialogOpen()) {
             callback(Result.failure(FlutterError("busy", "the folder picker is already open")))
             return
         }
@@ -186,6 +208,8 @@ class NeupodStoragePlugin :
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQUEST_PICK_FILE) return filePicked(resultCode, data)
+        if (requestCode == REQUEST_EXPORT) return exportChosen(resultCode, data)
         if (requestCode != REQUEST_PICK_TREE) return false
         val callback = pendingPick ?: return true
         pendingPick = null
@@ -494,6 +518,186 @@ class NeupodStoragePlugin :
             pfd.detachFd().toLong()
         }
 
+    // Playlist files
+
+    /** Whether a dialog of this plugin is open (a second one would lose the first's answer). */
+    private fun dialogOpen() = pendingPick != null || pendingFile != null || pendingExport != null
+
+    override fun pickFile(maxBytes: Long, callback: (Result<PickedFile?>) -> Unit) {
+        val activity = activityBinding?.activity
+        if (activity == null) {
+            callback(Result.failure(FlutterError("no-activity", "no activity to show the picker from")))
+            return
+        }
+        if (dialogOpen()) {
+            callback(Result.failure(FlutterError("busy", "a picker is already open")))
+            return
+        }
+        // Any type: providers name a playlist's type in several ways (or not at all), so the
+        // caller checks the name. Read only, on-device storage only, and no grant is kept.
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        pendingFile = callback
+        pendingFileMax = maxBytes.coerceIn(0L, MAX_READ_BYTES.toLong()).toInt()
+        try {
+            activity.startActivityForResult(intent, REQUEST_PICK_FILE)
+        } catch (e: Exception) {
+            pendingFile = null
+            callback(Result.failure(FlutterError("no-picker", e.message)))
+        }
+    }
+
+    private fun filePicked(resultCode: Int, data: Intent?): Boolean {
+        val callback = pendingFile ?: return true
+        pendingFile = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            callback(Result.success(null))
+            return true
+        }
+        val max = pendingFileMax
+        background(openExecutor, callback) { readPicked(uri, max) }
+        return true
+    }
+
+    override fun debugReadFile(uri: String, maxBytes: Long, callback: (Result<PickedFile>) -> Unit) {
+        val flags = context?.applicationInfo?.flags ?: 0
+        if (flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+            callback(Result.failure(FlutterError("unsupported", "debugReadFile is for debug builds")))
+            return
+        }
+        val max = maxBytes.coerceIn(0L, MAX_READ_BYTES.toLong()).toInt()
+        background(openExecutor, callback) { readPicked(Uri.parse(uri), max) }
+    }
+
+    /** Reads at most [maxBytes] of [uri] (and one byte more, to know whether there is more) and finds its root. */
+    private fun readPicked(uri: Uri, maxBytes: Int): PickedFile {
+        val input = try {
+            resolver.openInputStream(uri)
+        } catch (e: Exception) {
+            throw FlutterError("open-failed", e.message)
+        } ?: throw FlutterError("open-failed", "the provider returned no stream")
+        val out = ByteArrayOutputStream()
+        var cut = false
+        input.use { s ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                val room = maxBytes - out.size()
+                if (n > room) {
+                    out.write(buf, 0, room)
+                    cut = true
+                    break
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        val where = locate(uri)
+        return PickedFile(
+            name = displayName(uri),
+            bytes = out.toByteArray(),
+            cut = cut,
+            rootId = where?.first,
+            relPath = where?.second,
+        )
+    }
+
+    private fun displayName(uri: Uri): String {
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            try {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) return c.getString(0)
+                }
+            } catch (_: Exception) {
+                // No name from the provider: the URI's last segment stands in.
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "playlist"
+    }
+
+    /**
+     * The held root a picked document is in, and its path there, when the provider's document ids are paths
+     * (the phone's own storage: `primary:Music/Playlists/x.m3u8` under the tree `primary:Music`). For the
+     * shared collection, whose paths start at the top of the phone's storage, a document of the primary
+     * volume. Null when it is in none, or the provider's ids say nothing of the place.
+     */
+    private fun locate(uri: Uri): Pair<String, String>? {
+        val ctx = context ?: return null
+        if (!DocumentsContract.isDocumentUri(ctx, uri)) return null
+        val docId = try {
+            DocumentsContract.getDocumentId(uri)
+        } catch (_: Exception) {
+            return null
+        }
+        for (p in resolver.persistedUriPermissions) {
+            if (!p.isReadPermission || !DocumentsContract.isTreeUri(p.uri) || p.uri.authority != uri.authority) continue
+            val top = DocumentsContract.getTreeDocumentId(p.uri)
+            val rel = when {
+                top.endsWith(":") || top.endsWith("/") -> if (docId.startsWith(top)) docId.substring(top.length) else null
+                docId.startsWith("$top/") -> docId.substring(top.length + 1)
+                else -> null
+            }
+            if (!rel.isNullOrEmpty()) return p.uri.toString() to rel
+        }
+        if (collectionOn() && uri.authority == EXTERNAL_STORAGE_AUTHORITY && docId.startsWith(PRIMARY_PREFIX)) {
+            val rel = docId.substring(PRIMARY_PREFIX.length)
+            if (rel.isNotEmpty()) return SHARED_COLLECTION_ID to rel
+        }
+        return null
+    }
+
+    override fun exportFile(name: String, bytes: ByteArray, callback: (Result<Boolean>) -> Unit) {
+        val activity = activityBinding?.activity
+        if (activity == null) {
+            callback(Result.failure(FlutterError("no-activity", "no activity to show the save dialog from")))
+            return
+        }
+        if (dialogOpen()) {
+            callback(Result.failure(FlutterError("busy", "a picker is already open")))
+            return
+        }
+        // The type this phone gives a .m3u8 name, so the provider keeps the name as it is.
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension("m3u8") ?: "audio/x-mpegurl"
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_TITLE, name)
+            .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        pendingExport = callback
+        pendingExportBytes = bytes
+        try {
+            activity.startActivityForResult(intent, REQUEST_EXPORT)
+        } catch (e: Exception) {
+            pendingExport = null
+            pendingExportBytes = null
+            callback(Result.failure(FlutterError("no-picker", e.message)))
+        }
+    }
+
+    private fun exportChosen(resultCode: Int, data: Intent?): Boolean {
+        val callback = pendingExport ?: return true
+        val bytes = pendingExportBytes
+        pendingExport = null
+        pendingExportBytes = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null || bytes == null) {
+            callback(Result.success(false))
+            return true
+        }
+        background(openExecutor, callback) {
+            // The new, empty document the user just made in the save dialog: the only place written.
+            val stream = resolver.openOutputStream(uri, "w")
+                ?: throw FlutterError("write-failed", "the provider returned no stream")
+            stream.use { it.write(bytes) }
+            true
+        }
+        return true
+    }
+
     // iCloud downloads (owner decision 7) are iOS only: an Android walk never reports a file as not downloaded (the
     // picker is local-only and virtual documents are skipped).
     override fun requestDownload(uri: String, callback: (Result<Unit>) -> Unit) =
@@ -523,6 +727,13 @@ class NeupodStoragePlugin :
     private companion object {
         const val REQUEST_PICK_TREE = 0x4e50 // "NP"
         const val REQUEST_AUDIO = 0x4e51
+        const val REQUEST_PICK_FILE = 0x4e52
+        const val REQUEST_EXPORT = 0x4e53
+
+        /** The most of a playlist file read at once (the app asks for 256 KiB, as the device reads). */
+        const val MAX_READ_BYTES = 16 * 1024 * 1024
+        const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+        const val PRIMARY_PREFIX = "primary:"
 
         /** The shared collection's root id; the Dart side's `sharedCollectionRootId`. */
         const val SHARED_COLLECTION_ID = "mediastore:audio"
