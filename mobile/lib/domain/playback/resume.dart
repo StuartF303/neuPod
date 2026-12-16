@@ -92,6 +92,15 @@ final class ResumeQueue {
   /// version 2 (an older build ignores it).
   final ResumePlaces? places;
 
+  /// The newest version [toJson] writes. Version 3 (decision 22) is a
+  /// queue with the owner's entries ([PlayQueueState.added]): added songs
+  /// are entries after the list's and the play order may put them
+  /// anywhere. A build from before would take that order for the list's (a
+  /// list queue without shuffle plays in entry order there), so it must not
+  /// read one: a queue with no owner's entries is still written as version
+  /// 2, which it reads correctly.
+  static const version = 3;
+
   /// The entries, for a [ResumeResolver].
   List<ResumeEntry> get entries => [
     for (var i = 0; i < trackIds.length; i++)
@@ -99,7 +108,7 @@ final class ResumeQueue {
   ];
 
   Map<String, Object?> toJson() => {
-    'v': 2,
+    'v': state.added.isEmpty ? 2 : version,
     'generation': generation,
     'trackIds': trackIds,
     'uris': uris,
@@ -108,10 +117,11 @@ final class ResumeQueue {
     ...?places?.toJson(),
   };
 
-  /// Null when [json] is not a record of this version (a version 1 record,
-  /// with ids and no files, is none).
+  /// Null when [json] is not a record of version 2 or 3 (a version 1
+  /// record, with ids and no files, is none). Version 2, from before queue
+  /// edits, reads as a queue with no owner's marks: its state has none.
   static ResumeQueue? fromJson(Object? json) {
-    if (json is! Map || json['v'] != 2) return null;
+    if (json is! Map || (json['v'] != 2 && json['v'] != version)) return null;
     final gen = json['generation'];
     final ids = json['trackIds'];
     final uris = json['uris'];

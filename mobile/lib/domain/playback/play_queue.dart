@@ -62,9 +62,34 @@
 /// - Previous on the first slot restarts the track even under repeat all
 ///   (the spec does not say).
 ///
-/// Play Next and Add to Queue: their exact semantics are an open owner
-/// question (the device has neither yet), so they are not modelled; a
-/// comment in [PlayQueue] marks where they would plug in.
+/// What the app adds (spec owner decision 22; the device has no queue
+/// edits, so none of this changes what it does): Play Next
+/// ([PlayQueue.insertAt] after the current slot), Add to Queue (at the end),
+/// Move ([PlayQueue.moveSlot]), Remove ([PlayQueue.removeAt]) and Clear
+/// Queue ([PlayQueue.clearAfterCurrent]).
+///
+/// - **A range queue becomes a list queue** at its first edit: its play
+///   order is written out as the list queue's array, slot for slot, so
+///   nothing playing or queued moves. A range holds no array to insert
+///   into, and the songs added are not in the library range. From then on
+///   shuffle uses the list queue's Fisher-Yates (`shuffle_from`), not the
+///   range's Feistel; both are the firmware's own rules.
+/// - **Owner-added entries** ([PlayQueue.isAdded]): songs added with Play
+///   Next or Add to Queue, and songs the owner moved, are marked. Each sits
+///   after a number of list songs (its anchor, counted in the play order).
+///   Shuffle on or off ([PlayQueue.setShuffle]) reshuffles or restores
+///   **only the other entries** (the list that was played), and keeps
+///   every added entry the same number of list songs away from the song
+///   playing (clamped to the ends of the queue), so in Up Next it stays
+///   where it was. A shuffled repeat-all round keeps the anchors as they
+///   are, so an added song plays at the same point of every round.
+/// - **Entries are renumbered** when one is removed: entries stay 0 to
+///   [PlayQueue.length] - 1, in the order they were queued (the list first,
+///   then the songs added, in the order added). The caller drops its track
+///   for the entry the same way.
+/// - With no added entry the queue runs the firmware's code exactly, edited
+///   or not: removing entries keeps its invariants (unshuffled, the slot is
+///   the entry), so parity with the C holds.
 library;
 
 import 'package:neupod/domain/playback/shuffle.dart';
@@ -124,6 +149,7 @@ final class PlayQueueState {
     this.wrapFirst,
     this.rangeKey = 0,
     this.rangeRotation = 0,
+    this.added = const [],
   });
 
   final int length;
@@ -139,6 +165,11 @@ final class PlayQueueState {
   final int rangeKey;
   final int rangeRotation;
 
+  /// The entries the owner added or moved (decision 22), ascending; empty
+  /// for a queue with none (and in a record saved before version 3 of the
+  /// resume record, which had none).
+  final List<int> added;
+
   /// The same state at another [position] with no next-round opener.
   PlayQueueState at(int position) => PlayQueueState(
     length: length,
@@ -150,6 +181,7 @@ final class PlayQueueState {
     order: order,
     rangeKey: rangeKey,
     rangeRotation: rangeRotation,
+    added: added,
   );
 
   Map<String, Object?> toJson() => {
@@ -163,6 +195,7 @@ final class PlayQueueState {
     if (wrapFirst != null) 'wrapFirst': wrapFirst,
     'rangeKey': rangeKey,
     'rangeRotation': rangeRotation,
+    if (added.isNotEmpty) 'added': added,
   };
 
   /// Null when [json] is not one ([PlayQueue.import] checks the rest).
@@ -172,6 +205,7 @@ final class PlayQueueState {
     final position = json['position'], rng = json['rng'];
     final order = json['order'], wrapFirst = json['wrapFirst'];
     final key = json['rangeKey'], rot = json['rangeRotation'];
+    final added = json['added'];
     final shuffle = ShuffleMode.values.asNameMap()[json['shuffle']];
     final repeat = RepeatMode.values.asNameMap()[json['repeat']];
     if (length is! int ||
@@ -183,7 +217,8 @@ final class PlayQueueState {
         shuffle == null ||
         repeat == null ||
         (wrapFirst != null && wrapFirst is! int) ||
-        (order != null && (order is! List || order.any((e) => e is! int)))) {
+        (order != null && (order is! List || order.any((e) => e is! int))) ||
+        (added != null && (added is! List || added.any((e) => e is! int)))) {
       return null;
     }
     return PlayQueueState(
@@ -197,6 +232,9 @@ final class PlayQueueState {
       wrapFirst: wrapFirst as int?,
       rangeKey: key,
       rangeRotation: rot,
+      added: added == null
+          ? const []
+          : List<int>.unmodifiable((added as List).cast<int>()),
     );
   }
 }
@@ -221,6 +259,10 @@ final class PlayQueue {
   RepeatMode _repeat = RepeatMode.off;
   bool _range = false;
   int _libKey = 0, _libRot = 0;
+
+  /// Entry by entry, the owner added or moved it (decision 22); empty when
+  /// no entry is (always so for a range queue).
+  final List<bool> _added = [];
 
   /// Entries queued; 0 is no queue.
   int get length => _count;
@@ -251,12 +293,21 @@ final class PlayQueue {
   int get rangeKey => _libKey;
   int get rangeRotation => _libRot;
 
+  /// Entry [entry] was added or moved by the owner (decision 22): shuffle
+  /// never moves it.
+  bool isAdded(int entry) =>
+      _added.isNotEmpty && entry >= 0 && entry < _count && _added[entry];
+
+  /// Some entry is the owner's ([isAdded]).
+  bool get hasAdded => _added.isNotEmpty;
+
   /// `pq_clear`: empty the queue; the shuffle and repeat modes are kept.
   void clear() {
     _count = 0;
     _pos = 0;
     _wrapFirst = null;
     _range = false;
+    _added.clear();
   }
 
   /// `pq_seed`: seed the shuffle generator (0 is replaced by a constant).
@@ -312,6 +363,10 @@ final class PlayQueue {
     _wrapFirst = null;
     final on = mode != ShuffleMode.off;
     if (_count == 0 || was == on) return;
+    if (hasAdded) {
+      _shuffleAround(on);
+      return;
+    }
     if (_range) {
       final cur = _rangeEntryOfSlot(_pos, shuffled: was);
       if (on) {
@@ -386,7 +441,10 @@ final class PlayQueue {
     if (hasNext) return entryAt(_pos + 1);
     if (_repeat == RepeatMode.all) {
       if (_shuffle != ShuffleMode.off) {
-        return _wrapFirst ??= _pickWrapFirst();
+        final first = _wrapFirst ??= _pickWrapFirst();
+        // An added entry before every list entry opens the round itself.
+        if (hasAdded && (first == null || _added[_order[0]])) return _order[0];
+        return first;
       }
       return entryAt(0);
     }
@@ -400,6 +458,7 @@ final class PlayQueue {
   QueueMove commit(int entry) {
     if (_count == 0 || entry < 0 || entry >= _count) return QueueMove.end;
     if (entryAt(_pos) == entry) return QueueMove.restart;
+    if (hasAdded) return _commitAround(entry);
     if (_range) {
       if (hasNext && entryAt(_pos + 1) == entry) {
         _pos++;
@@ -472,12 +531,19 @@ final class PlayQueue {
     wrapFirst: _wrapFirst,
     rangeKey: _libKey,
     rangeRotation: _libRot,
+    added: hasAdded
+        ? List.unmodifiable([
+            for (var e = 0; e < _count; e++)
+              if (_added[e]) e,
+          ])
+        : const [],
   );
 
   /// Makes this queue [s] (from [export]). False, and nothing changed, when
   /// [s] does not hold together: a position outside the queue, a list
   /// queue's order that is not a permutation of its entries, a range queue
-  /// too long, or a next-round opener that is not an entry.
+  /// too long, a next-round opener that is not an entry, or added entries
+  /// that are not entries of a list queue.
   bool import(PlayQueueState s) {
     final n = s.length;
     if (n < 0 || (n > 0 && (s.position < 0 || s.position >= n))) return false;
@@ -495,6 +561,9 @@ final class PlayQueue {
         seen[e] = true;
       }
     }
+    final added = s.added;
+    if (added.isNotEmpty && s.range) return false;
+    if (added.any((e) => e < 0 || e >= n)) return false;
     _count = n;
     _range = s.range;
     _pos = s.position;
@@ -507,15 +576,296 @@ final class PlayQueue {
     _wrapFirst = first;
     _libKey = s.rangeKey & 0xFFFFFFFF;
     _libRot = s.rangeRotation;
+    _added.clear();
+    if (added.isNotEmpty) {
+      _added.addAll(List<bool>.filled(n, false));
+      for (final e in added) {
+        _added[e] = true;
+      }
+    }
     return true;
   }
 
-  // Play Next and Add to Queue plug in here, once the owner has decided what
-  // they do (an open question; the firmware has neither). They would add
-  // entries to a list queue's list order and its play order (_order), with
-  // _count, _pos and _wrapFirst kept in step; what is theirs to decide: the
-  // slot each uses, what shuffle on and off does to added songs, and whether
-  // a range queue (which holds no array) becomes a list queue first.
+  /* ---- the app's edits (decision 22; not in the C) ---- */
+
+  /// The slot entry [entry] plays at; null when it is not an entry.
+  int? slotOf(int entry) {
+    if (entry < 0 || entry >= _count) return null;
+    if (!_range) return _order.indexOf(entry);
+    if (_shuffle == ShuffleMode.off) return entry;
+    final s = feistelPermute(entry, _count, _libKey, inverse: true) - _libRot;
+    return s < 0 ? s + _count : s;
+  }
+
+  /// Play Next (at slot [position] + 1) and Add to Queue (at slot
+  /// [length]): [count] new entries, numbered from [length] on, marked as
+  /// the owner's, played from [slot] on in the order given. The current
+  /// entry stays current. Returns the first new entry; null, and nothing
+  /// changed, for an empty queue, no entries or a slot outside 0 to
+  /// [length].
+  int? insertAt(int slot, int count) {
+    if (_count == 0 || count <= 0 || slot < 0 || slot > _count) return null;
+    _toList();
+    _markable();
+    final first = _count;
+    _order.insertAll(slot, [for (var i = 0; i < count; i++) first + i]);
+    _added.addAll(List<bool>.filled(count, true));
+    _count += count;
+    if (slot <= _pos) _pos += count;
+    _wrapFirst = null;
+    return first;
+  }
+
+  /// Move: the entry at slot [from] ends up at slot [to], marked as the
+  /// owner's; the current entry stays current wherever it moves. False, and
+  /// nothing changed, for a slot outside the queue; moving an entry to its
+  /// own slot changes nothing.
+  bool moveSlot(int from, int to) {
+    if (from < 0 || from >= _count || to < 0 || to >= _count) return false;
+    if (from == to) return true;
+    _toList();
+    _markable();
+    final e = _order.removeAt(from);
+    _order.insert(to, e);
+    _added[e] = true;
+    if (_pos == from) {
+      _pos = to;
+    } else if (from < _pos && to >= _pos) {
+      _pos--;
+    } else if (from > _pos && to <= _pos) {
+      _pos++;
+    }
+    _wrapFirst = null;
+    return true;
+  }
+
+  /// Remove the entry at [slot]; later entries are renumbered down. Null
+  /// when it was not the current one (the current entry stays current) or
+  /// [slot] is outside the queue. The current one moves on as Next's move
+  /// does (`pq_next`, the firmware's skip): [QueueMove.moved] when a later
+  /// slot followed (it is now current), [QueueMove.wrapped] at the last
+  /// slot under repeat all (a new round, reshuffled under shuffle, from its
+  /// first slot), else [QueueMove.end]: nothing follows (the queue is left
+  /// at its new last slot, or empty).
+  QueueMove? removeAt(int slot) {
+    if (slot < 0 || slot >= _count) return null;
+    final current = slot == _pos;
+    final wasLast = !hasNext;
+    dropEntries({entryAt(slot)!});
+    if (!current) return null;
+    if (_count == 0) return QueueMove.end;
+    if (!wasLast) return QueueMove.moved; // the next slot took its place
+    if (_repeat == RepeatMode.all) return _wrap(null, ended: () => null);
+    return QueueMove.end;
+  }
+
+  /// Clear Queue: every entry after the current slot is removed; those
+  /// before it and the current one stay. Returns the entries removed (their
+  /// numbers before the renumbering), ascending.
+  List<int> clearAfterCurrent() {
+    if (_count == 0) return const [];
+    final gone = <int>{
+      for (var s = _pos + 1; s < _count; s++) entryAt(s)!,
+    };
+    dropEntries(gone);
+    return gone.toList()..sort();
+  }
+
+  /// Removes [entries] from the queue (the app's edits, and a restored
+  /// queue some of whose songs have gone), renumbering the rest down in
+  /// order. The current entry stays current when it stays; when it goes,
+  /// the entry that takes its slot is current (the new last one at the
+  /// end). The play order of the rest is kept; a range queue becomes a list
+  /// queue.
+  void dropEntries(Set<int> entries) {
+    final gone = {
+      for (final e in entries)
+        if (e >= 0 && e < _count) e,
+    };
+    if (gone.isEmpty) return;
+    _toList();
+    var before = 0; // slots before the current one that go
+    for (var s = 0; s < _pos; s++) {
+      if (gone.contains(_order[s])) before++;
+    }
+    final shift = List<int>.filled(_count, 0);
+    var dropped = 0;
+    for (var e = 0; e < _count; e++) {
+      shift[e] = dropped;
+      if (gone.contains(e)) dropped++;
+    }
+    final order = [
+      for (final e in _order)
+        if (!gone.contains(e)) e - shift[e],
+    ];
+    if (_added.isNotEmpty) {
+      final marks = [
+        for (var e = 0; e < _count; e++)
+          if (!gone.contains(e)) _added[e],
+      ];
+      _added.clear();
+      if (marks.contains(true)) _added.addAll(marks);
+    }
+    _order
+      ..clear()
+      ..addAll(order);
+    _count = order.length;
+    _wrapFirst = null;
+    if (_count == 0) {
+      clear();
+      return;
+    }
+    _pos -= before;
+    if (_pos >= _count) _pos = _count - 1;
+  }
+
+  /// Makes slot [slot] current (a restored queue's song), with no
+  /// next-round opener. False for a slot outside the queue.
+  bool moveTo(int slot) {
+    if (slot < 0 || slot >= _count) return false;
+    _pos = slot;
+    _wrapFirst = null;
+    return true;
+  }
+
+  /// A range queue is written out as a list queue in the same play order
+  /// (the first edit); the range key and rotation are kept, as the C keeps
+  /// them when a list is built.
+  void _toList() {
+    if (!_range) return;
+    final order = [for (var s = 0; s < _count; s++) entryAt(s)!];
+    _range = false;
+    _order
+      ..clear()
+      ..addAll(order);
+  }
+
+  /// Gives every entry a mark (none added yet).
+  void _markable() {
+    if (_added.length != _count) {
+      _added
+        ..clear()
+        ..addAll(List<bool>.filled(_count, false));
+    }
+  }
+
+  /// The play order split into the list's entries (in play order) and the
+  /// added ones with their anchors: the index in the list's play order of
+  /// the list entry just before it (-1: before every list entry).
+  (List<int>, List<(int, int, int)>) _split() {
+    final list = <int>[];
+    final added = <(int, int, int)>[]; // (entry, anchor, slot)
+    for (var s = 0; s < _count; s++) {
+      final e = _order[s];
+      if (_added[e]) {
+        added.add((e, list.length - 1, s));
+      } else {
+        list.add(e);
+      }
+    }
+    return (list, added);
+  }
+
+  /// The play order from the list's new order [list] and the added entries
+  /// at their anchors: each anchor's entries in the order they had.
+  void _merge(List<int> list, List<(int, int, int)> added) {
+    added.sort((a, b) {
+      final by = a.$2.compareTo(b.$2);
+      return by != 0 ? by : a.$3.compareTo(b.$3);
+    });
+    _order.clear();
+    var k = 0;
+    for (var l = -1; l < list.length; l++) {
+      if (l >= 0) _order.add(list[l]);
+      while (k < added.length && added[k].$2 <= l) {
+        _order.add(added[k++].$1);
+      }
+    }
+    while (k < added.length) {
+      _order.add(added[k++].$1);
+    }
+  }
+
+  /// The list's entries in list order (entry order).
+  List<int> _listEntries() => [
+    for (var e = 0; e < _count; e++)
+      if (!_added[e]) e,
+  ];
+
+  /// `shuffle_from` over the list's entries only: [first], then the rest of
+  /// [entries] (in list order) in a Fisher-Yates permutation, drawn as the C
+  /// draws it. With every entry a list entry it is `shuffle_from` exactly.
+  List<int> _shuffledFrom(int first, List<int> entries) {
+    final out = [first, ...entries.where((e) => e != first)];
+    for (var i = out.length - 1; i >= 2; i--) {
+      final j = 1 + _rng.below(i);
+      final t = out[i];
+      out[i] = out[j];
+      out[j] = t;
+    }
+    return out;
+  }
+
+  /// Shuffle on or off with added entries (decision 22): the list's entries
+  /// are reshuffled from the song playing (or from the list song before it,
+  /// when an added one plays) or put back in list order; each added entry
+  /// keeps its distance from the song playing, in list songs, clamped to
+  /// the queue's ends.
+  void _shuffleAround(bool on) {
+    final cur = _order[_pos];
+    final (list, added) = _split();
+    final m = list.length;
+    // The list song playing, or the one before the added song playing.
+    final ref = _added[cur]
+        ? added.firstWhere((a) => a.$1 == cur).$2
+        : list.indexOf(cur);
+    final refEntry = ref >= 0 ? list[ref] : null;
+    final entries = _listEntries();
+    final List<int> next;
+    final int ref2;
+    if (on) {
+      if (refEntry != null) {
+        next = _shuffledFrom(refEntry, entries);
+        ref2 = 0;
+      } else {
+        next = m == 0
+            ? const []
+            : _shuffledFrom(entries[_rng.below(m)], entries);
+        ref2 = -1;
+      }
+    } else {
+      next = entries;
+      ref2 = refEntry == null ? -1 : next.indexOf(refEntry);
+    }
+    final kept = [
+      for (final (e, anchor, slot) in added)
+        (e, (ref2 + anchor - ref).clamp(-1, m - 1), slot),
+    ];
+    _merge(next, kept);
+    _pos = _order.indexOf(cur);
+    _wrapFirst = null;
+  }
+
+  /// `pq_commit` with added entries: the planned move, or a jump to the
+  /// entry; at the end of the round, the wrap that opens with it.
+  QueueMove _commitAround(int entry) {
+    if (hasNext && _order[_pos + 1] == entry) {
+      _pos++;
+      _wrapFirst = null;
+      return QueueMove.moved;
+    }
+    if (hasNext) {
+      _pos = _order.indexOf(entry);
+      _wrapFirst = null;
+      return QueueMove.moved;
+    }
+    if (_shuffle != ShuffleMode.off) {
+      return _wrap(_added[entry] ? _wrapFirst : entry);
+    }
+    _pos = _order.indexOf(entry);
+    _wrapFirst = null;
+    return QueueMove.wrapped;
+  }
 
   /* ---- internals, named after the C ---- */
 
@@ -547,8 +897,29 @@ final class PlayQueue {
 
   /// `pick_wrap_first`: the entry that opens the next round of a shuffled
   /// repeat all, anything but the one that just ended if there is a choice.
-  int _pickWrapFirst() {
-    final last = _range ? _rangeEntryOfSlot(_pos) : _order[_pos];
+  ///
+  /// With added entries (decision 22) it is a list entry: anything but the
+  /// one that just ended when there is a choice; null when the queue has no
+  /// list entry. [ended] gives the entry that just ended when it is not the
+  /// one at the position (null: none, it was removed).
+  int? _pickWrapFirst({int? Function()? ended}) {
+    final last = ended != null
+        ? ended()
+        : _range
+        ? _rangeEntryOfSlot(_pos)
+        : _order[_pos];
+    if (hasAdded) {
+      final list = _listEntries();
+      if (list.isEmpty) return null;
+      final at = last == null ? -1 : list.indexOf(last);
+      if (at < 0) {
+        return list.length < 2 ? list[0] : list[_rng.below(list.length)];
+      }
+      if (list.length < 2) return last;
+      final r = _rng.below(list.length - 1);
+      return list[r >= at ? r + 1 : r];
+    }
+    if (last == null) return _count < 2 ? 0 : _rng.below(_count);
     if (_count < 2) return last;
     final r = _rng.below(_count - 1);
     return r >= last ? r + 1 : r;
@@ -556,13 +927,25 @@ final class PlayQueue {
 
   /// `wrap`: a new round. Shuffled, [forced] (or a pick that is not the
   /// entry that just ended) opens it; unshuffled it is list order again.
-  QueueMove _wrap(int? forced) {
+  ///
+  /// With added entries (decision 22) only the list's entries are
+  /// reshuffled; each added entry keeps its anchor, so it plays at the same
+  /// point of the new round. [ended] as for [_pickWrapFirst].
+  QueueMove _wrap(int? forced, {int? Function()? ended}) {
     if (_shuffle != ShuffleMode.off) {
-      final first = forced ?? _pickWrapFirst();
-      if (_range) {
-        _rangeShuffleFrom(first);
+      final first = forced ?? _pickWrapFirst(ended: ended);
+      if (hasAdded) {
+        final (_, added) = _split();
+        _merge(
+          first == null ? const [] : _shuffledFrom(first, _listEntries()),
+          added,
+        );
+        _pos = 0;
+        _wrapFirst = null;
+      } else if (_range) {
+        _rangeShuffleFrom(first!);
       } else {
-        _shuffleFrom(first);
+        _shuffleFrom(first!);
       }
     } else {
       _pos = 0;

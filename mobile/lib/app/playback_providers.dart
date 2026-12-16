@@ -18,6 +18,7 @@ import 'package:neupod/data/playback/file_resume_store.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/playback_modes.dart';
+import 'package:neupod/domain/playback/queue_actions.dart';
 import 'package:neupod/domain/playback/queue_controller.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/resume.dart';
@@ -197,6 +198,61 @@ final queueControllerProvider = Provider<QueueController>((ref) {
   ref.onDispose(controller.dispose);
   return controller;
 });
+
+/// Play Next, Add to Queue, Move, Remove, Clear Queue and Up Next (spec
+/// owner decision 22), through the queue controller: the screens' songs
+/// become the player's queue items as Play makes them (`queueMapperProvider`,
+/// which leaves songs that cannot be played out).
+final queueActionsProvider = Provider<QueueActions>(
+  (ref) => ControllerQueueActions(
+    ref.watch(queueControllerProvider),
+    (songs) => ref.read(queueMapperProvider)(songs),
+  ),
+);
+
+/// The queue playing, in play order (the Up Next screen), kept current.
+final upNextProvider = StreamProvider<UpNext>(
+  (ref) => ref.watch(queueActionsProvider).upNextChanges,
+);
+
+/// [QueueActions] on the [QueueController]: songs are mapped to queue
+/// items by [_toItems] (songs that cannot be played are left out, owner
+/// decision 19), then handed to the controller's edit of the same name.
+final class ControllerQueueActions implements QueueActions {
+  ControllerQueueActions(this._controller, this._toItems);
+
+  final QueueController _controller;
+  final Future<List<QueueItem>> Function(List<Song> songs) _toItems;
+
+  Future<List<QueueItem>> _playable(List<Song> songs) => _toItems([
+    for (final s in songs)
+      if (s.playable) s,
+  ]);
+
+  @override
+  UpNext get upNext => _controller.upNext;
+
+  @override
+  Stream<UpNext> get upNextChanges => _controller.upNextChanges;
+
+  @override
+  Future<void> playNext(List<Song> songs) async =>
+      _controller.playNext(await _playable(songs));
+
+  @override
+  Future<void> addToQueue(List<Song> songs) async =>
+      _controller.addToQueue(await _playable(songs));
+
+  @override
+  Future<void> move(int entryId, int toIndex) =>
+      _controller.move(entryId, toIndex);
+
+  @override
+  Future<void> remove(int entryId) => _controller.remove(entryId);
+
+  @override
+  Future<void> clearAfterCurrent() => _controller.clearAfterCurrent();
+}
 
 /// The saved modes, kept current.
 final playbackModesProvider = StreamProvider<PlaybackModes>((ref) async* {
