@@ -73,7 +73,7 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 
 ## Phase 4: playback
 
-- [ ] Queue: Play, Play Next, Add to Queue; reorder; clear. Play done (#190); an explicit end-of-queue signal from both engines, so Next on the last song ends the queue as on the device and a plain Stop keeps it (#199, 2026-12-01); Play Next, Add to Queue, reorder and clear BLOCKED on owner questions (asked 2026-11-30)
+- [ ] Queue: Play, Play Next, Add to Queue; reorder; clear. Play done (#190); an explicit end-of-queue signal from both engines, so Next on the last song ends the queue as on the device and a plain Stop keeps it (#199, 2026-12-01); Play Next, Add to Queue, reorder and clear answered by the owner on 2026-12-16 (spec owner decision 22), to build: the hold-Select row menu, Up Next with Move, Remove, Play Next and Clear Queue, Play Next and Add to Queue under shuffle; Stop keeps the queue
 - [x] Gapless, with the measured join test (iOS and Android lossless and AAC joins measured exact, #189 and #191, 2026-12-01; iOS Ogg Vorbis and Opus #194, 2026-12-01; Android MP3, Vorbis and Opus delay and padding trimmed as the file declares #196, 2026-12-01; Android MP3 correction only on decoders that strip their own delay #203, 2026-12-01; iOS prepares the next track off the main thread at a join #206, 2026-12-02)
 - [x] Shuffle and repeat (off, all, one) (#184 firmware queue port, checked against the compiled C; #185 contract; #189 iOS engine; #191 Android engine; #190 controller; 2026-11-30 to 2026-12-01)
 - [x] Seek and the three-second skip-back rule (#184, #185, #189, #191, #190; 2026-11-30 to 2026-12-01)
@@ -112,7 +112,7 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 - [ ] On-The-Go: add, reorder, clear, save as
 - [ ] Named playlists: create, rename, reorder, delete
 - [ ] `.m3u8` import and export with relative paths
-- [ ] Settings: style and mode, folders, gapless, skip-back, click sound, haptics, reset statistics (owner decision 13)
+- [ ] Settings: style and mode, folders, gapless, Resume playing (no skip-back setting: owner decision 23), click sound, haptics, reset statistics (owner decision 13)
 - [ ] About and Licences
 - [ ] Device check: playlists moved between the phone and a neuPod card, recorded with the date
 

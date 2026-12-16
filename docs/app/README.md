@@ -117,6 +117,31 @@ Status: specification, 21 November 2026. Nothing is built. The working instructi
       alarm sounds, recordings and podcasts are left out.
     - **Words:** Settings > Library shows `Add Music on This Phone` while it is off; once on, it is listed as a folder
       is, as `Music on This Phone`, with `Turn Off` where a folder has Remove (asking first, as Remove does).
+22. **The queue and On-The-Go (owner, 16 December 2026).** The device has no Play Next, Add to Queue or queue screen:
+    its queue is the list played from, and On-The-Go is a playlist (`app/ui/ui_playlists.c`). The app adds the spec's
+    queue actions on top of that, without changing what the device already does.
+    - **Separate:** the play queue is what is playing now. Play Next and Add to Queue change it, and playing a new
+      list replaces it. On-The-Go is a playlist that is kept; adding to it never changes the queue.
+    - **Row actions:** holding Select on any row (song, album, artist, genre, playlist) opens a small menu, styled like
+      the device's Now Playing menu: `Play Next`, `Add to Queue`, `Add to On-The-Go`. Menu cancels. A short Select
+      still plays, as on the device. Inside the On-The-Go list, holding Select still removes the song (the device's
+      gesture), and Now Playing's Select menu keeps `Add to On-The-Go`.
+    - **Up Next:** the queue screen opens from Now Playing's Select menu. Holding Select on a queued song opens
+      `Move` (the wheel moves it, Select drops it), `Remove` and `Play Next`. A last row, `Clear Queue`, asks first,
+      as `Clear On-The-Go` does on the device.
+    - **Nothing playing:** Play Next and Add to Queue start playing the chosen songs, as if Select had been pressed.
+    - **Clear Queue** keeps the song that is playing and clears everything after it; playback stops when that song
+      ends.
+    - **Shuffle:** Play Next always plays next, and Add to Queue goes to the end of the order in use. Turning Shuffle
+      on or off never moves songs the owner added; only the list that was played is reshuffled or restored around
+      them.
+    - **Stop keeps the queue** (unlike the device, which clears it): the queue, Up Next and the position stay, and
+      Play or reopening the app resumes (decision 0014).
+23. **Settings: skip-back and Resume playing (owner, 16 December 2026).**
+    - **No skip-back setting.** The spec's Settings list named one, but the device has none: Previous restarts the
+      song after three seconds, otherwise goes to the previous song, always. The app keeps that fixed rule.
+    - **Resume playing**, as on the device: a switch in Settings, default On. On, reopening the app restores the
+      queue, the song and the position, as it does today. Off, the app opens with nothing queued.
 
 Everything else in this document is the designer's proposal until the owner confirms it. Proposals that most need a
 decision are collected under [Open questions](#open-questions).
@@ -283,7 +308,7 @@ the same rule as the device: the dominant colour, clamped until white text on it
 ### Settings
 
 Style; mode (Light, Dark, Auto, Custom; owner decision 16); Custom look, the list of up to six custom looks and
-their editor ([Custom mode design](../design/2026-11-25-app-custom-mode/README.md)); library folders (add, remove, rescan); gapless on or off; skip-back behaviour; click sound (off by
+their editor ([Custom mode design](../design/2026-11-25-app-custom-mode/README.md)); library folders (add, remove, rescan); gapless on or off; Resume playing (owner decision 23); click sound (off by
 default, as the device view design says); haptics (the design's rule: off whenever the phone's own setting is off); reset ratings and play counts
 (with a panel to confirm); About; Licences (owner decision 13).
 

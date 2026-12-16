@@ -18,19 +18,19 @@ _Last updated 2026-12-02, closing phase 4. The project record is [PROGRESS.md](P
   PROGRESS.md has the PR numbers; its 2026-12-02 Note has what the last round fixed and found.
 - **Open in phase 4:**
   - Waiting for the owner's device check (list below).
-  - Blocked on owner questions: Play Next, Add to Queue, reorder, clear (the rest of the queue item).
-- **Phase 5 (screens) has not started.** Start it once the queue questions are answered, or start screens that do not
-  depend on them, at the owner's word.
+  - The rest of the queue item: Play Next, Add to Queue, reorder and clear. Answered 2026-12-16 (spec owner
+    decision 22); to build, with Up Next, in phase 5.
+- **Phase 5 (screens) has not started.** It waits for the owner's word.
 
 ## Owner questions
 
-1. Play Next, Add to Queue, reorder and clear: what each does and the gesture (asked 2026-11-30).
+1. ~~Play Next, Add to Queue, reorder and clear~~: answered 2026-12-16, spec owner decision 22.
 2. Resume after a call: iOS pauses for good, Android resumes by itself. Which? (Decisions 0001/0002 say "a call
    pauses", true on iOS only; left as is until he answers.)
 3. Route icons for wired headphones, car and Android Auto, hearing aid, HDMI (none shown today).
 4. The format line: show the achieved output rate as well as the file's format? (passthrough.md finding 1)
-5. A "Resume playing" setting.
-6. Should Stop clear the queue as on the device? The app keeps it (decision 0014).
+5. ~~A "Resume playing" setting~~: answered 2026-12-16, yes, default On (owner decision 23).
+6. ~~Should Stop clear the queue as on the device?~~ Answered 2026-12-16: the app keeps it (owner decision 22).
 7. Android headset triple press: nothing special today (three presses give Next, then a pause).
 8. Android playback resumption from the system media controls after the service is gone.
 9. Make `app-gate` a required check in branch protection (today only the firmware jobs are required).
@@ -54,7 +54,17 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 
 ## Open follow-ups
 
-- The CI emulator gives the app a 16 MiB heap despite `heapsize` 512m; the cause is unverified.
+- The CI emulator gives the app a 16 MiB heap despite `heapsize` 512m; the cause is unverified. It hit again on main
+  after #213 (2026-12-08, run 48186409271: `output_rate_test.dart` out of memory; the rerun passed). #213 changed no
+  Android code.
+- `folder_access_test.dart`, "iOS: an iCloud placeholder is listed not downloaded and never read", fails on the local
+  simulator (iPhone 18 Pro, iOS 27.2, `flutter test -d`): 6 of 6 on main's storage plugin and 6 of 6 on #213's,
+  each a timeout at line 284 waiting for the queue `here, away, again` to end at index 2. The listing and scan checks
+  pass. The player goes `loading 0, ready 0, idle null, ready null, ended null`: it leaves the queue after the first
+  entry instead of skipping the not-downloaded one. Every local run logs an audio-session attach error (-10879), so the
+  simulator's audio output is the suspect. CI's XCTest route passes it. Find why the engine ends the queue when the
+  audio session fails to attach, and check on a phone that a not-downloaded song in an album is skipped (2026-12-08).
+- iOS rescan: a picked iCloud Drive folder still asks every file for its download status (#213 fixed local folders).
 - `tool/android_integration_tests.sh` logs `getprop` heap values; log the app's own `Runtime.maxMemory()` instead.
 - No test times a cold first gapless Ogg join on iOS.
 - A debug comment in `PlaybackService.kt` about `Mp3GaplessExtractor` is slightly stale since #203.
