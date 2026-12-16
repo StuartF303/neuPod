@@ -87,6 +87,7 @@ final class QueueController {
     this.resolve,
     this.sizeOf,
     this.placesOf,
+    this.resumePlaying,
     this.resumeEvery = resumePeriod,
     void Function(String message)? log,
   }) : _log = log ?? _noLog;
@@ -117,6 +118,13 @@ final class QueueController {
   /// finding them again under a new folder identity); without it the
   /// record finds songs by URI only.
   final TrackPlaces? placesOf;
+
+  /// Resume playing (owner decision 23, the firmware's
+  /// `player_resume_autoplay`), read when a saved record is restored: true
+  /// carries on playing if the record says it was playing
+  /// (`storage_service.c`: `player_resume_autoplay() && r.playing`); false,
+  /// or without it, the queue comes back paused.
+  final Future<bool> Function()? resumePlaying;
 
   /// While playing, the place is saved this often (`RESUME_PERIOD_MS`): the
   /// engines send no state for the position alone, so without it a phone
@@ -1351,6 +1359,9 @@ final class QueueController {
     await _saveQueue();
     await _savePlace(force: true);
     await _handPlan();
+    if (place.playing && await (resumePlaying?.call() ?? Future.value(false))) {
+      await player.play();
+    }
   }
 
   // ---- plumbing -----------------------------------------------------------

@@ -18,18 +18,33 @@ void main() {
     testWidgets('$family: only the rows that open a screen have a chevron', (
       tester,
     ) async {
-      await pumpShell(
+      final rig = await pumpShell(
         tester,
         family: family,
         home: (_) => const SettingsScreen(),
       );
-      final rows = tester.widgetList<NeupodRow>(find.byType(NeupodRow));
-      final chevrons = {for (final r in rows) r.title: r.chevron};
+      // The list is longer than the screen: walk it to build every row.
+      final chevrons = <String, bool>{};
+      for (var i = 0; i < 13; i++) {
+        for (final r in tester.widgetList<NeupodRow>(find.byType(NeupodRow))) {
+          chevrons[r.title] = r.chevron;
+        }
+        rig.step(1);
+        await settle(tester);
+      }
       expect(chevrons, {
+        'About': true, // opens About
         'Style': false, // changes in place
         'Mode': false, // changes in place
         'Custom look': true, // opens the list of looks
+        'Click sound': false, // changes in place
+        'Haptics': false, // changes in place
+        'Gapless playback': false, // changes in place
+        'Shuffle': false, // changes in place
+        'Repeat': false, // changes in place
+        'Resume playing': false, // changes in place
         'Library': true, // opens Library
+        resetStatsTitle: true, // opens the question, as Clear On-The-Go
         'Licences': true, // opens Licences
       });
     });

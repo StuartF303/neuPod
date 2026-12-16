@@ -148,8 +148,8 @@ Status: specification, 21 November 2026. Nothing is built. The working instructi
 23. **Settings: skip-back and Resume playing (owner, 16 December 2026).**
     - **No skip-back setting.** The spec's Settings list named one, but the device has none: Previous restarts the
       song after three seconds, otherwise goes to the previous song, always. The app keeps that fixed rule.
-    - **Resume playing**, as on the device: a switch in Settings, default On. On, reopening the app restores the
-      queue, the song and the position, as it does today. Off, the app opens with nothing queued.
+    - **Resume playing**, as on the device (firmware `player_resume_autoplay`): the queue, song and position always
+      come back; On carries on playing if it was playing, Off comes back paused. Default On.
 
 Everything else in this document is the designer's proposal until the owner confirms it. Proposals that most need a
 decision are collected under [Open questions](#open-questions).

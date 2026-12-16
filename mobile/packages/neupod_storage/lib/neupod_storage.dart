@@ -2,7 +2,9 @@
 
 /// Read-only folder access for the neuPod app (decision 0004): Android
 /// Storage Access Framework trees and iOS Documents plus security-scoped
-/// bookmarks. There is no call that writes, moves or deletes a file.
+/// bookmarks. There is no call that writes, moves or deletes a file in a
+/// folder the app holds; [NeupodStorage.exportFile] hands a playlist to the
+/// system's save dialog.
 library;
 
 import 'dart:async';
@@ -15,6 +17,7 @@ export 'package:neupod_storage/src/messages.g.dart'
     show
         DownloadState,
         EntryState,
+        PickedFile,
         RootKind,
         StorageEntry,
         StorageRoot,
@@ -183,6 +186,26 @@ class NeupodStorage {
   /// picked. For integration tests; never called by the app.
   Future<StorageRoot> debugAddRoot(String path) =>
       _guard(() => _api.debugAddRoot(path));
+
+  /// Shows the system file picker for one playlist file and reads at most
+  /// [maxBytes] of it, read-only. Null if the user cancelled. When the file
+  /// is inside a root the app holds, [PickedFile.rootId] and
+  /// [PickedFile.relPath] say where.
+  Future<PickedFile?> pickFile({required int maxBytes}) =>
+      _guard(() => _api.pickFile(maxBytes));
+
+  /// Offers [bytes] as a file named [name] through the system's save dialog
+  /// (on Android, a new document or one the user agreed to replace). False
+  /// if the user cancelled. The app never picks the place: the user does, in
+  /// the system's dialog.
+  Future<bool> exportFile(String name, Uint8List bytes) =>
+      _guard(() => _api.exportFile(name, bytes));
+
+  /// Debug builds only: reads the file at [uri] as [pickFile] reads a picked
+  /// one, without the picker. For integration tests; never called by the
+  /// app.
+  Future<PickedFile> debugReadFile(String uri, {required int maxBytes}) =>
+      _guard(() => _api.debugReadFile(uri, maxBytes));
 
   static Future<T> _timed<T>(Future<T> call, Duration limit, String what) =>
       call.timeout(
