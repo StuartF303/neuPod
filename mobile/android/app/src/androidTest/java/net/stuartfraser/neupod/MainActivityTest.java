@@ -68,7 +68,7 @@ public class MainActivityTest {
     File dir = ctx.getExternalFilesDir(null);
     Thread t = new Thread(() -> {
       long peak = 0;
-      double[] marks = {0.5, 0.6, 0.7, 0.8};
+      double[] marks = {0.6, 0.75, 0.9};
       int next = 0;
       while (true) {
         long used = rt.totalMemory() - rt.freeMemory();

@@ -59,7 +59,7 @@ echo "java heap: growth limit $(dadb shell getprop dalvik.vm.heapgrowthlimit | t
 # DIAGNOSTIC (heap investigation): the heap properties, the init rules that set them and the boot order.
 echo "::group::DIAG heap properties and boot order"
 dadb shell 'getprop | grep -E "heap|qemu|zygote|boot_completed|init.svc.qemu"' || true
-dadb shell 'for f in /init.rc /init.ranchu.rc /vendor/etc/init/hw/*.rc /vendor/etc/init/*.rc /system/etc/init/hw/*.rc; do [ -f $f ] && grep -n -H -i "heap\|qemu-props" $f; done' 2>/dev/null || true
+dadb shell grep -n -i -e heap -e qemu-props -e 'on boot' -e zygote-start /vendor/etc/init/hw/init.ranchu.rc || true
 dadb shell 'grep -H -i dalvik /system/build.prop /vendor/build.prop /product/build.prop /default.prop /vendor/default.prop' 2>/dev/null || true
 dadb logcat -d -v monotonic -b all | grep -E -i "qemu-props|heapsize|ZygoteInit|Zygote  |init    : (starting|Command|processing action \((boot|zygote-start|late-init)\))|START com.android.internal.os" | head -80 || true
 dadb shell 'ps -A -o PID,STIME,NAME | grep -E "zygote|qemu-props|init$"' || true
@@ -101,7 +101,7 @@ for file in "${files[@]}"; do
     # DIAGNOSTIC: heap dumps near the limit, pulled while the app is installed (Gradle uninstalls it after).
     extra=(-Pandroid.testInstrumentationRunnerArguments.neupodHeapDump=true)
     mkdir -p build/heapdumps
-    ( while true; do dadb pull /sdcard/Android/data/net.stuartfraser.neupod/files/. build/heapdumps/ >/dev/null 2>&1; sleep 2; done ) &
+    ( while true; do for f in $(dadb shell ls /sdcard/Android/data/net.stuartfraser.neupod/files/ 2>/dev/null | tr -d '\r'); do dadb pull "/sdcard/Android/data/net.stuartfraser.neupod/files/$f" "build/heapdumps/$f" || true; done; sleep 2; done ) &
     poller=$!
   fi
   status=0
