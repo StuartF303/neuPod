@@ -1407,7 +1407,7 @@ final class AudioEngine {
   /// The frame of the current track the node has rendered up to, exactly
   /// (see [rescheduleCurrent]); nil when the node is not rendering it.
   /// Waits on the main thread for the next render cycle to start, at most
-  /// [renderWaitLimit].
+  /// [renderWaitLimit], looking every 2 ms.
   private func renderedFrame() -> AVAudioFramePosition? {
     guard status == .ready, !needsReload, engine.isRunning, node.isPlaying,
       let segment = scheduled.first,
@@ -1417,7 +1417,11 @@ final class AudioEngine {
     var next = first
     while next.sampleTime == first.sampleTime {
       guard CACurrentMediaTime() < deadline else { return nil }
-      usleep(200)
+      // Not tighter: reading the node's render time takes the engine's
+      // lock, which the render thread needs (polled every 0.2 ms it made
+      // the output drop out on a CI simulator). A cycle is at least about
+      // 11 ms (512 frames at 44.1 kHz), so 2 ms still sees it start.
+      usleep(2000)
       guard let now = node.lastRenderTime, now.isSampleTimeValid else { return nil }
       next = now
     }
@@ -1431,7 +1435,7 @@ final class AudioEngine {
 
   /// How long [renderedFrame] waits for a render cycle to start (a locked
   /// screen's cycle is 4096 frames, about 93 ms at 44.1 kHz).
-  static let renderWaitLimit: CFTimeInterval = 0.2
+  static let renderWaitLimit: CFTimeInterval = 0.15
 
   private func flush() {
     #if DEBUG

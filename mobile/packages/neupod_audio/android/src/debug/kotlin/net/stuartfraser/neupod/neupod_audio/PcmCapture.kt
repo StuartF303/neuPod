@@ -247,7 +247,7 @@ object PcmRecorder {
         var i = starts.size - 1
         while (i >= 0 && (startPts[i] == C.TIME_UNSET || startPts[i] > heardUs)) i--
         if (i < 0) return
-        val heardFrame = starts[i] + (heardUs - startPts[i]) * rate / 1_000_000
+        val heardFrame = starts[i] + ((heardUs - startPts[i]) * rate + 500_000) / 1_000_000
         if (heardFrame < starts[i] || heardFrame >= frames) return
         val frameSize = Util.getPcmFrameSize(encoding, channels)
         try {
@@ -360,8 +360,12 @@ object PcmRecorder {
         nextPts = C.TIME_UNSET
     }
 
-    /** How soon after a queue edit a flush is taken for its re-seek. */
-    private const val EDIT_FLUSH_MS = 2000L
+    /**
+     * How soon after a queue edit a flush is taken for its re-seek: Media3 makes it as it takes the
+     * playlist change in, within milliseconds. A later flush is something else (at an entry's end, the
+     * next entry's start, paired by its own transition).
+     */
+    private const val EDIT_FLUSH_MS = 300L
 
     /** Appends PCM of the given format. Lock held. */
     private fun write(buffer: ByteBuffer, rateHz: Int, channelCount: Int, pcmEncoding: Int) {
