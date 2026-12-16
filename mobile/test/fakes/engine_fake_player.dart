@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 
@@ -117,18 +118,54 @@ class EngineFakePlayer extends FakePlayer {
   /// lock screen's Next).
   void advance() => state = _at(state.index! + 1, state);
 
+  /// The engine's own state when it has moved on by itself and [state] has
+  /// not shown it yet (an event still on its way): [advanceUnseen],
+  /// [wrapUnseen]. A guarded queue edit is refused meanwhile, and the
+  /// refusal reads the state in ([deliver]), as the real player does.
+  PlayerState? _ahead;
+
+  /// The engine went on to the next entry, the state not shown yet.
+  void advanceUnseen() {
+    final s = _ahead ?? state;
+    _ahead = _at(s.index! + 1, s);
+  }
+
+  /// The engine wrapped (into the round handed over), the state not shown
+  /// yet.
+  void wrapUnseen() => _ahead = _wrapped(_ahead ?? state);
+
+  /// Shows the moves not shown yet.
+  void deliver() {
+    final ahead = _ahead;
+    _ahead = null;
+    if (ahead != null) state = ahead;
+  }
+
+  @override
+  bool guardHolds(QueueGuard? guard) =>
+      guard == null || (_ahead == null && super.guardHolds(guard));
+
+  @override
+  Future<bool> refused() async {
+    await super.refused();
+    deliver();
+    return false;
+  }
+
   /// The engine moved back one entry by itself (the lock screen's
   /// Previous).
   void back() => state = _at(state.index! - 1, state);
 
   /// The engine wrapped (repeat all): into the round handed over, if any.
-  void wrap() {
+  void wrap() => state = _wrapped(state);
+
+  PlayerState _wrapped(PlayerState s) {
     final order = handed;
     handed = null;
     final queue = order == null
-        ? state.queue
-        : List<QueueItem>.unmodifiable([for (final i in order) state.queue[i]]);
-    state = _at(0, state.copyWith(queue: queue, round: state.round + 1));
+        ? s.queue
+        : List<QueueItem>.unmodifiable([for (final i in order) s.queue[i]]);
+    return _at(0, s.copyWith(queue: queue, round: s.round + 1));
   }
 
   /// The last entry played out with nothing to follow.

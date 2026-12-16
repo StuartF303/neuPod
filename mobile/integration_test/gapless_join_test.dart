@@ -25,16 +25,17 @@
 // to three times. A play without a dropout is checked as above.
 //
 // Queue edits while A plays (spec owner decision 22: Play Next, Add to
-// Queue, Move, Remove), made through the app's queue controller on the real
-// engine: the engine's queue and the controller's agree after the edits (B
-// next, in both), and A still joins B with no gap: the source's join window
-// (A's last 128 frames, then B's first 128), sample for sample, is found in
-// the capture, once. An edit that changes the song after A may make
-// the engine play A again from where it is (iOS reschedules it; Media3
-// re-seeks it, a sink start with no entry, which shifts the Android
-// capture's marks), so the window is found by its samples, not placed by
-// the marks: a gap or a dropped or added frame at the join leaves it
-// nowhere in the capture.
+// Queue, Move, Remove, Clear Queue), made through the app's queue controller
+// on the real engine: the engine's queue and the controller's agree after
+// the edits (the same next song in both), A plays straight through from its
+// first mark and B joins it with no gap (B's mark is A's length after A's,
+// and the source's join window is in the capture exactly once, where A's
+// mark puts it), within [_editSlack] frames. An edit that changes the song
+// after A makes the engine schedule A again from where it is (iOS) or
+// re-seek it (Media3): the capture marks that start as A's, and on Android
+// cuts back what the AudioTrack had not played, so a restart of A, a stretch
+// of A played twice or skipped, or a silence, moves A's end off its mark
+// and fails. Clear Queue must leave A untouched and stop after it.
 
 import 'dart:io';
 
@@ -52,6 +53,10 @@ import 'support/fixtures.dart';
 import 'support/lag_correlation.dart';
 
 const _pairs = ['gapless_flac', 'gapless_mp3', 'gapless_aac', 'gapless_vorbis'];
+
+/// How far A's end may be from where its mark puts it after a queue edit,
+/// in frames: a millisecond's rounding at most.
+const _editSlack = 44;
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -261,22 +266,27 @@ void main() {
         c.upNext.entries.firstWhere((e) => e.track.id == trackId).id;
 
     /// Plays [start] from its first song (pair A) through a queue
-    /// controller, makes [edits] while A plays (given B, to add), checks that the engine and
-    /// the controller then both hold A, B with B next, lets B play out, and
-    /// checks the join in the capture.
+    /// controller, makes [edits] while A plays (given B, to add), checks
+    /// that the engine and the controller then both hold [left] (A first,
+    /// playing, and what follows it next in both), lets the queue play out,
+    /// and checks the capture: A played straight through from its first
+    /// mark, with nothing repeated, skipped or silent, and, when B follows,
+    /// B joined to it with no gap.
     Future<void> editedJoin(
       String name,
       List<String> start,
-      Future<void> Function(QueueController c, QueueItem b) edits,
-    ) async {
+      Future<void> Function(QueueController c, QueueItem b) edits, {
+      List<String> left = const ['A', 'B'],
+    }) async {
       final p = pair('gapless_flac');
       final window = p['join_window'] as Map<String, dynamic>;
       final joinFrame = p['join_frame'] as int;
+      final total = p['total_frames'] as int;
       final a = await fixtures.uri(p['a'] as String);
       final b = await fixtures.uri(p['b'] as String);
       final x = await fixtures.uri(pair('mismatch_flac')['a'] as String);
       final files = {'A': a, 'B': b, 'X': x};
-      final (cap, idB) = await untilUndisturbed(name, () async {
+      final (cap, idA, idB) = await untilUndisturbed(name, () async {
         final c = QueueController(
           player: player,
           settings: _Modes(),
@@ -285,7 +295,7 @@ void main() {
           nowMs: () => 0,
         );
         try {
-          String? idB;
+          String? idA, idB;
           final cap = await driver.capture(name, () async {
             await c.play([for (final f in start) item(files[f]!, f)], 0);
             final q = player.queueId!;
@@ -298,9 +308,10 @@ void main() {
             await edits(c, item(b, 'B'));
             took.stop();
             final engine = await audio.getQueue();
+            final want = [for (final f in left) files[f]];
             expect(
               [for (final i in engine.items) i.uri],
-              [a, b],
+              want,
               reason: '$name: the engine\'s queue after the edits',
             );
             expect(
@@ -312,32 +323,36 @@ void main() {
             );
             expect(
               [for (final e in c.upNext.entries) e.track.uri],
-              [a, b],
+              want,
               reason: '$name: the controller\'s queue after the edits',
             );
             final pq = c.session.queue;
             expect(pq.position, 0);
             expect(
               pq.peekAuto(),
-              pq.entryAt(1),
-              reason: '$name: the look-ahead is B, as in the engine',
+              left.length > 1 ? pq.entryAt(1) : null,
+              reason: '$name: the look-ahead is the engine\'s next',
             );
-            idB = engine.items[1].id;
+            idA = engine.items[0].id;
+            if (left.length > 1) idB = engine.items[1].id;
             await driver.reaches(
               q,
-              (e) => e.index == 1 && e.status == EngineStatus.ended,
-              reason: '$name: B played out',
+              (e) =>
+                  e.index == left.length - 1 && e.status == EngineStatus.ended,
+              reason: '$name: the queue played out',
             );
           });
-          return ((cap, idB!), cap.info);
+          return ((cap, idA!, idB), cap.info);
         } finally {
           await c.dispose();
         }
       }, reset: driver.reset);
 
       final wav = cap.wav;
-      final markB = cap.markOf(idB);
-      expect(markB, isNotNull, reason: '$name: no capture mark for B');
+      final markA = cap.markOf(idA);
+      final markB = idB == null ? null : cap.markOf(idB);
+      final marks = cap.info.marks.map((m) => '${m.itemId}@${m.frame}');
+      expect(markA, isNotNull, reason: '$name: no capture mark for A');
       final first = window['first_frame'] as int;
       final len = window['length'] as int;
       final maxError = (window['max_abs_error'] ?? 0) as num;
@@ -345,8 +360,10 @@ void main() {
         (window['ch0'] as List).cast<int>(),
         (window['ch1'] as List).cast<int>(),
       ];
+      // B's half of the window is only there when B follows.
+      final span = idB == null ? joinFrame - first : len;
       bool matchesAt(int at) {
-        for (var i = 0; i < len; i++) {
+        for (var i = 0; i < span; i++) {
           for (var c = 0; c < 2; c++) {
             if ((wav.scaled(at + i, c, 16) - ch[c][i]).abs() > maxError) {
               return false;
@@ -356,30 +373,66 @@ void main() {
         return true;
       }
 
-      // The join window, by its samples (see the file comment).
+      // The join window (or A's tail), by its samples.
       final at = [
-        for (var f = 0; f + len <= wav.frames; f++)
+        for (var f = 0; f + span <= wav.frames; f++)
           if (matchesAt(f)) f,
       ];
+      // Where A's first frame is, had it played straight through: A's first
+      // mark, when nothing of it was repeated, skipped or held up by the
+      // edit (an engine that restarted A, or replayed or dropped a stretch
+      // of it, or left a silence, moves it).
+      final base = at.length == 1 ? at.single - first : null;
       // ignore: avoid_print
       print(
-        'JOIN $name: window at $at, B marked at $markB '
-        '(marks: ${cap.info.marks.map((m) => '${m.itemId}@${m.frame}')})',
+        'EDIT $name: A at $markA, B at $markB, A-tail window at $at, '
+        'base ${base ?? '-'} (base - A: '
+        '${base == null ? '-' : base - markA!} frames), capture '
+        '${wav.frames} frames; marks: $marks',
       );
       expect(
         at,
         hasLength(1),
         reason:
-            '$name: the source\'s join window (A\'s last ${joinFrame - first} '
-            'frames, then B\'s first) must be in the capture exactly once: '
-            'no gap, no frame dropped or added at the join',
+            '$name: A\'s last ${joinFrame - first} frames'
+            '${idB == null ? '' : ', then B\'s first ${len - joinFrame + first}'}'
+            ' must be in the capture exactly once (marks: $marks)',
       );
-      // Where A's first frame would be, had it played straight through.
-      final base = at.single - first;
-      final step =
-          wav.scaled(base + joinFrame, 0, 16) -
-          wav.scaled(base + joinFrame - 1, 0, 16);
-      expect(step.round(), p['join_step_ch0'], reason: '$name: join step');
+      expect(
+        (base! - markA!).abs(),
+        lessThanOrEqualTo(_editSlack),
+        reason:
+            '$name: A must play straight through from its mark ($markA): its '
+            'end is ${base - markA} frames off (positive: some of A played '
+            'twice or a silence; negative: some of A skipped). Marks: $marks',
+      );
+      if (idB != null) {
+        expect(markB, isNotNull, reason: '$name: no capture mark for B');
+        expect(
+          (markB! - markA - joinFrame).abs(),
+          lessThanOrEqualTo(_editSlack),
+          reason:
+              '$name: B must start where A\'s length ends, ${markB - markA} '
+              'frames after A\'s mark, not $joinFrame. Marks: $marks',
+        );
+        expect(
+          wav.frames - base,
+          greaterThanOrEqualTo(total - _editSlack),
+          reason:
+              '$name: the capture holds ${wav.frames - base} frames of the '
+              'pair after A\'s start, the whole signal is $total',
+        );
+        final step =
+            wav.scaled(base + joinFrame, 0, 16) -
+            wav.scaled(base + joinFrame - 1, 0, 16);
+        expect(step.round(), p['join_step_ch0'], reason: '$name: join step');
+      } else {
+        expect(
+          wav.frames - base,
+          greaterThanOrEqualTo(joinFrame - _editSlack),
+          reason: '$name: A must play to its end',
+        );
+      }
     }
 
     testWidgets('Play Next B, then remove the song after it', (tester) async {
@@ -393,7 +446,7 @@ void main() {
       tester,
     ) async {
       await editedJoin('edit_move', ['A', 'X', 'B'], (c, b) async {
-        await c.move(idOf(c, 'B'), 1);
+        await c.move(idOf(c, 'B'));
         await c.remove(idOf(c, 'X'));
       });
     });
@@ -402,6 +455,17 @@ void main() {
       await editedJoin('edit_add', ['A'], (c, b) async {
         await c.addToQueue([b]);
       });
+    });
+
+    testWidgets('Clear Queue: A plays on untouched to its end, then stops', (
+      tester,
+    ) async {
+      await editedJoin(
+        'edit_clear',
+        ['A', 'X', 'B', 'X'],
+        (c, b) => c.clearAfterCurrent(),
+        left: const ['A'],
+      );
     });
   });
 }

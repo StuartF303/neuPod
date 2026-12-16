@@ -234,8 +234,9 @@ void main() {
       await c.setShuffle(true);
       await rig.settle();
       final up = c.upNext.upcoming.map((e) => e.track.id).toList();
-      expect(up.first, 'a0');
-      expect(up.indexOf('a1'), upBefore.indexOf('a1'));
+      expect(up.first, 'a0', reason: 'Play Next keeps its place');
+      expect(upBefore.last, 'a1');
+      expect(up.last, 'a1', reason: 'Add to Queue stays last (owner)');
       expect(c.upNext[c.upNext.current!].track.id, 't2');
       rig.expectInStep();
       await c.setShuffle(false);
@@ -298,7 +299,8 @@ void main() {
       await playing(3, 2, settings: {'playback.repeat': 'all'});
       await c.remove(c.upNext[2].id);
       await rig.settle();
-      expect(engine.calls.take(2), ['skipTo(0)', 'removeAt(2)']);
+      expect(engine.calls.first, startsWith('setQueue(0, 0)'));
+      expect(engine.calls, isNot(contains(startsWith('removeAt'))));
       expect(engine.state.status, isNot(PlaybackStatus.ended));
       expect(_rows(c.upNext), ['t0*', 't1']);
       rig.expectInStep();
@@ -327,13 +329,13 @@ void main() {
     });
 
     test(
-      'an id not in the queue, or a slot outside it, changes nothing',
+      'an id not in the queue, or a move to where it is, changes nothing',
       () async {
         await playing(3, 0);
         await c.remove(999);
-        await c.move(999, 0);
-        await c.move(c.upNext[1].id, 3);
-        await c.move(c.upNext[1].id, 1);
+        await c.move(999);
+        await c.move(c.upNext[1].id, afterEntryId: c.upNext[0].id);
+        await c.move(c.upNext[0].id);
         await rig.settle();
         expect(engine.calls, isEmpty);
       },
@@ -343,28 +345,34 @@ void main() {
   group('Move', () {
     test('the engine moves the same slots; the song is the owner\'s', () async {
       await playing(5, 1);
-      await c.move(c.upNext[4].id, 2);
+      await c.move(c.upNext[4].id); // to play next
       await rig.settle();
       expect(engine.calls.first, 'move(4, 2)');
       expect(_rows(c.upNext), ['t0', 't1*', 't4+', 't2', 't3']);
-      await c.move(c.upNext[1].id, 4);
+      await c.move(c.upNext[1].id, afterEntryId: c.upNext[4].id);
       await rig.settle();
       expect(_rows(c.upNext), ['t0', 't4+', 't2', 't3', 't1*+']);
+      rig.expectInStep();
+    });
+
+    test('after a song already played: right after the song playing', () async {
+      await playing(5, 2);
+      await c.move(c.upNext[4].id, afterEntryId: c.upNext[0].id);
+      await rig.settle();
+      expect(_rows(c.upNext), ['t0', 't1', 't2*', 't4+', 't3']);
       rig.expectInStep();
     });
   });
 
   group('Clear Queue', () {
-    test('a few songs: removed one by one; the queue ends after the song '
-        'playing', () async {
+    test('one removal after the song playing, which plays on untouched; '
+        'the queue ends after it', () async {
       await playing(5, 1);
       await c.clearAfterCurrent();
       await rig.settle();
-      expect(engine.calls.take(3), [
-        'removeAt(4)',
-        'removeAt(3)',
-        'removeAt(2)',
-      ]);
+      expect(engine.calls.first, 'removeRange(2, 5)');
+      expect(engine.calls, isNot(contains(startsWith('setQueue'))));
+      expect(engine.calls, isNot(contains(startsWith('skipTo'))));
       expect(_rows(c.upNext), ['t0', 't1*']);
       rig.expectInStep();
       engine.endTrack();
@@ -373,21 +381,90 @@ void main() {
       expect(engine.calls, contains('clear'));
     });
 
-    test('many songs: the queue that is left, at the same place', () async {
-      await playing(QueueController.clearOneByOne + 20, 10);
+    test('a whole library after the song playing: still one removal, the '
+        'song playing never reloaded', () async {
+      await playing(5000, 10);
       engine.clockPosition = const Duration(seconds: 42);
       await c.clearAfterCurrent();
       await rig.settle();
-      expect(engine.calls.first, 'setQueue(10, 42000)');
+      expect(engine.calls.first, 'removeRange(11, 5000)');
+      expect(engine.calls, isNot(contains(startsWith('setQueue'))));
       expect(_files(engine), [for (var i = 0; i <= 10; i++) 't$i']);
       rig.expectInStep();
     });
 
-    test('nothing after the song playing: nothing changes', () async {
-      await playing(3, 2);
+    for (final repeat in ['one', 'all']) {
+      test('under repeat $repeat: the song plays to its end, then playback '
+          'stops (owner); the saved repeat is kept and given back', () async {
+        await playing(4, 1, settings: {'playback.repeat': repeat});
+        await c.clearAfterCurrent();
+        await rig.settle();
+        expect(engine.calls, contains('setRepeatMode(off)'));
+        expect(engine.state.repeatMode, RepeatMode.off);
+        expect(c.modes.repeat.name, repeat, reason: 'the setting is kept');
+        expect(rig.queue.peekAuto(), isNull);
+        engine.endTrack();
+        await rig.settle();
+        expect(c.hasQueue, isFalse, reason: 'stopped, not repeated');
+        expect(engine.calls, contains('clear'));
+        expect(engine.state.repeatMode.name, repeat, reason: 'given back');
+      });
+    }
+
+    test('under repeat all, on the last song: nothing to remove, but it '
+        'still stops after it', () async {
+      await playing(3, 2, settings: {'playback.repeat': 'all'});
       await c.clearAfterCurrent();
       await rig.settle();
-      expect(engine.calls, isEmpty);
+      expect(engine.calls, isNot(contains(startsWith('removeRange'))));
+      expect(engine.state.repeatMode, RepeatMode.off);
+      engine.endTrack();
+      await rig.settle();
+      expect(c.hasQueue, isFalse);
+    });
+
+    test('songs added after a Clear Queue lift the stop: repeat applies '
+        'again', () async {
+      await playing(3, 1, settings: {'playback.repeat': 'all'});
+      await c.clearAfterCurrent();
+      await c.addToQueue([_item('a0')]);
+      await rig.settle();
+      expect(engine.state.repeatMode, RepeatMode.all);
+      expect(rig.queue.stopsAfterCurrent, isFalse);
+      expect(_rows(c.upNext), ['t0', 't1*', 'a0+']);
+    });
+
+    test('Previous off the song lifts the stop', () async {
+      await playing(3, 1, settings: {'playback.repeat': 'one'});
+      await c.clearAfterCurrent();
+      await rig.settle();
+      expect(engine.state.repeatMode, RepeatMode.off);
+      await c.previous();
+      await rig.settle();
+      expect(rig.queue.position, 0);
+      expect(engine.state.repeatMode, RepeatMode.one);
+    });
+
+    test('a Clear Queue\'s stop survives resume', () async {
+      await playing(4, 1, settings: {'playback.repeat': 'all'});
+      await c.clearAfterCurrent();
+      await rig.settle();
+      final json = rig.resume.queue!.toJson();
+      expect(json['v'], 3);
+      final store = MemoryResumeStore()
+        ..queue = ResumeQueue.fromJson(jsonDecode(jsonEncode(json)))
+        ..place = rig.resume.place;
+      use(
+        _Rig(
+          resolve: _library,
+          resume: store,
+          settings: {'playback.repeat': 'all'},
+        ),
+      );
+      await c.launch();
+      await rig.settle();
+      expect(rig.queue.stopsAfterCurrent, isTrue);
+      expect(engine.state.repeatMode, RepeatMode.off);
     });
   });
 
@@ -439,7 +516,7 @@ void main() {
       await playing(6, 1, settings: {'playback.shuffle': true});
       await c.playNext([_item('a0')]);
       await c.addToQueue([_item('a1')]);
-      await c.move(c.upNext[5].id, 2);
+      await c.move(c.upNext[5].id, afterEntryId: c.upNext[1].id);
       engine.advance();
       await rig.settle();
       await c.saveNow();
@@ -494,6 +571,108 @@ void main() {
       await rig.settle();
       expect(_rows(c.upNext), ['t0', 't1*', 'a0+', 't2', 't4']);
       rig.expectInStep();
+    });
+  });
+
+  group('the engine moved on by itself, its state not here yet', () {
+    // The fake engine advances or wraps without sending its state (an event
+    // still on its way): a guarded edit is refused, the state is taken in,
+    // and the edit is worked out again on the queue as it now is.
+    test('Play Next lands after the song now playing, not before it', () async {
+      await playing(4, 0);
+      engine.advanceUnseen();
+      await c.playNext([_item('a0')]);
+      await rig.settle();
+      expect(engine.calls, contains('refused'));
+      expect(engine.calls, contains('insert(2, file:///a0.flac)'));
+      expect(_rows(c.upNext), ['t0', 't1*', 'a0+', 't2', 't3']);
+      rig.expectInStep();
+    });
+
+    test('Move to play next lands after the song now playing', () async {
+      await playing(4, 0);
+      final t3 = c.upNext[3].id;
+      final t0 = c.upNext[0].id;
+      engine.advanceUnseen();
+      await c.move(t3, afterEntryId: t0);
+      await rig.settle();
+      expect(_rows(c.upNext), ['t0', 't1*', 't3+', 't2']);
+      rig.expectInStep();
+    });
+
+    test('Clear Queue keeps the song now playing', () async {
+      await playing(4, 0);
+      engine.advanceUnseen();
+      await c.clearAfterCurrent();
+      await rig.settle();
+      expect(engine.calls, contains('removeRange(2, 4)'));
+      expect(_rows(c.upNext), ['t0', 't1*']);
+      rig.expectInStep();
+    });
+
+    test('Remove takes the song the owner named, wherever it now is', () async {
+      await playing(4, 0);
+      final t2 = c.upNext[2].id;
+      engine.advanceUnseen();
+      await c.remove(t2);
+      await rig.settle();
+      expect(_rows(c.upNext), ['t0', 't1*', 't3']);
+      rig.expectInStep();
+    });
+
+    test('a shuffled repeat-all wrap: the queue is kept (not dropped), and '
+        'Play Next lands after the new round\'s first song', () async {
+      await playing(
+        5,
+        0,
+        settings: {'playback.shuffle': true, 'playback.repeat': 'all'},
+      );
+      for (var i = 0; i < 4; i++) {
+        engine.advance();
+        await rig.settle();
+      }
+      expect(engine.handed, isNotNull);
+      engine.wrapUnseen();
+      await c.playNext([_item('a0')]);
+      await rig.settle();
+      expect(c.hasQueue, isTrue);
+      expect(engine.state.round, 1);
+      expect(rig.queue.position, 0);
+      expect(_rows(c.upNext)[1], 'a0+');
+      rig.expectInStep();
+    });
+  });
+
+  group('owner, 16 December 2026', () {
+    test('removing the song playing while paused: the next song starts '
+        'playing, from its start', () async {
+      await playing(4, 1);
+      await c.playPause();
+      await rig.settle();
+      expect(engine.state.playWhenReady, isFalse);
+      engine.calls.clear();
+      engine.clockPosition = const Duration(seconds: 77);
+      await c.remove(c.upNext[1].id);
+      await rig.settle();
+      expect(engine.calls, contains('play'));
+      expect(engine.state.playWhenReady, isTrue);
+      expect(_rows(c.upNext), ['t0', 't2*', 't3']);
+      expect(rig.resume.place!.trackId, 't2');
+      expect(rig.resume.place!.position, Duration.zero);
+    });
+
+    test('after Stop, Play Next and Add to Queue add to the kept queue and '
+        'nothing starts', () async {
+      await playing(3, 1);
+      engine.stopAtEnd(StopReason.stop);
+      await rig.settle();
+      engine.calls.clear();
+      await c.playNext([_item('a0')]);
+      await c.addToQueue([_item('a1')]);
+      await rig.settle();
+      expect(engine.calls, isNot(contains('play')));
+      expect(engine.calls, isNot(contains(startsWith('setQueue'))));
+      expect(_rows(c.upNext), ['t0', 't1*', 'a0+', 't2', 'a1+']);
     });
   });
 }

@@ -298,7 +298,7 @@ const _allowed = <_Allowed>[
   _Allowed(
     'packages/neupod_audio/android/src/debug/kotlin/net/stuartfraser/'
         'neupod/neupod_audio/PcmCapture.kt',
-    'val stream = BufferedOutputStream(java.io.FileOutputStream(file), 1 shl 16)',
+    'val fileOut = java.io.FileOutputStream(file)',
     'the debug-only PCM capture (decision 0014) writes a WAV a test asks '
         "for; NeupodAudioPlugin refuses any path outside the app's own data "
         'folder, and this debug source set is not in a release build',

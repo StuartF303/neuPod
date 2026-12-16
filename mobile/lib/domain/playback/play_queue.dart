@@ -75,14 +75,23 @@
 ///   shuffle uses the list queue's Fisher-Yates (`shuffle_from`), not the
 ///   range's Feistel; both are the firmware's own rules.
 /// - **Owner-added entries** ([PlayQueue.isAdded]): songs added with Play
-///   Next or Add to Queue, and songs the owner moved, are marked. Each sits
-///   after a number of list songs (its anchor, counted in the play order).
-///   Shuffle on or off ([PlayQueue.setShuffle]) reshuffles or restores
-///   **only the other entries** (the list that was played), and keeps
-///   every added entry the same number of list songs away from the song
-///   playing (clamped to the ends of the queue), so in Up Next it stays
-///   where it was. A shuffled repeat-all round keeps the anchors as they
-///   are, so an added song plays at the same point of every round.
+///   Next or Add to Queue, and songs the owner moved, are marked. Shuffle
+///   on or off ([PlayQueue.setShuffle]) and a shuffled repeat-all round
+///   reshuffle or restore **only the other entries** (the list that was
+///   played), around them (owner, 16 December 2026):
+///   - a song added with **Add to Queue** ([PlayQueue.isLast]) stays at the
+///     end of the queue, whatever shuffle does;
+///   - a song added with **Play Next**, or moved, keeps its place relative
+///     to the song playing: it sits after a number of list songs (its
+///     anchor, counted in the play order) and stays that many list songs
+///     away from the song playing (clamped to the ends of the queue). A
+///     shuffled repeat-all round keeps the anchors as they are, so it plays
+///     at the same point of every round.
+/// - **Clear Queue** ([PlayQueue.clearAfterCurrent]) also makes the song
+///   playing the last one ([PlayQueue.stopsAfterCurrent]): it plays to its
+///   end and the queue ends, whatever repeat says (owner, 16 December
+///   2026: repeat has nothing left to repeat). That holds until another
+///   song plays or songs are added.
 /// - **Entries are renumbered** when one is removed: entries stay 0 to
 ///   [PlayQueue.length] - 1, in the order they were queued (the list first,
 ///   then the songs added, in the order added). The caller drops its track
@@ -150,6 +159,8 @@ final class PlayQueueState {
     this.rangeKey = 0,
     this.rangeRotation = 0,
     this.added = const [],
+    this.last = const [],
+    this.stopAfter,
   });
 
   final int length;
@@ -170,6 +181,15 @@ final class PlayQueueState {
   /// resume record, which had none).
   final List<int> added;
 
+  /// Of [added], those added with Add to Queue: kept at the end.
+  final List<int> last;
+
+  /// The entry after which the queue ends (Clear Queue), or null.
+  final int? stopAfter;
+
+  /// Holds something a record before version 3 could not keep.
+  bool get edited => added.isNotEmpty || stopAfter != null;
+
   /// The same state at another [position] with no next-round opener.
   PlayQueueState at(int position) => PlayQueueState(
     length: length,
@@ -182,6 +202,8 @@ final class PlayQueueState {
     rangeKey: rangeKey,
     rangeRotation: rangeRotation,
     added: added,
+    last: last,
+    stopAfter: stopAfter,
   );
 
   Map<String, Object?> toJson() => {
@@ -196,6 +218,8 @@ final class PlayQueueState {
     'rangeKey': rangeKey,
     'rangeRotation': rangeRotation,
     if (added.isNotEmpty) 'added': added,
+    if (last.isNotEmpty) 'last': last,
+    if (stopAfter != null) 'stopAfter': stopAfter,
   };
 
   /// Null when [json] is not one ([PlayQueue.import] checks the rest).
@@ -206,6 +230,8 @@ final class PlayQueueState {
     final order = json['order'], wrapFirst = json['wrapFirst'];
     final key = json['rangeKey'], rot = json['rangeRotation'];
     final added = json['added'];
+    final last = json['last'];
+    final stopAfter = json['stopAfter'];
     final shuffle = ShuffleMode.values.asNameMap()[json['shuffle']];
     final repeat = RepeatMode.values.asNameMap()[json['repeat']];
     if (length is! int ||
@@ -218,7 +244,9 @@ final class PlayQueueState {
         repeat == null ||
         (wrapFirst != null && wrapFirst is! int) ||
         (order != null && (order is! List || order.any((e) => e is! int))) ||
-        (added != null && (added is! List || added.any((e) => e is! int)))) {
+        (added != null && (added is! List || added.any((e) => e is! int))) ||
+        (last != null && (last is! List || last.any((e) => e is! int))) ||
+        (stopAfter != null && stopAfter is! int)) {
       return null;
     }
     return PlayQueueState(
@@ -235,6 +263,10 @@ final class PlayQueueState {
       added: added == null
           ? const []
           : List<int>.unmodifiable((added as List).cast<int>()),
+      last: last == null
+          ? const []
+          : List<int>.unmodifiable((last as List).cast<int>()),
+      stopAfter: stopAfter as int?,
     );
   }
 }
@@ -260,9 +292,14 @@ final class PlayQueue {
   bool _range = false;
   int _libKey = 0, _libRot = 0;
 
-  /// Entry by entry, the owner added or moved it (decision 22); empty when
-  /// no entry is (always so for a range queue).
-  final List<bool> _added = [];
+  /// Entry by entry, its owner's mark (decision 22): [_none], [_placed]
+  /// (Play Next, or moved) or [_last] (Add to Queue); empty when no entry
+  /// has one (always so for a range queue).
+  final List<int> _added = [];
+  static const _none = 0, _placed = 1, _last = 2;
+
+  /// Clear Queue: the queue ends after this entry (null: no such end).
+  int? _stopAfter;
 
   /// Entries queued; 0 is no queue.
   int get length => _count;
@@ -296,7 +333,22 @@ final class PlayQueue {
   /// Entry [entry] was added or moved by the owner (decision 22): shuffle
   /// never moves it.
   bool isAdded(int entry) =>
-      _added.isNotEmpty && entry >= 0 && entry < _count && _added[entry];
+      _added.isNotEmpty &&
+      entry >= 0 &&
+      entry < _count &&
+      _added[entry] != _none;
+
+  /// Entry [entry] was added with Add to Queue: it stays at the end of the
+  /// queue, whatever shuffle does.
+  bool isLast(int entry) =>
+      _added.isNotEmpty &&
+      entry >= 0 &&
+      entry < _count &&
+      _added[entry] == _last;
+
+  /// Clear Queue was used on the song playing, and nothing since: the queue
+  /// ends when it does, whatever repeat says. Next ends it too.
+  bool get stopsAfterCurrent => _stopAfter != null && _stopAfter == current;
 
   /// Some entry is the owner's ([isAdded]).
   bool get hasAdded => _added.isNotEmpty;
@@ -308,6 +360,7 @@ final class PlayQueue {
     _wrapFirst = null;
     _range = false;
     _added.clear();
+    _stopAfter = null;
   }
 
   /// `pq_seed`: seed the shuffle generator (0 is replaced by a constant).
@@ -402,6 +455,7 @@ final class PlayQueue {
   /// (repeat all at the last slot) or [QueueMove.end] (last slot, no repeat
   /// all; position unchanged).
   QueueMove next() {
+    if (stopsAfterCurrent) return QueueMove.end;
     if (hasNext) {
       _pos++;
       return QueueMove.moved;
@@ -413,6 +467,7 @@ final class PlayQueue {
   /// `pq_auto_next`, the track ended by itself: as [next], except repeat one
   /// answers [QueueMove.restart].
   QueueMove autoNext() {
+    if (stopsAfterCurrent) return QueueMove.end;
     if (_count != 0 && _repeat == RepeatMode.one) return QueueMove.restart;
     return next();
   }
@@ -429,6 +484,7 @@ final class PlayQueue {
     }
     _pos--;
     _wrapFirst = null;
+    _stopAfter = null;
     return QueueMove.moved;
   }
 
@@ -436,14 +492,16 @@ final class PlayQueue {
   /// look-ahead), or null if it would stop. At the end of a repeat-all
   /// shuffled round this fixes the next round's opener.
   int? peekAuto() {
-    if (_count == 0) return null;
+    if (_count == 0 || stopsAfterCurrent) return null;
     if (_repeat == RepeatMode.one) return entryAt(_pos);
     if (hasNext) return entryAt(_pos + 1);
     if (_repeat == RepeatMode.all) {
       if (_shuffle != ShuffleMode.off) {
         final first = _wrapFirst ??= _pickWrapFirst();
         // An added entry before every list entry opens the round itself.
-        if (hasAdded && (first == null || _added[_order[0]])) return _order[0];
+        if (hasAdded && (first == null || _added[_order[0]] != _none)) {
+          return _order[0];
+        }
         return first;
       }
       return entryAt(0);
@@ -534,9 +592,16 @@ final class PlayQueue {
     added: hasAdded
         ? List.unmodifiable([
             for (var e = 0; e < _count; e++)
-              if (_added[e]) e,
+              if (_added[e] != _none) e,
           ])
         : const [],
+    last: hasAdded
+        ? List.unmodifiable([
+            for (var e = 0; e < _count; e++)
+              if (_added[e] == _last) e,
+          ])
+        : const [],
+    stopAfter: _stopAfter,
   );
 
   /// Makes this queue [s] (from [export]). False, and nothing changed, when
@@ -564,6 +629,9 @@ final class PlayQueue {
     final added = s.added;
     if (added.isNotEmpty && s.range) return false;
     if (added.any((e) => e < 0 || e >= n)) return false;
+    if (s.last.any((e) => !added.contains(e))) return false;
+    final stop = s.stopAfter;
+    if (stop != null && (stop < 0 || stop >= n)) return false;
     _count = n;
     _range = s.range;
     _pos = s.position;
@@ -578,11 +646,15 @@ final class PlayQueue {
     _libRot = s.rangeRotation;
     _added.clear();
     if (added.isNotEmpty) {
-      _added.addAll(List<bool>.filled(n, false));
+      _added.addAll(List<int>.filled(n, _none));
       for (final e in added) {
-        _added[e] = true;
+        _added[e] = _placed;
+      }
+      for (final e in s.last) {
+        _added[e] = _last;
       }
     }
+    _stopAfter = stop;
     return true;
   }
 
@@ -598,18 +670,20 @@ final class PlayQueue {
   }
 
   /// Play Next (at slot [position] + 1) and Add to Queue (at slot
-  /// [length]): [count] new entries, numbered from [length] on, marked as
-  /// the owner's, played from [slot] on in the order given. The current
-  /// entry stays current. Returns the first new entry; null, and nothing
-  /// changed, for an empty queue, no entries or a slot outside 0 to
-  /// [length].
-  int? insertAt(int slot, int count) {
+  /// [length], with [last]: kept at the end): [count] new entries,
+  /// numbered from [length] on, marked as the owner's, played from [slot]
+  /// on in the order given. The current entry stays current; a Clear
+  /// Queue's end ([stopsAfterCurrent]) is lifted, since there is more to
+  /// play. Returns the first new entry; null, and nothing changed, for an
+  /// empty queue, no entries or a slot outside 0 to [length].
+  int? insertAt(int slot, int count, {bool last = false}) {
     if (_count == 0 || count <= 0 || slot < 0 || slot > _count) return null;
     _toList();
     _markable();
+    _stopAfter = null;
     final first = _count;
     _order.insertAll(slot, [for (var i = 0; i < count; i++) first + i]);
-    _added.addAll(List<bool>.filled(count, true));
+    _added.addAll(List<int>.filled(count, last ? _last : _placed));
     _count += count;
     if (slot <= _pos) _pos += count;
     _wrapFirst = null;
@@ -627,7 +701,7 @@ final class PlayQueue {
     _markable();
     final e = _order.removeAt(from);
     _order.insert(to, e);
-    _added[e] = true;
+    _added[e] = _placed;
     if (_pos == from) {
       _pos = to;
     } else if (from < _pos && to >= _pos) {
@@ -651,21 +725,27 @@ final class PlayQueue {
     if (slot < 0 || slot >= _count) return null;
     final current = slot == _pos;
     final wasLast = !hasNext;
+    final stop = stopsAfterCurrent;
     dropEntries({entryAt(slot)!});
     if (!current) return null;
     if (_count == 0) return QueueMove.end;
     if (!wasLast) return QueueMove.moved; // the next slot took its place
-    if (_repeat == RepeatMode.all) return _wrap(null, ended: () => null);
+    if (_repeat == RepeatMode.all && !stop) {
+      return _wrap(null, ended: () => null);
+    }
     return QueueMove.end;
   }
 
   /// Clear Queue: every entry after the current slot is removed; those
-  /// before it and the current one stay. Returns the entries removed (their
-  /// numbers before the renumbering), ascending.
+  /// before it and the current one stay, and the queue ends when the
+  /// current one does, whatever repeat says ([stopsAfterCurrent]; owner, 16
+  /// December 2026). Returns the entries removed (their numbers before the
+  /// renumbering), ascending.
   List<int> clearAfterCurrent() {
     if (_count == 0) return const [];
     final gone = <int>{for (var s = _pos + 1; s < _count; s++) entryAt(s)!};
     dropEntries(gone);
+    _stopAfter = current;
     return gone.toList()..sort();
   }
 
@@ -702,8 +782,12 @@ final class PlayQueue {
           if (!gone.contains(e)) _added[e],
       ];
       _added.clear();
-      if (marks.contains(true)) _added.addAll(marks);
+      if (marks.any((m) => m != _none)) _added.addAll(marks);
     }
+    final stop = _stopAfter;
+    _stopAfter = stop == null || gone.contains(stop)
+        ? null
+        : stop - shift[stop];
     _order
       ..clear()
       ..addAll(order);
@@ -743,7 +827,7 @@ final class PlayQueue {
     if (_added.length != _count) {
       _added
         ..clear()
-        ..addAll(List<bool>.filled(_count, false));
+        ..addAll(List<int>.filled(_count, _none));
     }
   }
 
@@ -755,7 +839,7 @@ final class PlayQueue {
     final added = <(int, int, int)>[]; // (entry, anchor, slot)
     for (var s = 0; s < _count; s++) {
       final e = _order[s];
-      if (_added[e]) {
+      if (_added[e] != _none) {
         added.add((e, list.length - 1, s));
       } else {
         list.add(e);
@@ -765,10 +849,19 @@ final class PlayQueue {
   }
 
   /// The play order from the list's new order [list] and the added entries
-  /// at their anchors: each anchor's entries in the order they had.
+  /// at their anchors: each anchor's entries in the order they had. Those
+  /// added with Add to Queue go after every list entry, last of all, in the
+  /// order they had.
   void _merge(List<int> list, List<(int, int, int)> added) {
+    final end = list.length - 1;
+    added = [
+      for (final (e, anchor, slot) in added)
+        (e, _added[e] == _last ? end : anchor, slot),
+    ];
+    int key(int e) => _added[e] == _last ? 1 : 0;
     added.sort((a, b) {
-      final by = a.$2.compareTo(b.$2);
+      var by = a.$2.compareTo(b.$2);
+      if (by == 0) by = key(a.$1).compareTo(key(b.$1));
       return by != 0 ? by : a.$3.compareTo(b.$3);
     });
     _order.clear();
@@ -787,7 +880,7 @@ final class PlayQueue {
   /// The list's entries in list order (entry order).
   List<int> _listEntries() => [
     for (var e = 0; e < _count; e++)
-      if (!_added[e]) e,
+      if (_added[e] == _none) e,
   ];
 
   /// `shuffle_from` over the list's entries only: [first], then the rest of
@@ -814,7 +907,7 @@ final class PlayQueue {
     final (list, added) = _split();
     final m = list.length;
     // The list song playing, or the one before the added song playing.
-    final ref = _added[cur]
+    final ref = _added[cur] != _none
         ? added.firstWhere((a) => a.$1 == cur).$2
         : list.indexOf(cur);
     final refEntry = ref >= 0 ? list[ref] : null;
@@ -858,7 +951,11 @@ final class PlayQueue {
       return QueueMove.moved;
     }
     if (_shuffle != ShuffleMode.off) {
-      return _wrap(_added[entry] ? _wrapFirst : entry);
+      _wrap(_added[entry] != _none ? _wrapFirst : entry);
+      // The engine's opener is current, wherever the new round put it (an
+      // added entry opening the round, or the plan made before an edit).
+      _pos = _order.indexOf(entry);
+      return QueueMove.wrapped;
     }
     _pos = _order.indexOf(entry);
     _wrapFirst = null;

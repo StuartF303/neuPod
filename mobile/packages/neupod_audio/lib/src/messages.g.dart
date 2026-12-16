@@ -1099,7 +1099,22 @@ class AudioHostApi {
   /// Inserts [items] before [index] (index == length appends), into the
   /// current queue (its queueId is kept). The current entry plays on; into
   /// an empty queue, the first inserted entry is loaded.
-  Future<void> insert(int index, List<EngineItem> items) async {
+  ///
+  /// Every queue edit (insert, remove, removeRange, move) takes a guard:
+  /// with [expectedItemId] given, the edit is applied only while the
+  /// current entry is [expectedItemId] and the round is [expectedRound]
+  /// (checked after a gapless join that has happened is taken in). An
+  /// engine that has moved on by itself (the end of a track, a repeat-all
+  /// wrap, the lock screen) since the caller last heard throws with code
+  /// `stale-queue` and changes nothing: the caller's indexes are about a
+  /// queue that is no longer there. It takes the state in and decides
+  /// again. Null applies the edit unconditionally.
+  Future<void> insert(
+    int index,
+    List<EngineItem> items,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.insert$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1108,7 +1123,7 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[index, items],
+      <Object?>[index, items, expectedItemId, expectedRound],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
@@ -1119,8 +1134,13 @@ class AudioHostApi {
   }
 
   /// Removes the entry at [index]. Removing the current entry loads the one
-  /// that takes its place, or ends on the new last entry.
-  Future<void> remove(int index) async {
+  /// that takes its place, or ends on the new last entry. Guarded as
+  /// [insert].
+  Future<void> remove(
+    int index,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.remove$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1129,7 +1149,34 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[index],
+      <Object?>[index, expectedItemId, expectedRound],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Removes the entries from [start] up to, not including, [end] at once
+  /// (Clear Queue). With the current entry outside the range, it plays on
+  /// untouched; with it inside, as [remove] of it. Guarded as [insert].
+  Future<void> removeRange(
+    int start,
+    int end,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.removeRange$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[start, end, expectedItemId, expectedRound],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
@@ -1140,8 +1187,13 @@ class AudioHostApi {
   }
 
   /// Moves the entry at [from] so that it ends up at [to]. The current
-  /// entry plays on wherever it moves.
-  Future<void> move(int from, int to) async {
+  /// entry plays on wherever it moves. Guarded as [insert].
+  Future<void> move(
+    int from,
+    int to,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.move$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1150,7 +1202,7 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[from, to],
+      <Object?>[from, to, expectedItemId, expectedRound],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(

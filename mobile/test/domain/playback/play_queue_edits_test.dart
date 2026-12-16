@@ -149,7 +149,9 @@ void main() {
         ..next()
         ..next();
       q.insertAt(q.position + 1, 1); // 8
-      q.insertAt(q.length, 1); // 9, five list songs after the one playing
+      // 9: placed (as a Play Next or a move is), five list songs after the
+      // song playing; an Add to Queue song would stay last instead.
+      q.insertAt(q.length, 1);
       final c = q.current!;
       q.setShuffle(ShuffleMode.off);
       expect(q.current, c);
@@ -476,6 +478,129 @@ void main() {
       expect(q.moveTo(3), isTrue);
       expect(q.current, 2);
     });
+  });
+
+  group('Add to Queue stays last (owner, 16 December 2026)', () {
+    test('shuffle off brings played songs back: the song added is still at '
+        'the end', () {
+      final q = _list(8, 0, shuffle: true);
+      for (var i = 0; i < 5; i++) {
+        q.next();
+      }
+      q.insertAt(q.length, 1, last: true); // 8
+      expect(q.isLast(8), isTrue);
+      q.setShuffle(ShuffleMode.off);
+      expect(_order(q).last, 8);
+      q.setShuffle(ShuffleMode.songs);
+      expect(_order(q).last, 8);
+    });
+
+    test('Play Next songs keep their place; Add to Queue songs stay last, '
+        'in the order added, through a shuffled repeat-all round', () {
+      final q = _list(6, 0, shuffle: true, repeat: RepeatMode.all);
+      q.insertAt(q.length, 1, last: true); // 6
+      q.insertAt(q.position + 1, 1); // 7, plays next
+      q.insertAt(q.length, 1, last: true); // 8
+      while (q.hasNext) {
+        q.next();
+      }
+      expect(q.next(), QueueMove.wrapped);
+      final order = _order(q);
+      expect(order.sublist(order.length - 2), [6, 8]);
+      expect(order.indexOf(7), 1);
+    });
+
+    test('a song added with Add to Queue and then moved keeps its new '
+        'place', () {
+      final q = _list(6, 0);
+      q.insertAt(q.length, 1, last: true); // 6
+      q.moveSlot(6, 2);
+      expect(q.isLast(6), isFalse);
+      expect(q.isAdded(6), isTrue);
+      q.setShuffle(ShuffleMode.songs);
+      q.setShuffle(ShuffleMode.off);
+      expect(_order(q).indexOf(6), 2);
+    });
+
+    test('the marks of both kinds survive export, import and JSON', () {
+      final q = _list(5, 1);
+      q.insertAt(q.length, 1, last: true);
+      q.insertAt(q.position + 1, 1);
+      final s = q.export();
+      expect(s.added, [5, 6]);
+      expect(s.last, [5]);
+      final r = PlayQueue()
+        ..import(PlayQueueState.fromJson(jsonDecode(jsonEncode(s.toJson())))!);
+      expect(r.isLast(5), isTrue);
+      expect(r.isLast(6), isFalse);
+      expect(r.isAdded(6), isTrue);
+    });
+  });
+
+  group('Clear Queue stops after the song (owner, 16 December 2026)', () {
+    for (final repeat in [RepeatMode.off, RepeatMode.one, RepeatMode.all]) {
+      test('under repeat ${repeat.name}: nothing follows, the queue ends', () {
+        final q = _list(5, 2, repeat: repeat);
+        q.clearAfterCurrent();
+        expect(q.stopsAfterCurrent, isTrue);
+        expect(q.peekAuto(), isNull);
+        expect(q.autoNext(), QueueMove.end);
+        expect(q.next(), QueueMove.end);
+        expect(q.current, 2);
+      });
+    }
+
+    test('on the last song, with nothing to remove, it still stops', () {
+      final q = _list(3, 2, repeat: RepeatMode.all);
+      expect(q.clearAfterCurrent(), isEmpty);
+      expect(q.autoNext(), QueueMove.end);
+    });
+
+    test('songs added afterwards, or Previous off the song, lift it', () {
+      final added = _list(4, 1, repeat: RepeatMode.one)..clearAfterCurrent();
+      added.insertAt(added.length, 1, last: true);
+      expect(added.stopsAfterCurrent, isFalse);
+      expect(added.autoNext(), QueueMove.restart, reason: 'repeat one again');
+      final back = _list(4, 1, repeat: RepeatMode.all)..clearAfterCurrent();
+      expect(back.prev(0), QueueMove.moved);
+      expect(back.stopsAfterCurrent, isFalse);
+      back.next();
+      expect(back.stopsAfterCurrent, isFalse, reason: 'not when it is back');
+      expect(back.autoNext(), QueueMove.wrapped);
+    });
+
+    test('removing the song then ends the queue even under repeat all', () {
+      final q = _list(4, 1, repeat: RepeatMode.all)..clearAfterCurrent();
+      expect(q.removeAt(1), QueueMove.end);
+    });
+
+    test('it survives export, import and JSON; a song before it removed '
+        'renumbers it', () {
+      final q = _list(5, 2, repeat: RepeatMode.all)..clearAfterCurrent();
+      final s = q.export();
+      expect(s.stopAfter, 2);
+      expect(s.edited, isTrue);
+      final r = PlayQueue()
+        ..import(PlayQueueState.fromJson(jsonDecode(jsonEncode(s.toJson())))!);
+      expect(r.stopsAfterCurrent, isTrue);
+      r.removeAt(0);
+      expect(r.stopsAfterCurrent, isTrue);
+      expect(r.export().stopAfter, 1);
+    });
+  });
+
+  test('the engine\'s opener is current at a shuffled round\'s end, even '
+      'one of several added songs before every list song', () {
+    final q = _list(6, 0, shuffle: true, repeat: RepeatMode.all);
+    q.moveSlot(5, 0);
+    q.moveSlot(5, 1); // two added songs open every round
+    final second = q.entryAt(1)!;
+    while (q.hasNext) {
+      q.next();
+    }
+    expect(q.commit(second), QueueMove.wrapped);
+    expect(q.current, second);
+    expect(q.position, 1);
   });
 
   test('slotOf finds every entry, in a shuffled range and a list', () {

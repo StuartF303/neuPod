@@ -68,8 +68,19 @@ class FakePlayer implements Player {
     );
   }
 
+  /// The guard of a queue edit holds: the engine is where the caller saw
+  /// it.
+  bool guardHolds(QueueGuard? guard) =>
+      guard == null ||
+      (guard.index == _state.index && guard.round == _state.round);
+
   @override
-  Future<void> insert(int index, List<QueueItem> items) async {
+  Future<bool> insert(
+    int index,
+    List<QueueItem> items, {
+    QueueGuard? guard,
+  }) async {
+    if (!guardHolds(guard)) return refused();
     calls.add('insert($index, ${items.map((i) => i.uri).join(', ')})');
     final wasEmpty = _state.current == null;
     if (wasEmpty) {
@@ -81,25 +92,48 @@ class FakePlayer implements Player {
       index: () => indexAfterInsert(_state.index, index, items.length),
       stopReason: wasEmpty ? () => null : null,
     );
+    return true;
   }
 
   @override
-  Future<void> removeAt(int index) async {
+  Future<bool> removeAt(int index, {QueueGuard? guard}) async {
+    if (!guardHolds(guard)) return refused();
     calls.add('removeAt($index)');
     final rest = removedAt(_state.queue, index);
     state = _state.copyWith(
       queue: rest,
       index: () => indexAfterRemove(_state.index, index, rest.length),
     );
+    return true;
   }
 
   @override
-  Future<void> move(int from, int to) async {
+  Future<bool> removeRange(int start, int end, {QueueGuard? guard}) async {
+    if (!guardHolds(guard)) return refused();
+    calls.add('removeRange($start, $end)');
+    final rest = removedRange(_state.queue, start, end);
+    state = _state.copyWith(
+      queue: rest,
+      index: () => indexAfterRemoveRange(_state.index, start, end, rest.length),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> move(int from, int to, {QueueGuard? guard}) async {
+    if (!guardHolds(guard)) return refused();
     calls.add('move($from, $to)');
     state = _state.copyWith(
       queue: moved(_state.queue, from, to),
       index: () => indexAfterMove(_state.index, from, to),
     );
+    return true;
+  }
+
+  /// A queue edit refused (its guard did not hold): logged, false.
+  Future<bool> refused() async {
+    calls.add('refused');
+    return false;
   }
 
   @override

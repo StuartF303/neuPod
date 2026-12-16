@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/audio/neupod_player.dart';
+import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod_audio/neupod_audio.dart';
@@ -46,17 +47,55 @@ class FakeNeupodAudio implements NeupodAudio {
     calls.add('setQueue($startIndex, $startPositionMs)');
   }
 
-  @override
-  Future<void> insert(int index, List<EngineItem> items) async {
-    inserted.add(items);
-    calls.add('insert($index)');
+  /// The guard each queue edit was sent with: (entry id, round).
+  final guards = <(String?, int?)>[];
+
+  /// The next queue edit is refused as `stale-queue` when set.
+  bool refuseNextEdit = false;
+
+  Future<void> _edit(String call, String? id, int? round) async {
+    guards.add((id, round));
+    if (refuseNextEdit) {
+      refuseNextEdit = false;
+      calls.add('refused $call');
+      throw PlatformException(code: 'stale-queue');
+    }
+    calls.add(call);
   }
 
   @override
-  Future<void> remove(int index) async => calls.add('remove($index)');
+  Future<void> insert(
+    int index,
+    List<EngineItem> items, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) async {
+    await _edit('insert($index)', expectedItemId, expectedRound);
+    inserted.add(items);
+  }
 
   @override
-  Future<void> move(int from, int to) async => calls.add('move($from, $to)');
+  Future<void> remove(
+    int index, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _edit('remove($index)', expectedItemId, expectedRound);
+
+  @override
+  Future<void> removeRange(
+    int start,
+    int end, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _edit('removeRange($start, $end)', expectedItemId, expectedRound);
+
+  @override
+  Future<void> move(
+    int from,
+    int to, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _edit('move($from, $to)', expectedItemId, expectedRound);
 
   @override
   Future<void> clear() async => calls.add('clear');
@@ -808,6 +847,56 @@ void main() {
       expect(audio.calls.skip(1), ['move(1, 2)', 'move(0, 2)', 'remove(1)']);
       expect(() => player.removeAt(2), throwsRangeError);
       expect(() => player.move(0, 2), throwsRangeError);
+    });
+
+    test('a guarded edit names the entry and round the caller saw; one '
+        'without a guard names none', () async {
+      await player.setQueue([_flac, _mp3, third], startIndex: 1);
+      await player.insert(2, [_flac], guard: const QueueGuard(1, 0));
+      await player.move(3, 2, guard: const QueueGuard(1, 0));
+      await player.removeRange(2, 4, guard: const QueueGuard(1, 0));
+      await player.removeAt(0);
+      expect(audio.guards, [
+        ('q1:1', 0),
+        ('q1:1', 0),
+        ('q1:1', 0),
+        (null, null),
+      ]);
+      expect(audio.calls.skip(1), [
+        'insert(2)',
+        'move(3, 2)',
+        'removeRange(2, 4)',
+        'remove(0)',
+      ]);
+      expect(player.state.queue, [_mp3]);
+      expect(player.state.index, 0);
+    });
+
+    test('an edit the engine refuses as stale changes nothing and reads '
+        'the engine\'s state in', () async {
+      await player.setQueue([_flac, _mp3, third]);
+      // The engine has gone on to entry 1; its event has not come.
+      audio.initial = _event(queueId: 'q1', index: 1, queueLength: 3);
+      audio.refuseNextEdit = true;
+      final ok = await player.insert(1, [_flac], guard: const QueueGuard(0, 0));
+      expect(ok, isFalse);
+      expect(audio.calls.last, 'refused insert(1)');
+      expect(player.state.queue, [_flac, _mp3, third]);
+      expect(player.state.index, 1, reason: 'read in from the engine');
+      // A guard naming no entry is refused without asking the engine.
+      expect(await player.move(0, 1, guard: const QueueGuard(7, 0)), isFalse);
+      expect(audio.calls.last, 'refused insert(1)');
+    });
+
+    test('removeRange keeps the current entry in the mirror', () async {
+      await player.setQueue([_flac, _mp3, third, _flac], startIndex: 2);
+      await player.removeRange(0, 2);
+      expect(player.state.queue, [third, _flac]);
+      expect(player.state.index, 0);
+      await player.removeRange(0, 1);
+      expect(player.state.queue, [_flac]);
+      expect(player.state.index, 0, reason: 'the one taking its place');
+      expect(() => player.removeRange(0, 3), throwsRangeError);
     });
 
     test('an event is placed by its entry id, not a stale index', () async {

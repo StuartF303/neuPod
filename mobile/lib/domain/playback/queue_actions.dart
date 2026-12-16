@@ -15,11 +15,20 @@
 ///   Select had been pressed on the first of them.
 /// - **Shuffle** on or off never moves a song the owner added (or moved):
 ///   only the list that was played is reshuffled or restored around them. A
-///   repeat-all round reshuffles the same way.
-/// - **Clear Queue** ([clearAfterCurrent]) keeps the song playing and
-///   removes everything after it: playback stops when that song ends.
-/// - **Remove** of the song playing moves on as Next does.
-/// - **Stop keeps the queue**: the queue, Up Next and the place stay.
+///   repeat-all round reshuffles the same way. Songs added with Add to Queue
+///   stay at the end; songs added with Play Next, or moved, keep their
+///   place relative to the song playing (owner, 16 December 2026).
+/// - **Clear Queue** ([QueueActions.clearAfterCurrent]) keeps the song
+///   playing and removes everything after it: that song plays to its end,
+///   then playback stops, whatever repeat says.
+/// - **Remove** of the song playing moves on as Next does: the next song
+///   starts playing, even from pause.
+/// - **Stop keeps the queue**: the queue, Up Next and the place stay; Play
+///   Next and Add to Queue add to it, and nothing starts.
+/// - **The engine may move on meanwhile** (a song ends while the owner
+///   acts): Play Next and Clear Queue act on the song playing when they
+///   run, and Move places a song by its neighbour's id, never by an index
+///   that may no longer mean the same place.
 ///
 /// Songs that cannot be played are left out (owner decision 19), as Play
 /// leaves them out.
@@ -165,22 +174,24 @@ abstract interface class QueueActions {
   /// use. With nothing playing, plays them from the first.
   Future<void> addToQueue(List<Song> songs);
 
-  /// Moves entry [entryId] so that it ends up at slot [toIndex] of
-  /// [UpNext] (counted from slot 0, the first of the whole queue, not from
-  /// the song playing). The song playing plays on wherever it moves. The
-  /// entry becomes the owner's ([UpNextEntry.added]): shuffle never moves
-  /// it again.
-  Future<void> move(int entryId, int toIndex);
+  /// Moves entry [entryId] to just after entry [afterEntryId]: the row
+  /// above where the owner dropped it. Null, the song playing, or a song
+  /// already played (the engine moved on while the owner was moving it)
+  /// puts it right after the song playing: it plays next. The song playing
+  /// plays on wherever it moves. The entry becomes the owner's
+  /// ([UpNextEntry.added]): shuffle never moves it again.
+  Future<void> move(int entryId, {int? afterEntryId});
 
   /// Removes entry [entryId]. Removing the song playing moves on as Next
-  /// does (the firmware's skip): to the next song (playing or paused as
-  /// before), to the start of a new round under repeat all, or, on the last
-  /// song without repeat all, the end of the queue (nothing playing).
+  /// does (the firmware's skip): the next song starts playing, even from
+  /// pause; under repeat all on the last song, the start of a new round; on
+  /// the last song otherwise, the end of the queue (nothing playing).
   Future<void> remove(int entryId);
 
   /// Clear Queue: keeps the song playing and removes every entry after it,
-  /// so playback stops when that song ends (with repeat off; repeat one and
-  /// repeat all still apply to what is left). The songs before it stay, for
-  /// Previous.
+  /// without touching the song playing; it plays to its end and playback
+  /// stops, whatever repeat says (repeat has nothing left to repeat). The
+  /// songs before it stay, for Previous. Adding songs afterwards lifts the
+  /// stop.
   Future<void> clearAfterCurrent();
 }

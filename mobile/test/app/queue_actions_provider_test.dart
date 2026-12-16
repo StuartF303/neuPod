@@ -54,7 +54,7 @@ void main() {
     expect([for (final e in up.entries) e.added], [false, true, true, true]);
     expect(up.current, 0);
 
-    await actions.move(up[3].id, 1);
+    await actions.move(up[3].id, afterEntryId: up[0].id);
     await actions.remove(up[2].id);
     expect(
       [for (final e in actions.upNext.entries) e.track.id],

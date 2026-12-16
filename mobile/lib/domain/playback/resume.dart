@@ -108,7 +108,7 @@ final class ResumeQueue {
   ];
 
   Map<String, Object?> toJson() => {
-    'v': state.added.isEmpty ? 2 : version,
+    'v': state.edited ? version : 2,
     'generation': generation,
     'trackIds': trackIds,
     'uris': uris,

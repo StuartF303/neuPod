@@ -235,17 +235,19 @@ final class ControllerQueueActions implements QueueActions {
   @override
   Stream<UpNext> get upNextChanges => _controller.upNextChanges;
 
+  /// The songs are mapped in the controller's turn, so a quick second
+  /// action (another Play Next, a Next) is not overtaken by a slow mapping.
   @override
-  Future<void> playNext(List<Song> songs) async =>
-      _controller.playNext(await _playable(songs));
+  Future<void> playNext(List<Song> songs) =>
+      _controller.playNextFrom(() => _playable(songs));
 
   @override
-  Future<void> addToQueue(List<Song> songs) async =>
-      _controller.addToQueue(await _playable(songs));
+  Future<void> addToQueue(List<Song> songs) =>
+      _controller.addToQueueFrom(() => _playable(songs));
 
   @override
-  Future<void> move(int entryId, int toIndex) =>
-      _controller.move(entryId, toIndex);
+  Future<void> move(int entryId, {int? afterEntryId}) =>
+      _controller.move(entryId, afterEntryId: afterEntryId);
 
   @override
   Future<void> remove(int entryId) => _controller.remove(entryId);

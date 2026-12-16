@@ -148,68 +148,150 @@ class NeupodPlayer implements Player {
   }
 
   @override
-  Future<void> insert(int index, List<QueueItem> items) async {
-    if (items.isEmpty) return;
+  Future<bool> insert(
+    int index,
+    List<QueueItem> items, {
+    QueueGuard? guard,
+  }) async {
+    if (items.isEmpty) return true;
     if (_queueId == null) {
       // No queue of this player's own yet: inserting makes one.
       RangeError.checkValueInInterval(index, 0, 0, 'index');
-      return setQueue(items);
+      await setQueue(items);
+      return true;
     }
-    final queue = _state.queue;
-    RangeError.checkValueInInterval(index, 0, queue.length, 'index');
+    RangeError.checkValueInInterval(index, 0, _state.queue.length, 'index');
     final ids = _newEntryIds(items.length);
-    _entryIds = insertedAt(_entryIds, index, ids);
-    _edits++;
-    _nextRound = null;
+    final ok = await _edit(
+      guard,
+      (id, round) => _audio.insert(
+        index,
+        [for (final (i, item) in items.indexed) _engineItem(ids[i], item)],
+        expectedItemId: id,
+        expectedRound: round,
+      ),
+    );
+    if (!ok) return false;
     final wasEmpty = _state.current == null;
-    final current = indexAfterInsert(_state.index, index, items.length);
+    _entryIds = insertedAt(_entryIds, index, ids);
     _publish(
       _state.copyWith(
-        queue: insertedAt(queue, index, items),
-        index: () => current,
+        queue: insertedAt(_state.queue, index, items),
+        index: () => indexAfterInsert(_state.index, index, items.length),
         status: wasEmpty ? PlaybackStatus.loading : null,
         duration: wasEmpty ? () => items.first.duration : null,
         stopReason: wasEmpty ? () => null : null,
       ),
     );
-    await _audio.insert(index, [
-      for (final (i, item) in items.indexed) _engineItem(ids[i], item),
-    ]);
+    return true;
   }
 
   @override
-  Future<void> removeAt(int index) async {
-    final queue = _state.queue;
-    RangeError.checkValidIndex(index, queue);
+  Future<bool> removeAt(int index, {QueueGuard? guard}) async {
+    RangeError.checkValidIndex(index, _state.queue);
+    final ok = await _edit(
+      guard,
+      (id, round) =>
+          _audio.remove(index, expectedItemId: id, expectedRound: round),
+    );
+    if (!ok) return false;
     _entryIds = removedAt(_entryIds, index);
-    _edits++;
-    _nextRound = null;
-    final rest = removedAt(queue, index);
+    final rest = removedAt(_state.queue, index);
     _publish(
       _state.copyWith(
         queue: rest,
         index: () => indexAfterRemove(_state.index, index, rest.length),
       ),
     );
-    await _audio.remove(index);
+    return true;
   }
 
   @override
-  Future<void> move(int from, int to) async {
+  Future<bool> removeRange(int start, int end, {QueueGuard? guard}) async {
+    RangeError.checkValidRange(start, end, _state.queue.length);
+    if (start == end) return true;
+    final ok = await _edit(
+      guard,
+      (id, round) => _audio.removeRange(
+        start,
+        end,
+        expectedItemId: id,
+        expectedRound: round,
+      ),
+    );
+    if (!ok) return false;
+    _entryIds = removedRange(_entryIds, start, end);
+    final rest = removedRange(_state.queue, start, end);
+    _publish(
+      _state.copyWith(
+        queue: rest,
+        index: () =>
+            indexAfterRemoveRange(_state.index, start, end, rest.length),
+      ),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> move(int from, int to, {QueueGuard? guard}) async {
     final queue = _state.queue;
     RangeError.checkValidIndex(from, queue, 'from');
     RangeError.checkValidIndex(to, queue, 'to');
-    if (from == to) return;
+    if (from == to) return true;
+    final ok = await _edit(
+      guard,
+      (id, round) =>
+          _audio.move(from, to, expectedItemId: id, expectedRound: round),
+    );
+    if (!ok) return false;
     _entryIds = moved(_entryIds, from, to);
-    _edits++;
-    _nextRound = null;
     _publish(
       _state.copyWith(
-        queue: moved(queue, from, to),
+        queue: moved(_state.queue, from, to),
         index: () => indexAfterMove(_state.index, from, to),
       ),
     );
-    await _audio.move(from, to);
+    return true;
+  }
+
+  /// Sends a queue edit with [guard] given as the engine's entry id and
+  /// round (decision 0014's ids); the mirror takes the edit only once the
+  /// engine has. False when the engine refused it (`stale-queue`: it has
+  /// moved on by itself) or the guard names no entry: the engine's state
+  /// is read in first, so the caller sees where it is.
+  Future<bool> _edit(
+    QueueGuard? guard,
+    Future<void> Function(String? itemId, int? round) send,
+  ) async {
+    String? id;
+    int? round;
+    if (guard != null) {
+      if (guard.index < 0 || guard.index >= _entryIds.length) {
+        await _catchUp();
+        return false;
+      }
+      id = _entryIds[guard.index];
+      round = guard.round;
+    }
+    _edits++;
+    _nextRound = null;
+    try {
+      await send(id, round);
+    } on PlatformException catch (e) {
+      if (e.code != 'stale-queue') rethrow;
+      await _catchUp();
+      return false;
+    }
+    return true;
+  }
+
+  /// Takes in the engine's state now (an edit was refused as stale).
+  Future<void> _catchUp() async {
+    try {
+      _onEvent(await _audio.getState());
+    } on Object {
+      // The next event brings it.
+    }
   }
 
   @override

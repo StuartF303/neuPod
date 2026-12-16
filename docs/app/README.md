@@ -137,6 +137,14 @@ Status: specification, 21 November 2026. Nothing is built. The working instructi
       them.
     - **Stop keeps the queue** (unlike the device, which clears it): the queue, Up Next and the position stay, and
       Play or reopening the app resumes (decision 0014).
+    - **Answers (owner, 16 December 2026):**
+      - **Clear Queue under Repeat One or Repeat All:** the current song finishes, then playback stops. Repeat has
+        nothing left to repeat.
+      - **Removing the song playing while paused:** the next song starts playing, as Next does on the device.
+      - **After Stop** (the queue kept, nothing playing): Play Next and Add to Queue add to the kept queue (Play Next
+        after the stopped song, Add to Queue at the end), and nothing starts.
+      - **Add to Queue songs stay last** whatever Shuffle does: if turning Shuffle off brings played songs back, the
+        added song is still at the end of the queue. Play Next songs keep their place relative to the song playing.
 23. **Settings: skip-back and Resume playing (owner, 16 December 2026).**
     - **No skip-back setting.** The spec's Settings list named one, but the device has none: Previous restarts the
       song after three seconds, otherwise goes to the previous song, always. The app keeps that fixed rule.

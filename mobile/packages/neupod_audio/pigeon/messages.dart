@@ -396,18 +396,45 @@ abstract class AudioHostApi {
   /// Inserts [items] before [index] (index == length appends), into the
   /// current queue (its queueId is kept). The current entry plays on; into
   /// an empty queue, the first inserted entry is loaded.
+  ///
+  /// Every queue edit (insert, remove, removeRange, move) takes a guard:
+  /// with [expectedItemId] given, the edit is applied only while the
+  /// current entry is [expectedItemId] and the round is [expectedRound]
+  /// (checked after a gapless join that has happened is taken in). An
+  /// engine that has moved on by itself (the end of a track, a repeat-all
+  /// wrap, the lock screen) since the caller last heard throws with code
+  /// `stale-queue` and changes nothing: the caller's indexes are about a
+  /// queue that is no longer there. It takes the state in and decides
+  /// again. Null applies the edit unconditionally.
   @async
-  void insert(int index, List<EngineItem> items);
+  void insert(
+    int index,
+    List<EngineItem> items,
+    String? expectedItemId,
+    int? expectedRound,
+  );
 
   /// Removes the entry at [index]. Removing the current entry loads the one
-  /// that takes its place, or ends on the new last entry.
+  /// that takes its place, or ends on the new last entry. Guarded as
+  /// [insert].
   @async
-  void remove(int index);
+  void remove(int index, String? expectedItemId, int? expectedRound);
+
+  /// Removes the entries from [start] up to, not including, [end] at once
+  /// (Clear Queue). With the current entry outside the range, it plays on
+  /// untouched; with it inside, as [remove] of it. Guarded as [insert].
+  @async
+  void removeRange(
+    int start,
+    int end,
+    String? expectedItemId,
+    int? expectedRound,
+  );
 
   /// Moves the entry at [from] so that it ends up at [to]. The current
-  /// entry plays on wherever it moves.
+  /// entry plays on wherever it moves. Guarded as [insert].
   @async
-  void move(int from, int to);
+  void move(int from, int to, String? expectedItemId, int? expectedRound);
 
   /// Empties the queue, stops, and drops the play intent. The queueId
   /// becomes null. Repeat and gapless are kept.

@@ -1032,13 +1032,28 @@ protocol AudioHostApi {
   /// Inserts [items] before [index] (index == length appends), into the
   /// current queue (its queueId is kept). The current entry plays on; into
   /// an empty queue, the first inserted entry is loaded.
-  func insert(index: Int64, items: [EngineItem]) async throws
+  ///
+  /// Every queue edit (insert, remove, removeRange, move) takes a guard:
+  /// with [expectedItemId] given, the edit is applied only while the
+  /// current entry is [expectedItemId] and the round is [expectedRound]
+  /// (checked after a gapless join that has happened is taken in). An
+  /// engine that has moved on by itself (the end of a track, a repeat-all
+  /// wrap, the lock screen) since the caller last heard throws with code
+  /// `stale-queue` and changes nothing: the caller's indexes are about a
+  /// queue that is no longer there. It takes the state in and decides
+  /// again. Null applies the edit unconditionally.
+  func insert(index: Int64, items: [EngineItem], expectedItemId: String?, expectedRound: Int64?) async throws
   /// Removes the entry at [index]. Removing the current entry loads the one
-  /// that takes its place, or ends on the new last entry.
-  func remove(index: Int64) async throws
+  /// that takes its place, or ends on the new last entry. Guarded as
+  /// [insert].
+  func remove(index: Int64, expectedItemId: String?, expectedRound: Int64?) async throws
+  /// Removes the entries from [start] up to, not including, [end] at once
+  /// (Clear Queue). With the current entry outside the range, it plays on
+  /// untouched; with it inside, as [remove] of it. Guarded as [insert].
+  func removeRange(start: Int64, end: Int64, expectedItemId: String?, expectedRound: Int64?) async throws
   /// Moves the entry at [from] so that it ends up at [to]. The current
-  /// entry plays on wherever it moves.
-  func move(from: Int64, to: Int64) async throws
+  /// entry plays on wherever it moves. Guarded as [insert].
+  func move(from: Int64, to: Int64, expectedItemId: String?, expectedRound: Int64?) async throws
   /// Empties the queue, stops, and drops the play intent. The queueId
   /// becomes null. Repeat and gapless are kept.
   func clear() async throws
@@ -1170,15 +1185,27 @@ class AudioHostApiSetup {
     /// Inserts [items] before [index] (index == length appends), into the
     /// current queue (its queueId is kept). The current entry plays on; into
     /// an empty queue, the first inserted entry is loaded.
+    ///
+    /// Every queue edit (insert, remove, removeRange, move) takes a guard:
+    /// with [expectedItemId] given, the edit is applied only while the
+    /// current entry is [expectedItemId] and the round is [expectedRound]
+    /// (checked after a gapless join that has happened is taken in). An
+    /// engine that has moved on by itself (the end of a track, a repeat-all
+    /// wrap, the lock screen) since the caller last heard throws with code
+    /// `stale-queue` and changes nothing: the caller's indexes are about a
+    /// queue that is no longer there. It takes the state in and decides
+    /// again. Null applies the edit unconditionally.
     let insertChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.insert\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       insertChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
         let indexArg = args[0] as! Int64
         let itemsArg = args[1] as! [EngineItem]
+        let expectedItemIdArg: String? = nilOrValue(args[2])
+        let expectedRoundArg: Int64? = nilOrValue(args[3])
         Task { @MainActor in
           do {
-            try await api.insert(index: indexArg, items: itemsArg)
+            try await api.insert(index: indexArg, items: itemsArg, expectedItemId: expectedItemIdArg, expectedRound: expectedRoundArg)
             reply(wrapResult(nil))
           } catch {
             reply(wrapError(error))
@@ -1189,15 +1216,18 @@ class AudioHostApiSetup {
       insertChannel.setMessageHandler(nil)
     }
     /// Removes the entry at [index]. Removing the current entry loads the one
-    /// that takes its place, or ends on the new last entry.
+    /// that takes its place, or ends on the new last entry. Guarded as
+    /// [insert].
     let removeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.remove\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       removeChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
         let indexArg = args[0] as! Int64
+        let expectedItemIdArg: String? = nilOrValue(args[1])
+        let expectedRoundArg: Int64? = nilOrValue(args[2])
         Task { @MainActor in
           do {
-            try await api.remove(index: indexArg)
+            try await api.remove(index: indexArg, expectedItemId: expectedItemIdArg, expectedRound: expectedRoundArg)
             reply(wrapResult(nil))
           } catch {
             reply(wrapError(error))
@@ -1207,17 +1237,42 @@ class AudioHostApiSetup {
     } else {
       removeChannel.setMessageHandler(nil)
     }
+    /// Removes the entries from [start] up to, not including, [end] at once
+    /// (Clear Queue). With the current entry outside the range, it plays on
+    /// untouched; with it inside, as [remove] of it. Guarded as [insert].
+    let removeRangeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.removeRange\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      removeRangeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let startArg = args[0] as! Int64
+        let endArg = args[1] as! Int64
+        let expectedItemIdArg: String? = nilOrValue(args[2])
+        let expectedRoundArg: Int64? = nilOrValue(args[3])
+        Task { @MainActor in
+          do {
+            try await api.removeRange(start: startArg, end: endArg, expectedItemId: expectedItemIdArg, expectedRound: expectedRoundArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      removeRangeChannel.setMessageHandler(nil)
+    }
     /// Moves the entry at [from] so that it ends up at [to]. The current
-    /// entry plays on wherever it moves.
+    /// entry plays on wherever it moves. Guarded as [insert].
     let moveChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.neupod_audio.AudioHostApi.move\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       moveChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
         let fromArg = args[0] as! Int64
         let toArg = args[1] as! Int64
+        let expectedItemIdArg: String? = nilOrValue(args[2])
+        let expectedRoundArg: Int64? = nilOrValue(args[3])
         Task { @MainActor in
           do {
-            try await api.move(from: fromArg, to: toArg)
+            try await api.move(from: fromArg, to: toArg, expectedItemId: expectedItemIdArg, expectedRound: expectedRoundArg)
             reply(wrapResult(nil))
           } catch {
             reply(wrapError(error))

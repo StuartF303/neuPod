@@ -559,6 +559,41 @@ final class AudioEngine {
     queueChanged()
   }
 
+  /// Removes entries [start] up to, not including, [end] at once (Clear
+  /// Queue). The current entry, if outside the range, plays on; if inside,
+  /// as [remove] of it: the entry that takes its place loads, or the queue
+  /// ends on the new last one.
+  func removeRange(_ start: Int, _ end: Int) {
+    settle()
+    guard start >= 0, start < end, end <= items.count else { return }
+    let oldIndex = self.index
+    items.removeSubrange(start..<end)
+    nextRound = nil
+    if let oldIndex, oldIndex >= start, oldIndex < end {
+      if start < items.count {
+        startCount += 1
+        load(start, positionMs: 0, automatic: false)
+      } else if let last = items.last {
+        currentId = last.id
+        currentSource = nil
+        clearPlayback(status: .ended)
+      } else {
+        clearPlayback(status: .idle)
+      }
+    } else {
+      queueChanged()
+    }
+  }
+
+  /// The guard of the queue edits (the contract's `expectedItemId`): true
+  /// when [id] is null, or is the current entry in round [round], once a
+  /// gapless join that has already happened is taken in.
+  func isCurrent(_ id: String?, round expected: Int?) -> Bool {
+    settle()
+    guard let id else { return true }
+    return currentId == id && (expected == nil || expected == round)
+  }
+
   func clear() {
     items = []
     queueId = nil
@@ -797,6 +832,16 @@ final class AudioEngine {
   /// (stoppedUnderNode's fallback). If the output cannot start, the play
   /// intent and `needsReload` are kept and no error is reported, so a later
   /// retry, configuration change or play still reloads.
+  /// [load] at an exact [frame] of the current track rather than a
+  /// position in milliseconds.
+  private func load(_ index: Int, frame: AVAudioFramePosition) {
+    exactFrame = frame
+    load(index, positionMs: 0)
+  }
+
+  /// A start frame for the next [load], exact; nil uses its position.
+  private var exactFrame: AVAudioFramePosition?
+
   private func load(
     _ index: Int, positionMs: Int64, automatic: Bool? = nil, quietStart: Bool = false
   ) {
@@ -807,6 +852,8 @@ final class AudioEngine {
     stoppedBy = nil
     var index = index
     var positionMs = positionMs
+    var exact = exactFrame
+    exactFrame = nil
     var opened: TrackSource?
     while opened == nil {
       flush()
@@ -825,6 +872,7 @@ final class AudioEngine {
           startCount += 1
           index = take(follow)
           positionMs = 0
+          exact = nil
           continue
         }
         openFailed = true
@@ -846,7 +894,8 @@ final class AudioEngine {
     currentSource = source
     connect(source.processingFormat)
     let rate = source.processingFormat.sampleRate
-    let start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), source.length)
+    var start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), source.length)
+    if let exact { start = min(max(exact, 0), source.length) }
     heldPositionMs = Int64(Double(start) * 1000 / rate)
     schedule(id: items[index].id, kind: .current, source: source, from: start)
     scheduleNext()
@@ -1327,7 +1376,7 @@ final class AudioEngine {
     let wanted = wantedNext()
     let queued = scheduled.count > 1 ? scheduled[1] : nil
     if let queued, queued.id != wanted?.id || queued.kind != wanted?.kind {
-      load(index, positionMs: positionMs)
+      rescheduleCurrent(index)
     } else {
       // An off-main prepare already in flight for the same entry schedules
       // it when it is back.
@@ -1335,6 +1384,54 @@ final class AudioEngine {
       notify()
     }
   }
+
+  /// The wrong entry is pre-scheduled after the current one (a queue edit
+  /// or a mode change changed what follows), and a scheduled segment cannot
+  /// be withdrawn on its own: the current track is scheduled again from the
+  /// frame it has reached, so nothing of it is played twice or skipped. The
+  /// node renders a cycle at a time and keeps no more: once a new render
+  /// cycle has started (its start is `lastRenderTime`), the frames rendered
+  /// are those up to its start plus one cycle, the cycle's length being the
+  /// distance between two cycle starts. The track goes on from there; a
+  /// position in milliseconds (all a load takes otherwise) would repeat or
+  /// skip a little, and one read before the node reports its time would
+  /// start the track again (#215's review).
+  private func rescheduleCurrent(_ index: Int) {
+    guard let frame = renderedFrame(), let segment = scheduled.first else {
+      load(index, positionMs: positionMs)
+      return
+    }
+    load(index, frame: min(frame, segment.startFrame + AVAudioFramePosition(segment.frameCount)))
+  }
+
+  /// The frame of the current track the node has rendered up to, exactly
+  /// (see [rescheduleCurrent]); nil when the node is not rendering it.
+  /// Waits on the main thread for the next render cycle to start, at most
+  /// [renderWaitLimit].
+  private func renderedFrame() -> AVAudioFramePosition? {
+    guard status == .ready, !needsReload, engine.isRunning, node.isPlaying,
+      let segment = scheduled.first,
+      let first = node.lastRenderTime, first.isSampleTimeValid
+    else { return nil }
+    let deadline = CACurrentMediaTime() + Self.renderWaitLimit
+    var next = first
+    while next.sampleTime == first.sampleTime {
+      guard CACurrentMediaTime() < deadline else { return nil }
+      usleep(200)
+      guard let now = node.lastRenderTime, now.isSampleTimeValid else { return nil }
+      next = now
+    }
+    guard let start = node.playerTime(forNodeTime: next) else { return nil }
+    let cycle = next.sampleTime - first.sampleTime
+    guard cycle > 0 else { return nil }
+    let rendered = start.sampleTime + cycle - segment.timelineStart
+    guard rendered >= 0 else { return nil }
+    return segment.startFrame + rendered
+  }
+
+  /// How long [renderedFrame] waits for a render cycle to start (a locked
+  /// screen's cycle is 4096 frames, about 93 ms at 44.1 kHz).
+  static let renderWaitLimit: CFTimeInterval = 0.2
 
   private func flush() {
     #if DEBUG

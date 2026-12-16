@@ -1121,18 +1121,35 @@ interface AudioHostApi {
    * Inserts [items] before [index] (index == length appends), into the
    * current queue (its queueId is kept). The current entry plays on; into
    * an empty queue, the first inserted entry is loaded.
+   *
+   * Every queue edit (insert, remove, removeRange, move) takes a guard:
+   * with [expectedItemId] given, the edit is applied only while the
+   * current entry is [expectedItemId] and the round is [expectedRound]
+   * (checked after a gapless join that has happened is taken in). An
+   * engine that has moved on by itself (the end of a track, a repeat-all
+   * wrap, the lock screen) since the caller last heard throws with code
+   * `stale-queue` and changes nothing: the caller's indexes are about a
+   * queue that is no longer there. It takes the state in and decides
+   * again. Null applies the edit unconditionally.
    */
-  suspend fun insert(index: Long, items: List<EngineItem>)
+  suspend fun insert(index: Long, items: List<EngineItem>, expectedItemId: String?, expectedRound: Long?)
   /**
    * Removes the entry at [index]. Removing the current entry loads the one
-   * that takes its place, or ends on the new last entry.
+   * that takes its place, or ends on the new last entry. Guarded as
+   * [insert].
    */
-  suspend fun remove(index: Long)
+  suspend fun remove(index: Long, expectedItemId: String?, expectedRound: Long?)
+  /**
+   * Removes the entries from [start] up to, not including, [end] at once
+   * (Clear Queue). With the current entry outside the range, it plays on
+   * untouched; with it inside, as [remove] of it. Guarded as [insert].
+   */
+  suspend fun removeRange(start: Long, end: Long, expectedItemId: String?, expectedRound: Long?)
   /**
    * Moves the entry at [from] so that it ends up at [to]. The current
-   * entry plays on wherever it moves.
+   * entry plays on wherever it moves. Guarded as [insert].
    */
-  suspend fun move(from: Long, to: Long)
+  suspend fun move(from: Long, to: Long, expectedItemId: String?, expectedRound: Long?)
   /**
    * Empties the queue, stops, and drops the play intent. The queueId
    * becomes null. Repeat and gapless are kept.
@@ -1284,9 +1301,11 @@ interface AudioHostApi {
             val args = message as List<Any?>
             val indexArg = args[0] as Long
             val itemsArg = args[1] as List<EngineItem>
+            val expectedItemIdArg = args[2] as String?
+            val expectedRoundArg = args[3] as Long?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.insert(indexArg, itemsArg)
+                api.insert(indexArg, itemsArg, expectedItemIdArg, expectedRoundArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
@@ -1304,9 +1323,34 @@ interface AudioHostApi {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
             val indexArg = args[0] as Long
+            val expectedItemIdArg = args[1] as String?
+            val expectedRoundArg = args[2] as Long?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.remove(indexArg)
+                api.remove(indexArg, expectedItemIdArg, expectedRoundArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.removeRange$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val startArg = args[0] as Long
+            val endArg = args[1] as Long
+            val expectedItemIdArg = args[2] as String?
+            val expectedRoundArg = args[3] as Long?
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.removeRange(startArg, endArg, expectedItemIdArg, expectedRoundArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
@@ -1325,9 +1369,11 @@ interface AudioHostApi {
             val args = message as List<Any?>
             val fromArg = args[0] as Long
             val toArg = args[1] as Long
+            val expectedItemIdArg = args[2] as String?
+            val expectedRoundArg = args[3] as Long?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.move(fromArg, toArg)
+                api.move(fromArg, toArg, expectedItemIdArg, expectedRoundArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
