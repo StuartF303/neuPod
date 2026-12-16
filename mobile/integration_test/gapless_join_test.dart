@@ -27,11 +27,14 @@
 // Queue edits while A plays (spec owner decision 22: Play Next, Add to
 // Queue, Move, Remove), made through the app's queue controller on the real
 // engine: the engine's queue and the controller's agree after the edits (B
-// next, in both), and A still joins B with no gap: the capture around B's
-// mark is the source's join window, sample for sample. An edit that changes
-// the song after A may make the engine play A again from where it is (iOS
-// reschedules), so A's own mark is not compared; the window, 128 frames
-// either side of the join, is.
+// next, in both), and A still joins B with no gap: the source's join window
+// (A's last 128 frames, then B's first 128), sample for sample, is found in
+// the capture, once. An edit that changes the song after A may make
+// the engine play A again from where it is (iOS reschedules it; Media3
+// re-seeks it, a sink start with no entry, which shifts the Android
+// capture's marks), so the window is found by its samples, not placed by
+// the marks: a gap or a dropped or added frame at the join leaves it
+// nowhere in the capture.
 
 import 'dart:io';
 
@@ -335,29 +338,44 @@ void main() {
       final wav = cap.wav;
       final markB = cap.markOf(idB);
       expect(markB, isNotNull, reason: '$name: no capture mark for B');
-      // Where A's first frame would be, had it played straight through.
-      final base = markB! - joinFrame;
       final first = window['first_frame'] as int;
       final len = window['length'] as int;
-      expect(base + first, greaterThanOrEqualTo(0));
+      final maxError = (window['max_abs_error'] ?? 0) as num;
       final ch = [
         (window['ch0'] as List).cast<int>(),
         (window['ch1'] as List).cast<int>(),
       ];
-      var worst = 0.0;
-      for (var i = 0; i < len; i++) {
-        for (var c = 0; c < 2; c++) {
-          final e = (wav.scaled(base + first + i, c, 16) - ch[c][i]).abs();
-          if (e > worst) worst = e;
+      bool matchesAt(int at) {
+        for (var i = 0; i < len; i++) {
+          for (var c = 0; c < 2; c++) {
+            if ((wav.scaled(at + i, c, 16) - ch[c][i]).abs() > maxError) {
+              return false;
+            }
+          }
         }
+        return true;
       }
-      expect(
-        worst,
-        window['max_abs_error'] ?? 0,
-        reason:
-            '$name: around the join the capture must be the source (no '
-            'gap, no frame dropped or added); worst sample error $worst',
+
+      // The join window, by its samples (see the file comment).
+      final at = [
+        for (var f = 0; f + len <= wav.frames; f++)
+          if (matchesAt(f)) f,
+      ];
+      // ignore: avoid_print
+      print(
+        'JOIN $name: window at $at, B marked at $markB '
+        '(marks: ${cap.info.marks.map((m) => '${m.itemId}@${m.frame}')})',
       );
+      expect(
+        at,
+        hasLength(1),
+        reason:
+            '$name: the source\'s join window (A\'s last ${joinFrame - first} '
+            'frames, then B\'s first) must be in the capture exactly once: '
+            'no gap, no frame dropped or added at the join',
+      );
+      // Where A's first frame would be, had it played straight through.
+      final base = at.single - first;
       final step =
           wav.scaled(base + joinFrame, 0, 16) -
           wav.scaled(base + joinFrame - 1, 0, 16);
