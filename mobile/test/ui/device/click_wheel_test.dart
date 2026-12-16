@@ -247,6 +247,58 @@ void main() {
     }
   });
 
+  group('keyboard holds, as the wheel holds', () {
+    testWidgets('Return held for the centre hold time is a hold: no press', (
+      tester,
+    ) async {
+      final r = await _rig(tester);
+      r.bus.holdMs[WheelButton.centre] = 500; // a list row with a menu
+      r.events.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(r.events, [const WheelButtonDown(WheelButton.centre)]);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(r.events.last, const WheelHoldStart(WheelButton.centre));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(r.events, [
+        const WheelButtonDown(WheelButton.centre),
+        const WheelHoldStart(WheelButton.centre),
+        const WheelButtonUp(WheelButton.centre),
+        const WheelHoldEnd(WheelButton.centre),
+      ]);
+    });
+
+    testWidgets('Return released sooner is a press', (tester) async {
+      final r = await _rig(tester);
+      r.bus.holdMs[WheelButton.centre] = 500;
+      r.events.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(r.events, [
+        const WheelButtonDown(WheelButton.centre),
+        const WheelButtonUp(WheelButton.centre),
+        const WheelPress(WheelButton.centre),
+      ]);
+    });
+
+    testWidgets('with no hold time, Return held long is still a press', (
+      tester,
+    ) async {
+      final r = await _rig(tester);
+      r.bus.holdMs.remove(WheelButton.centre);
+      r.events.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(r.events.last, const WheelPress(WheelButton.centre));
+      expect(r.events.whereType<WheelHoldStart>(), isEmpty);
+    });
+  });
+
   testWidgets('the system back gesture is Menu away from Home', (tester) async {
     final r = await _rig(tester);
     r.bus.atRoot.value = false;
