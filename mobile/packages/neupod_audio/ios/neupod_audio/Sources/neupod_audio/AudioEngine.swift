@@ -1391,17 +1391,20 @@ final class AudioEngine {
     let item = items[index]
     guard let connectedFormat, let fresh = try? open(item),
       Self.sameStream(fresh.processingFormat, connectedFormat),
-      let segment = scheduled.first, let frame = renderedFrame()
+      let segment = scheduled.first, let reached = renderedFrame()
     else {
       load(index, positionMs: positionMs)
       return
     }
+    let (frame, nextCycle) = reached
     let end = segment.startFrame + AVAudioFramePosition(segment.frameCount)
     let start = min(max(frame, 0), min(end, fresh.length))
     flush()
     currentSource = fresh
     schedule(id: item.id, kind: .current, source: fresh, from: start)
-    if playWhenReady, engine.isRunning { node.play() }
+    // From the next render cycle, not "as soon as possible": play() starts
+    // a few cycles later (silence, 33 to 44 ms on a CI simulator).
+    if playWhenReady, engine.isRunning { node.play(at: nextCycle) }
     heldPositionMs = Int64(Double(start) * 1000 / fresh.processingFormat.sampleRate)
     if playWhenReady { setAnchor(heldPositionMs) }
     scheduleNext(offMain: true)
@@ -1409,10 +1412,11 @@ final class AudioEngine {
   }
 
   /// The frame of the current track the node has rendered up to, exactly
-  /// (see [rescheduleCurrent]); nil when the node is not rendering it.
+  /// (see [rescheduleCurrent]), and when the next render cycle starts (node
+  /// time); nil when the node is not rendering it.
   /// Waits on the main thread for the next render cycle to start, at most
   /// [renderWaitLimit], looking every 2 ms.
-  private func renderedFrame() -> AVAudioFramePosition? {
+  private func renderedFrame() -> (AVAudioFramePosition, AVAudioTime)? {
     guard status == .ready, !needsReload, engine.isRunning, node.isPlaying,
       let segment = scheduled.first,
       let first = node.lastRenderTime, first.isSampleTimeValid
@@ -1442,7 +1446,10 @@ final class AudioEngine {
     // Before its start (the node starts a little after play) nothing of it
     // has been rendered.
     let rendered = max(start.sampleTime + cycle - segment.timelineStart, 0)
-    return segment.startFrame + rendered
+    // The next cycle's start, in node time: where the song goes on.
+    let nextCycle = AVAudioTime(
+      sampleTime: next.sampleTime + (next.sampleTime - first.sampleTime), atRate: next.sampleRate)
+    return (segment.startFrame + rendered, nextCycle)
   }
 
   /// How long [renderedFrame] waits for a render cycle to start (a locked
