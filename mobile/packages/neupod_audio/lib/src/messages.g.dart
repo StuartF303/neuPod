@@ -783,6 +783,7 @@ class PcmCapture {
     required this.marks,
     required this.dropouts,
     this.cutBacks,
+    this.reseekLeads,
   });
 
   /// The WAV file written.
@@ -820,6 +821,12 @@ class PcmCapture {
   /// iOS, which has no such cut.
   List<int>? cutBacks;
 
+  /// Android: at each queue edit's re-seek, where Media3 went on in the
+  /// entry minus its position there when the edit was made, in ms, in
+  /// order. About zero or more: a re-seek goes on from where it is; a
+  /// restart of the entry would be about minus that position. Null on iOS.
+  List<int>? reseekLeads;
+
   List<Object?> _toList() {
     return <Object?>[
       path,
@@ -831,6 +838,7 @@ class PcmCapture {
       marks,
       dropouts,
       cutBacks,
+      reseekLeads,
     ];
   }
 
@@ -850,6 +858,7 @@ class PcmCapture {
       marks: (result[6]! as List<Object?>).cast<PcmCaptureMark>(),
       dropouts: (result[7]! as List<Object?>).cast<int>(),
       cutBacks: (result[8] as List<Object?>?)?.cast<int>(),
+      reseekLeads: (result[9] as List<Object?>?)?.cast<int>(),
     );
   }
 
@@ -870,7 +879,8 @@ class PcmCapture {
         _deepEquals(frameCount, other.frameCount) &&
         _deepEquals(marks, other.marks) &&
         _deepEquals(dropouts, other.dropouts) &&
-        _deepEquals(cutBacks, other.cutBacks);
+        _deepEquals(cutBacks, other.cutBacks) &&
+        _deepEquals(reseekLeads, other.reseekLeads);
   }
 
   @override
@@ -879,7 +889,7 @@ class PcmCapture {
 
   @override
   String toString() {
-    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts, cutBacks: $cutBacks)';
+    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts, cutBacks: $cutBacks, reseekLeads: $reseekLeads)';
   }
 }
 

@@ -364,6 +364,12 @@ class PcmCapture {
   /// AudioTrack had not played (at most the AudioTrack's buffer). Null on
   /// iOS, which has no such cut.
   List<int>? cutBacks;
+
+  /// Android: at each queue edit's re-seek, where Media3 went on in the
+  /// entry minus its position there when the edit was made, in ms, in
+  /// order. About zero or more: a re-seek goes on from where it is; a
+  /// restart of the entry would be about minus that position. Null on iOS.
+  List<int>? reseekLeads;
 }
 
 /// What the system media session shows (the lock screen and the

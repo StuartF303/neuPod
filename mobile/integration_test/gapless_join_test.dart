@@ -58,6 +58,10 @@ const _pairs = ['gapless_flac', 'gapless_mp3', 'gapless_aac', 'gapless_vorbis'];
 /// in frames: a millisecond's rounding at most.
 const _editSlack = 44;
 
+/// How far behind Media3's position at an edit its re-seek may go on, in ms
+/// (its playback position is updated about every 10 ms).
+const _reseekSlackMs = 10;
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -417,7 +421,10 @@ void main() {
           if (m.itemId == idA) m.frame,
       ];
       // ignore: avoid_print
-      print('EDIT $name: A marks $aMarks, cut backs ${cap.info.cutBacks}');
+      print(
+        'EDIT $name: A marks $aMarks, cut backs ${cap.info.cutBacks}, '
+        're-seek leads ${cap.info.reseekLeads} ms',
+      );
       expect(
         (base! - aStart).abs(),
         lessThanOrEqualTo(_editSlack),
@@ -450,6 +457,19 @@ void main() {
           cut,
           inInclusiveRange(0, bound),
           reason: '$name: a cut back of $cut frames (bound $bound)',
+        );
+      }
+      // Android: each re-seek went on from where Media3 was at the edit or
+      // later, never back to the start of A (a restart would be about minus
+      // the edit's position, 150 ms or more). A few ms of its clock's update
+      // are allowed.
+      for (final lead in cap.info.reseekLeads ?? const <int>[]) {
+        expect(
+          lead,
+          greaterThanOrEqualTo(-_reseekSlackMs),
+          reason:
+              '$name: a re-seek went on $lead ms from where it was at the '
+              'edit',
         );
       }
       if (idB != null) {

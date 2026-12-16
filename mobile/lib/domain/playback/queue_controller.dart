@@ -1418,8 +1418,16 @@ final class QueueController {
       if (_disposed) return;
       try {
         await action();
-        await _syncEngineRepeat();
       } finally {
+        // Also after an action that threw (an edit given up, a platform
+        // error): the engine gets the repeat it is to apply (a Clear Queue
+        // sends off first, and is then refused). A failure here does not
+        // hide the action's own.
+        try {
+          await _syncEngineRepeat();
+        } on Object catch (e) {
+          _log('repeat not given to the engine: $e');
+        }
         if (!_disposed) _publishUpNext();
       }
     });

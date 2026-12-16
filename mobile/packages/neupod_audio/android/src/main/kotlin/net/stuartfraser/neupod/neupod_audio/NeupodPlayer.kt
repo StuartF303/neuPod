@@ -115,11 +115,12 @@ class NeupodPlayer(
     var startListener: ((String) -> Unit)? = null
 
     /**
-     * Told of every queue edit with the entry playing then, for the debug PCM capture: an edit that
+     * Told of every queue edit with the entry playing then and its position (ms), for the debug PCM
+     * capture: an edit that
      * changes what follows a renderer already reading ahead makes Media3 seek to where it is, by
      * itself, with no seek event.
      */
-    var editListener: ((String?) -> Unit)? = null
+    var editListener: ((String?, Long) -> Unit)? = null
 
     private val changeListeners = CopyOnWriteArrayList<() -> Unit>()
     private var batchDepth = 0
@@ -209,7 +210,7 @@ class NeupodPlayer(
 
     /** Inserts before [index]; into an empty queue, the first inserted entry is loaded. */
     fun insert(index: Int, items: List<MediaItem>) = batch {
-        editListener?.invoke(exo.currentMediaItem?.mediaId)
+        editListener?.invoke(exo.currentMediaItem?.mediaId, exo.currentPosition)
         nextRound = null
         val wasEmpty = exo.mediaItemCount == 0
         if (wasEmpty) {
@@ -224,7 +225,7 @@ class NeupodPlayer(
     }
 
     fun remove(index: Int) = batch {
-        editListener?.invoke(exo.currentMediaItem?.mediaId)
+        editListener?.invoke(exo.currentMediaItem?.mediaId, exo.currentPosition)
         nextRound = null
         // Removing the last entry empties the queue: keep its id, as iOS does.
         if (exo.mediaItemCount == 1) emptyQueueId = queueId
@@ -241,7 +242,7 @@ class NeupodPlayer(
     }
 
     fun move(from: Int, to: Int) = batch {
-        editListener?.invoke(exo.currentMediaItem?.mediaId)
+        editListener?.invoke(exo.currentMediaItem?.mediaId, exo.currentPosition)
         nextRound = null
         exo.moveMediaItem(from, to)
     }
@@ -253,7 +254,7 @@ class NeupodPlayer(
      */
     fun removeRange(start: Int, end: Int) = batch {
         if (start < 0 || start >= end || end > exo.mediaItemCount) return@batch
-        editListener?.invoke(exo.currentMediaItem?.mediaId)
+        editListener?.invoke(exo.currentMediaItem?.mediaId, exo.currentPosition)
         nextRound = null
         if (end - start == exo.mediaItemCount) emptyQueueId = queueId
         if (exo.currentMediaItemIndex in start until end) {

@@ -1396,21 +1396,46 @@ final class AudioEngine {
       load(index, positionMs: positionMs)
       return
     }
+    // The cycles the node has rendered, by sample time, read just before the
+    // stop: the main thread may lose a cycle after the one observed (a cycle
+    // of the song played twice on CI when that was not counted), and a
+    // cycle's render runs a little after its nominal host time, so the host
+    // clock would count one not rendered yet (#215's re-review).
+    guard let last = node.lastRenderTime, last.isSampleTimeValid,
+      last.sampleTime >= clock.start.sampleTime
+    else {
+      load(index, positionMs: positionMs)
+      return
+    }
     flush()
-    // Every cycle that started before the stop rendered the song in full,
-    // counted by the host clock from the one observed: the main thread may
-    // lose a cycle between the two (a cycle of the song played twice on CI
-    // when it was assumed it did not).
-    let rendered = clock.playerFrames(cycles: clock.cyclesStarted() + 1)
+    let cycles = (last.sampleTime - clock.start.sampleTime) / clock.nodeCycle + 1
+    let rendered = clock.playerFrames(cycles: cycles)
     let end = segment.startFrame + AVAudioFramePosition(segment.frameCount)
     let start = min(
       segment.startFrame + max(rendered - segment.timelineStart, 0), min(end, fresh.length))
     currentSource = fresh
     schedule(id: item.id, kind: .current, source: fresh, from: start)
     // At the next render cycle, not "as soon as possible": play() starts a
-    // few cycles later (silence, 33 to 44 ms on a CI simulator).
+    // few cycles later (silence, 33 to 44 ms on a CI simulator). The next
+    // one after the last rendered, by sample time, moved on if the output
+    // has started another since (a start in the past would skip the song's
+    // first frames; one a cycle late only leaves a cycle of silence).
     if playWhenReady, engine.isRunning {
-      node.play(at: clock.nodeTime(cycles: clock.cyclesStarted() + 1))
+      var target = last.sampleTime + clock.nodeCycle
+      // The output's render time, when it is on the node's timeline (within
+      // a few cycles of it): a cycle started meanwhile moves the start on.
+      if let now = engine.outputNode.lastRenderTime, now.isSampleTimeValid,
+        now.sampleRate == clock.start.sampleRate, now.sampleTime >= target,
+        now.sampleTime - target < 4 * clock.nodeCycle
+      {
+        while now.sampleTime >= target { target += clock.nodeCycle }
+      }
+      #if DEBUG
+        NSLog(
+          "neupod reschedule: rendered \(cycles) cycles, last render \(last.sampleTime), "
+            + "output \(engine.outputNode.lastRenderTime?.sampleTime ?? -1), play at \(target)")
+      #endif
+      node.play(at: AVAudioTime(sampleTime: target, atRate: clock.start.sampleRate))
     }
     heldPositionMs = Int64(Double(start) * 1000 / fresh.processingFormat.sampleRate)
     if playWhenReady { setAnchor(heldPositionMs) }
@@ -1418,10 +1443,10 @@ final class AudioEngine {
     notify()
   }
 
-  /// A render cycle's start as observed, and the cycle's length: render
-  /// cycles after it are told by the host clock ([rescheduleCurrent]).
+  /// A render cycle's start as observed, and the cycle's length, to count
+  /// the cycles rendered after it by sample time ([rescheduleCurrent]).
   private struct RenderClock {
-    /// The observed cycle's start, in node time (with its host time).
+    /// The observed cycle's start, in node time.
     let start: AVAudioTime
     /// The player's time at it (the frames scheduled up to it).
     let playerStart: AVAudioFramePosition
@@ -1429,24 +1454,9 @@ final class AudioEngine {
     let nodeCycle: AVAudioFramePosition
     let playerCycle: AVAudioFramePosition
 
-    var cycleSeconds: Double { Double(nodeCycle) / start.sampleRate }
-
-    /// Cycles started since the observed one, now.
-    func cyclesStarted() -> AVAudioFramePosition {
-      let elapsed =
-        AVAudioTime.seconds(forHostTime: mach_absolute_time())
-        - AVAudioTime.seconds(forHostTime: start.hostTime)
-      return max(AVAudioFramePosition((elapsed / cycleSeconds).rounded(.down)), 0)
-    }
-
     /// The player's time [cycles] cycles after the observed start.
     func playerFrames(cycles: AVAudioFramePosition) -> AVAudioFramePosition {
       playerStart + cycles * playerCycle
-    }
-
-    /// The node time [cycles] cycles after the observed start.
-    func nodeTime(cycles: AVAudioFramePosition) -> AVAudioTime {
-      AVAudioTime(sampleTime: start.sampleTime + cycles * nodeCycle, atRate: start.sampleRate)
     }
   }
 
@@ -1472,7 +1482,13 @@ final class AudioEngine {
     guard next.isHostTimeValid, let start = node.playerTime(forNodeTime: next) else {
       return nil
     }
-    let nodeCycle = next.sampleTime - first.sampleTime
+    // One observed gap can be several cycles (the 2 ms poll overslept): it
+    // is a whole number of the session's IO buffers, so it is divided by
+    // that number.
+    let gap = next.sampleTime - first.sampleTime
+    let io = AVAudioSession.sharedInstance().ioBufferDuration * next.sampleRate
+    let k = io > 0 ? max((Double(gap) / io).rounded(), 1) : 1
+    let nodeCycle = AVAudioFramePosition((Double(gap) / k).rounded())
     // The cycle in the player's frames (node time runs at the output's rate).
     let playerCycle = AVAudioFramePosition(
       (Double(nodeCycle) * start.sampleRate / next.sampleRate).rounded())

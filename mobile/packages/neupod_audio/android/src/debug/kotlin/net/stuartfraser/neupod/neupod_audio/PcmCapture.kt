@@ -125,6 +125,17 @@ object PcmRecorder {
     /** How far the capture was cut back at each edit's re-seek, in frames ([PcmCapture.cutBacks]). */
     private val cutBacks = mutableListOf<Long>()
 
+    /** Media3's position at the last queue edit, in the entry playing (ms). */
+    private var editedPositionMs = 0L
+    private var reseekPositionMs = 0L
+
+    /**
+     * Where each edit's re-seek went on in the entry minus Media3's position at the edit, in ms
+     * ([PcmCapture.reseekLeads]): a re-seek goes on from where it is, never back (a restart of the
+     * entry would be about minus its position).
+     */
+    private val reseekLeads = mutableListOf<Long>()
+
     /** The entry of a queue edit's re-seek whose first buffer is still to come. */
     private var reseekEntry: String? = null
 
@@ -182,6 +193,9 @@ object PcmRecorder {
             synchronized(lock) {
                 reseekEntry?.let { entry ->
                     reseekEntry = null
+                    positionInEntryUs(presentationTimeUs)?.let {
+                        reseekLeads.add(it / 1000 - reseekPositionMs)
+                    }
                     cutBackTo(presentationTimeUs)
                     val before = starts.size
                     mark()
@@ -233,6 +247,7 @@ object PcmRecorder {
                 // A queue edit's re-seek: cut back where Media3 goes on, at its first buffer.
                 if (editReseek()) {
                     reseekEntry = editedEntry
+                    reseekPositionMs = editedPositionMs
                     editedEntry = null
                 }
             }
@@ -268,6 +283,20 @@ object PcmRecorder {
      */
     private fun editReseek(): Boolean =
         editedEntry != null && android.os.SystemClock.elapsedRealtime() - editedAt < EDIT_FLUSH_MS
+
+    /**
+     * Renderer time [pts] as a position in the entry it falls in (µs): from the renderer time of that
+     * entry's first frame written, found through [anchors]; null when not known. Lock held.
+     */
+    private fun positionInEntryUs(pts: Long): Long? {
+        if (rate == 0) return null
+        val at = anchors.lastOrNull { it[1] <= pts } ?: return null
+        val frame = at[0] + (pts - at[1]) * rate / 1_000_000
+        val entryStart = starts.lastOrNull { it <= frame } ?: return null
+        val first = anchors.firstOrNull { it[0] >= entryStart } ?: return null
+        val startPts = first[1] - (first[0] - entryStart) * 1_000_000 / rate
+        return pts - startPts
+    }
 
     /**
      * Cuts the capture back to renderer time [heardUs] (what the AudioTrack played), dropping the
@@ -317,6 +346,7 @@ object PcmRecorder {
         starts.clear()
         entries.clear()
         cutBacks.clear()
+        reseekLeads.clear()
         inputTimes.clear()
         anchors.clear()
         lastInputPts = C.TIME_UNSET
@@ -344,6 +374,7 @@ object PcmRecorder {
             // starved) never takes frames out of it: there is no dropout to report here.
             dropouts = emptyList(),
             cutBacks = cutBacks.toList(),
+            reseekLeads = reseekLeads.toList(),
         )
     }
 
@@ -370,11 +401,15 @@ object PcmRecorder {
         if (out != null) entries.add(id)
     }
 
-    /** A queue edit was made while entry [id] played (main thread; see the class comment). */
-    fun queueEdited(id: String?) = synchronized(lock) {
+    /**
+     * A queue edit was made while entry [id] played, at Media3's position [positionMs] in it (main
+     * thread; see the class comment).
+     */
+    fun queueEdited(id: String?, positionMs: Long) = synchronized(lock) {
         if (out == null || id == null) return@synchronized
         editedEntry = id
         editedAt = android.os.SystemClock.elapsedRealtime()
+        editedPositionMs = positionMs
     }
 
     /** A stream starts at the current frame. Lock held. */

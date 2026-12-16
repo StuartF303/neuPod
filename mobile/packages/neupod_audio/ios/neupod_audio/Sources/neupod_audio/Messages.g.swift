@@ -783,6 +783,11 @@ struct PcmCapture: Hashable, CustomStringConvertible {
   /// AudioTrack had not played (at most the AudioTrack's buffer). Null on
   /// iOS, which has no such cut.
   var cutBacks: [Int64]? = nil
+  /// Android: at each queue edit's re-seek, where Media3 went on in the
+  /// entry minus its position there when the edit was made, in ms, in
+  /// order. About zero or more: a re-seek goes on from where it is; a
+  /// restart of the entry would be about minus that position. Null on iOS.
+  var reseekLeads: [Int64]? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -796,6 +801,7 @@ struct PcmCapture: Hashable, CustomStringConvertible {
     let marks = pigeonVar_list[6] as! [PcmCaptureMark]
     let dropouts = pigeonVar_list[7] as! [Int64]
     let cutBacks: [Int64]? = nilOrValue(pigeonVar_list[8])
+    let reseekLeads: [Int64]? = nilOrValue(pigeonVar_list[9])
 
     return PcmCapture(
       path: path,
@@ -806,7 +812,8 @@ struct PcmCapture: Hashable, CustomStringConvertible {
       frameCount: frameCount,
       marks: marks,
       dropouts: dropouts,
-      cutBacks: cutBacks
+      cutBacks: cutBacks,
+      reseekLeads: reseekLeads
     )
   }
   func toList() -> [Any?] {
@@ -820,13 +827,14 @@ struct PcmCapture: Hashable, CustomStringConvertible {
       marks,
       dropouts,
       cutBacks,
+      reseekLeads,
     ]
   }
   static func == (lhs: PcmCapture, rhs: PcmCapture) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.sampleRate, rhs.sampleRate) && MessagesPigeonInternal.deepEquals(lhs.channelCount, rhs.channelCount) && MessagesPigeonInternal.deepEquals(lhs.bitsPerSample, rhs.bitsPerSample) && MessagesPigeonInternal.deepEquals(lhs.isFloat, rhs.isFloat) && MessagesPigeonInternal.deepEquals(lhs.frameCount, rhs.frameCount) && MessagesPigeonInternal.deepEquals(lhs.marks, rhs.marks) && MessagesPigeonInternal.deepEquals(lhs.dropouts, rhs.dropouts) && MessagesPigeonInternal.deepEquals(lhs.cutBacks, rhs.cutBacks)
+    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.sampleRate, rhs.sampleRate) && MessagesPigeonInternal.deepEquals(lhs.channelCount, rhs.channelCount) && MessagesPigeonInternal.deepEquals(lhs.bitsPerSample, rhs.bitsPerSample) && MessagesPigeonInternal.deepEquals(lhs.isFloat, rhs.isFloat) && MessagesPigeonInternal.deepEquals(lhs.frameCount, rhs.frameCount) && MessagesPigeonInternal.deepEquals(lhs.marks, rhs.marks) && MessagesPigeonInternal.deepEquals(lhs.dropouts, rhs.dropouts) && MessagesPigeonInternal.deepEquals(lhs.cutBacks, rhs.cutBacks) && MessagesPigeonInternal.deepEquals(lhs.reseekLeads, rhs.reseekLeads)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -840,10 +848,11 @@ struct PcmCapture: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: marks, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: dropouts, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: cutBacks, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: reseekLeads, hasher: &hasher)
   }
 
   public var description: String {
-    return "PcmCapture(path: \(String(describing: path)), sampleRate: \(String(describing: sampleRate)), channelCount: \(String(describing: channelCount)), bitsPerSample: \(String(describing: bitsPerSample)), isFloat: \(String(describing: isFloat)), frameCount: \(String(describing: frameCount)), marks: \(String(describing: marks)), dropouts: \(String(describing: dropouts)), cutBacks: \(String(describing: cutBacks)))"
+    return "PcmCapture(path: \(String(describing: path)), sampleRate: \(String(describing: sampleRate)), channelCount: \(String(describing: channelCount)), bitsPerSample: \(String(describing: bitsPerSample)), isFloat: \(String(describing: isFloat)), frameCount: \(String(describing: frameCount)), marks: \(String(describing: marks)), dropouts: \(String(describing: dropouts)), cutBacks: \(String(describing: cutBacks)), reseekLeads: \(String(describing: reseekLeads)))"
   }
 }
 

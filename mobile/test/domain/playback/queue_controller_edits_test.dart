@@ -738,6 +738,27 @@ void main() {
       expect(_rows(c.upNext), ['t0', 't1*', 't2', 't3']);
     });
 
+    test('a Clear under repeat all refused four times: the engine has '
+        'repeat all back as soon as the error comes, with no later state '
+        'needed', () async {
+      await playing(4, 1, settings: {'playback.repeat': 'all'});
+      engine.refuseEdits = true;
+      Object? error;
+      try {
+        await c.clearAfterCurrent();
+      } on Object catch (e) {
+        error = e;
+      }
+      expect(error, isA<QueueEditGaveUp>());
+      // Checked before anything else runs: no settle, no follow.
+      expect(engine.calls, contains('setRepeatMode(off)'));
+      expect(
+        engine.calls.lastWhere((call) => call.startsWith('setRepeatMode')),
+        'setRepeatMode(all)',
+      );
+      expect(engine.state.repeatMode, RepeatMode.all);
+    });
+
     test('an edit the engine keeps refusing is given up with '
         'QueueEditGaveUp, nothing changed', () async {
       await playing(3, 0);
