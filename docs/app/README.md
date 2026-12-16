@@ -137,6 +137,11 @@ Status: specification, 21 November 2026. Nothing is built. The working instructi
       them.
     - **Stop keeps the queue** (unlike the device, which clears it): the queue, Up Next and the position stay, and
       Play or reopening the app resumes (decision 0014).
+23. **Settings: skip-back and Resume playing (owner, 16 December 2026).**
+    - **No skip-back setting.** The spec's Settings list named one, but the device has none: Previous restarts the
+      song after three seconds, otherwise goes to the previous song, always. The app keeps that fixed rule.
+    - **Resume playing**, as on the device: a switch in Settings, default On. On, reopening the app restores the
+      queue, the song and the position, as it does today. Off, the app opens with nothing queued.
 
 Everything else in this document is the designer's proposal until the owner confirms it. Proposals that most need a
 decision are collected under [Open questions](#open-questions).
@@ -303,7 +308,7 @@ the same rule as the device: the dominant colour, clamped until white text on it
 ### Settings
 
 Style; mode (Light, Dark, Auto, Custom; owner decision 16); Custom look, the list of up to six custom looks and
-their editor ([Custom mode design](../design/2026-11-25-app-custom-mode/README.md)); library folders (add, remove, rescan); gapless on or off; skip-back behaviour; click sound (off by
+their editor ([Custom mode design](../design/2026-11-25-app-custom-mode/README.md)); library folders (add, remove, rescan); gapless on or off; Resume playing (owner decision 23); click sound (off by
 default, as the device view design says); haptics (the design's rule: off whenever the phone's own setting is off); reset ratings and play counts
 (with a panel to confirm); About; Licences (owner decision 13).
 

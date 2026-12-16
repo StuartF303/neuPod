@@ -29,7 +29,7 @@ _Last updated 2026-12-02, closing phase 4. The project record is [PROGRESS.md](P
    pauses", true on iOS only; left as is until he answers.)
 3. Route icons for wired headphones, car and Android Auto, hearing aid, HDMI (none shown today).
 4. The format line: show the achieved output rate as well as the file's format? (passthrough.md finding 1)
-5. A "Resume playing" setting.
+5. ~~A "Resume playing" setting~~: answered 2026-12-16, yes, default On (owner decision 23).
 6. ~~Should Stop clear the queue as on the device?~~ Answered 2026-12-16: the app keeps it (owner decision 22).
 7. Android headset triple press: nothing special today (three presses give Next, then a pause).
 8. Android playback resumption from the system media controls after the service is gone.

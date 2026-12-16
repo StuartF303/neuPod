@@ -112,7 +112,7 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 - [ ] On-The-Go: add, reorder, clear, save as
 - [ ] Named playlists: create, rename, reorder, delete
 - [ ] `.m3u8` import and export with relative paths
-- [ ] Settings: style and mode, folders, gapless, skip-back, click sound, haptics, reset statistics (owner decision 13)
+- [ ] Settings: style and mode, folders, gapless, Resume playing (no skip-back setting: owner decision 23), click sound, haptics, reset statistics (owner decision 13)
 - [ ] About and Licences
 - [ ] Device check: playlists moved between the phone and a neuPod card, recorded with the date
 
