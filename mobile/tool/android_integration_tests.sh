@@ -56,11 +56,13 @@ system_log() {
 # NEUPOD_EMULATOR_PHONE_HEAP=1 (the CI job sets it): give the emulator a phone's Java heap before any test. The API 29
 # emulator image sets dalvik.vm.heapsize only in its `on boot` rules (init.ranchu.rc), which init runs about 0.3 s after
 # it has started the zygote (CI boot log: zygote started at 6.416 s, `on boot` from 6.457 s, the ranchu rules after
-# `class_start hal` at 6.740 s), and the image sets no dalvik.vm.heapgrowthlimit. The zygote reads both as it starts,
-# finds neither, and every app it forks gets the runtime's built-in -Xmx16m: Runtime.maxMemory() is 16 MiB although
-# getprop says 512m afterwards (run 49846481312). A phone sets both in its build properties, before init starts any
-# service: a Pixel's growth limit is 256 MiB (AOSP phone-xhdpi-6144-dalvik-heap.mk: 256m, heapsize 512m). So set a
-# phone's values and restart the framework, which starts a zygote that reads them. Needs adb root (emulator images).
+# `class_start hal` at 6.740 s), and the image sets no dalvik.vm.heapgrowthlimit. The zygote reads both as it starts;
+# when it finds neither, every app it forks gets the runtime's built-in -Xmx16m: Runtime.maxMemory() was 16 MiB in
+# every file of run 49846481312 although getprop said 512m. It is a race: in run 49849634676 the zygote read the
+# property late and the app got 512 MiB, so the limit changed from boot to boot. A phone sets both in its build
+# properties, before init starts any service: a Pixel's growth limit is 256 MiB (AOSP phone-xhdpi-6144-dalvik-heap.mk:
+# 256m, heapsize 512m). So set a phone's values and restart the framework, which starts a zygote that reads them. Needs
+# adb root (emulator images).
 phone_heap() {
   echo "::group::emulator heap: a phone's (growth limit 256m, max 512m), then restart the framework"
   adb root
@@ -154,18 +156,9 @@ for file in "${files[@]}"; do
   if [ "$file" = integration_test/media_store_test.dart ]; then
     extra=(-Pandroid.testInstrumentationRunnerArguments.neupodSeedMediaStore=true)
   fi
-  poller=
-  if [ "$file" = integration_test/output_rate_test.dart ]; then
-    # TEMP DIAGNOSTIC: heap dumps, pulled while the app is installed (Gradle uninstalls it after).
-    extra=(-Pandroid.testInstrumentationRunnerArguments.neupodHeapDump=true)
-    mkdir -p build/heapdumps
-    ( while true; do for f in $(dadb shell ls /sdcard/Android/data/net.stuartfraser.neupod/files/ 2>/dev/null | tr -d '\r'); do dadb pull "/sdcard/Android/data/net.stuartfraser.neupod/files/$f" "build/heapdumps/$f" || true; done; sleep 2; done ) &
-    poller=$!
-  fi
   status=0
   (cd android && timeout --kill-after=30s "$per_file_timeout" \
     ./gradlew app:connectedDebugAndroidTest -Ptarget="$PWD/../$file" ${extra[@]+"${extra[@]}"}) || status=$?
-  if [ -n "$poller" ]; then kill "$poller" 2>/dev/null || true; ls -la build/heapdumps || true; fi
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
     if [ "$status" -eq 124 ]; then

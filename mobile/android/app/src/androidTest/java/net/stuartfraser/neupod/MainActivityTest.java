@@ -62,14 +62,7 @@ public class MainActivityTest {
    * what an OutOfMemoryError is measured against; the dalvik.vm.* properties can say otherwise, see
    * tool/android_integration_tests.sh) and then each new peak of the heap in use, in steps of 1 MiB, for the run's log.
    */
-  static final long[] DUMP_MIB = {6, 9, 12};
-  static int dumpNext = 0;
-  static java.io.File DUMP_DIR = null;
-
   static void startHeapLog() {
-    if ("true".equals(InstrumentationRegistry.getArguments().getString("neupodHeapDump"))) {
-      DUMP_DIR = InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null);
-    }
     Runtime rt = Runtime.getRuntime();
     Log.i(HEAP_TAG, "maxMemory " + mib(rt.maxMemory()) + " (" + rt.maxMemory() + " bytes); used "
         + mib(rt.totalMemory() - rt.freeMemory()));
@@ -80,21 +73,6 @@ public class MainActivityTest {
         if (used >= logged + (1 << 20)) {
           logged = used;
           Log.i(HEAP_TAG, "peak used " + mib(used) + " of " + mib(rt.maxMemory()));
-        }
-        // TEMP DIAGNOSTIC: heap dumps of live data past 6, 9 and 12 MiB.
-        if (DUMP_DIR != null && dumpNext < DUMP_MIB.length && used > (DUMP_MIB[dumpNext] << 20)) {
-          rt.gc();
-          long live = rt.totalMemory() - rt.freeMemory();
-          if (live > (DUMP_MIB[dumpNext] << 20)) {
-            String path = new java.io.File(DUMP_DIR, "heap-" + DUMP_MIB[dumpNext] + "m.hprof").getPath();
-            dumpNext++;
-            try {
-              android.os.Debug.dumpHprofData(path);
-              Log.i(HEAP_TAG, "dumped " + path + " at " + mib(live) + " live");
-            } catch (IOException | RuntimeException e) {
-              Log.w(HEAP_TAG, "dump failed: " + e);
-            }
-          }
         }
         try {
           Thread.sleep(50);
