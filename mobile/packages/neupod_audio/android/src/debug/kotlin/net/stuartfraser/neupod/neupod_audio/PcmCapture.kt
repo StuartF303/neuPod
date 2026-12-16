@@ -52,11 +52,14 @@ import java.nio.ByteOrder
  *
  * **What is heard, at a queue edit's re-seek.** The capture is taken as the sink takes the PCM,
  * ahead of the AudioTrack by what it buffers. A flush drops what the AudioTrack has not played yet,
- * so at the flush of an edit's re-seek (below) the capture is cut back to what was heard: the
- * sink's played position (`getCurrentPositionUs`, renderer time), placed in the file by the
- * renderer times of the frames written ([anchors]: each write's first frame, from the input
- * buffers' times in the order the tee gives them out). Starts after that point (a next entry the
- * sink had taken but nobody heard) go too.
+ * and Media3 then goes on from its own playback position (the renderer clock it last read from
+ * the sink). So at an edit's re-seek (below) the capture is cut back to that position: the
+ * renderer time of the first buffer after the flush, placed in the file by the renderer times of
+ * the frames written ([anchors]: each write's first frame, from the input buffers' times in the
+ * order the tee gives them out). Starts after that point (a next entry the sink had taken but
+ * nobody heard) go too. (The sink's own reported position at the flush is no guide: on a CI
+ * emulator it still gave the stream's start 0.1 s in.) What Media3 does between its clock's last
+ * reading and the flush, a few milliseconds, the capture cannot see.
  * Without this, a flush mid-entry would show the unplayed stretch twice.
  *
  * **A queue edit's re-seek.** When an edit changes the entry after the current one once the
@@ -119,8 +122,8 @@ object PcmRecorder {
     /** Where renderer times fall in the file: (capture frame, renderer time µs), oldest first. */
     private val anchors = ArrayDeque<LongArray>()
 
-    /** DIAG: log the next input buffer's time. */
-    private var logNextPts = false
+    /** The entry of a queue edit's re-seek whose first buffer is still to come. */
+    private var reseekEntry: String? = null
 
     /** The renderer time of the frames the direct path is about to write. */
     private var directPts = C.TIME_UNSET
@@ -174,6 +177,13 @@ object PcmRecorder {
         override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
             val from = buffer.position()
             synchronized(lock) {
+                reseekEntry?.let { entry ->
+                    reseekEntry = null
+                    cutBackTo(presentationTimeUs)
+                    val before = starts.size
+                    mark()
+                    if (starts.size > before) entries.add(entry)
+                }
                 if (boundary == Boundary.AT_NEXT_BUFFER) {
                     boundary = Boundary.NONE
                     mark()
@@ -184,10 +194,6 @@ object PcmRecorder {
                 val frameSize = Util.getPcmFrameSize(inputEncoding, inputChannels)
                 if (buffer.position() > from && frameSize > 0 && inputRate > 0) {
                     // The renderer time of the part taken: a buffer taken in parts keeps its time.
-                    if (logNextPts) {
-                        logNextPts = false
-                        android.util.Log.i("flutter", "DIAG capture: first buffer after the edit flush at $presentationTimeUs, frames $frames")
-                    }
                     if (presentationTimeUs != lastInputPts) {
                         lastInputPts = presentationTimeUs
                         lastInputFrom = from
@@ -220,18 +226,12 @@ object PcmRecorder {
         }
 
         override fun flush() {
-            // What the AudioTrack has played, before the flush drops the rest.
-            val heard = try {
-                getCurrentPositionUs(false)
-            } catch (_: RuntimeException) {
-                AudioSink.CURRENT_POSITION_NOT_SET
-            }
             synchronized(lock) {
+                // A queue edit's re-seek: cut back where Media3 goes on, at its first buffer.
                 if (editReseek()) {
-                    android.util.Log.i("flutter", "DIAG capture: edit flush, heard $heard")
-                    logNextPts = true
+                    reseekEntry = editedEntry
+                    editedEntry = null
                 }
-                if (heard != AudioSink.CURRENT_POSITION_NOT_SET && editReseek()) cutBackTo(heard)
             }
             sinkFlushed()
             super.flush()
@@ -253,16 +253,8 @@ object PcmRecorder {
             running = true
         }
         boundary = Boundary.NONE
-        val before = starts.size
-        mark()
-        // A re-seek of the entry playing after a queue edit: its own start again.
-        val edited = editedEntry
-        editedEntry = null
-        if (edited != null && starts.size > before &&
-            android.os.SystemClock.elapsedRealtime() - editedAt < EDIT_FLUSH_MS
-        ) {
-            entries.add(edited)
-        }
+        // A queue edit's re-seek is marked at its first buffer, once cut back ([reseekEntry]).
+        if (reseekEntry == null) mark()
     }
 
     /**
@@ -279,10 +271,10 @@ object PcmRecorder {
      * starts after it. Lock held.
      */
     private fun cutBackTo(heardUs: Long) {
+        // [heardUs]: Media3's position, where it goes on after the flush.
         if (!running || rate == 0) return
         val anchor = anchors.lastOrNull { it[1] <= heardUs } ?: return
         val heardFrame = anchor[0] + ((heardUs - anchor[1]) * rate + 500_000) / 1_000_000
-        android.util.Log.i("flutter", "DIAG capture cut: heard $heardUs anchor ${anchor[0]}@${anchor[1]} -> $heardFrame of $frames; anchors ${anchors.toList().takeLast(4).map { "${it[0]}@${it[1]}" }}")
         if (heardFrame < anchor[0] || heardFrame >= frames) return
         val frameSize = Util.getPcmFrameSize(encoding, channels)
         try {
@@ -325,6 +317,7 @@ object PcmRecorder {
         lastInputPts = C.TIME_UNSET
         directPts = C.TIME_UNSET
         editedEntry = null
+        reseekEntry = null
         armed = afterFlush
         running = !afterFlush
     }

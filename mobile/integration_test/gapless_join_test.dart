@@ -398,22 +398,47 @@ void main() {
             '${idB == null ? '' : ', then B\'s first ${len - joinFrame + first}'}'
             ' must be in the capture exactly once (marks: $marks)',
       );
+      // A's audible start: its first mark, or a later mark of its own (the
+      // engine scheduled it again) when nothing was heard before that one
+      // (the node starts a moment after play; a reschedule then moves the
+      // start, with silence before it). Never a later mark with A's sound
+      // before it: that is A started again.
+      final aMarks = [
+        for (final m in cap.info.marks)
+          if (m.itemId == idA) m.frame,
+      ];
+      bool silentBefore(int to) {
+        for (var f = markA!; f < to; f++) {
+          for (var c = 0; c < 2; c++) {
+            if (wav.scaled(f, c, 16).abs() > 1) return false;
+          }
+        }
+        return true;
+      }
+
+      final aStart = [
+        for (final m in aMarks)
+          if (m == markA || silentBefore(m)) m,
+      ].lastWhere((m) => m <= base! + _editSlack, orElse: () => markA!);
+      // ignore: avoid_print
+      print('EDIT $name: A starts at $aStart (A marks $aMarks)');
       expect(
-        (base! - markA!).abs(),
+        (base! - aStart).abs(),
         lessThanOrEqualTo(_editSlack),
         reason:
-            '$name: A must play straight through from its mark ($markA): its '
-            'end is ${base - markA} frames off (positive: some of A played '
-            'twice or a silence; negative: some of A skipped). Marks: $marks',
+            '$name: A must play straight through from its start ($aStart): '
+            'its end is ${base - aStart} frames off (positive: some of A '
+            'played twice, or a silence; negative: some of A skipped). '
+            'Marks: $marks',
       );
       if (idB != null) {
         expect(markB, isNotNull, reason: '$name: no capture mark for B');
         expect(
-          (markB! - markA - joinFrame).abs(),
+          (markB! - aStart - joinFrame).abs(),
           lessThanOrEqualTo(_editSlack),
           reason:
-              '$name: B must start where A\'s length ends, ${markB - markA} '
-              'frames after A\'s mark, not $joinFrame. Marks: $marks',
+              '$name: B must start where A\'s length ends, ${markB - aStart} '
+              'frames after A\'s start, not $joinFrame. Marks: $marks',
         );
         expect(
           wav.frames - base,

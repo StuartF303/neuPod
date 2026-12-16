@@ -832,16 +832,6 @@ final class AudioEngine {
   /// (stoppedUnderNode's fallback). If the output cannot start, the play
   /// intent and `needsReload` are kept and no error is reported, so a later
   /// retry, configuration change or play still reloads.
-  /// [load] at an exact [frame] of the current track rather than a
-  /// position in milliseconds.
-  private func load(_ index: Int, frame: AVAudioFramePosition) {
-    exactFrame = frame
-    load(index, positionMs: 0)
-  }
-
-  /// A start frame for the next [load], exact; nil uses its position.
-  private var exactFrame: AVAudioFramePosition?
-
   private func load(
     _ index: Int, positionMs: Int64, automatic: Bool? = nil, quietStart: Bool = false
   ) {
@@ -852,8 +842,6 @@ final class AudioEngine {
     stoppedBy = nil
     var index = index
     var positionMs = positionMs
-    var exact = exactFrame
-    exactFrame = nil
     var opened: TrackSource?
     while opened == nil {
       flush()
@@ -872,7 +860,6 @@ final class AudioEngine {
           startCount += 1
           index = take(follow)
           positionMs = 0
-          exact = nil
           continue
         }
         openFailed = true
@@ -894,8 +881,7 @@ final class AudioEngine {
     currentSource = source
     connect(source.processingFormat)
     let rate = source.processingFormat.sampleRate
-    var start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), source.length)
-    if let exact { start = min(max(exact, 0), source.length) }
+    let start = min(AVAudioFramePosition(Double(heldPositionMs) * rate / 1000), source.length)
     heldPositionMs = Int64(Double(start) * 1000 / rate)
     schedule(id: items[index].id, kind: .current, source: source, from: start)
     scheduleNext()
@@ -1397,20 +1383,29 @@ final class AudioEngine {
   /// skip a little, and one read before the node reports its time would
   /// start the track again (#215's review).
   private func rescheduleCurrent(_ index: Int) {
-    #if DEBUG
-      NSLog("neupod DIAG reschedule: positionMs \(positionMs) status \(status) needsReload \(needsReload) running \(engine.isRunning) nodePlaying \(node.isPlaying) scheduled \(scheduled.map { "\($0.id)@\($0.timelineStart)+\($0.startFrame)/\($0.frameCount)" })")
-    #endif
-    guard let frame = renderedFrame(), let segment = scheduled.first else {
-      #if DEBUG
-        NSLog("neupod DIAG reschedule: no rendered frame, load at \(positionMs) ms")
-      #endif
+    // Everything slow first, while the node still plays: the new source is
+    // opened, then the frame read, then the node is stopped and the track
+    // goes on from that frame at once (the node renders silence while it is
+    // stopped; a load, which opens the file in between, left 3 to 6 render
+    // cycles of it on a CI simulator).
+    let item = items[index]
+    guard let connectedFormat, let fresh = try? open(item),
+      Self.sameStream(fresh.processingFormat, connectedFormat),
+      let segment = scheduled.first, let frame = renderedFrame()
+    else {
       load(index, positionMs: positionMs)
       return
     }
-    #if DEBUG
-      NSLog("neupod DIAG reschedule: rendered frame \(frame)")
-    #endif
-    load(index, frame: min(frame, segment.startFrame + AVAudioFramePosition(segment.frameCount)))
+    let end = segment.startFrame + AVAudioFramePosition(segment.frameCount)
+    let start = min(max(frame, 0), min(end, fresh.length))
+    flush()
+    currentSource = fresh
+    schedule(id: item.id, kind: .current, source: fresh, from: start)
+    if playWhenReady, engine.isRunning { node.play() }
+    heldPositionMs = Int64(Double(start) * 1000 / fresh.processingFormat.sampleRate)
+    if playWhenReady { setAnchor(heldPositionMs) }
+    scheduleNext(offMain: true)
+    notify()
   }
 
   /// The frame of the current track the node has rendered up to, exactly
@@ -1435,13 +1430,18 @@ final class AudioEngine {
       next = now
     }
     guard let start = node.playerTime(forNodeTime: next) else { return nil }
-    let cycle = next.sampleTime - first.sampleTime
-    #if DEBUG
-      NSLog("neupod DIAG rendered: first \(first.sampleTime) next \(next.sampleTime) nodeRate \(next.sampleRate) player \(start.sampleTime) playerRate \(start.sampleRate) timelineStart \(segment.timelineStart) startFrame \(segment.startFrame)")
-    #endif
+    // The cycle in the player's frames (node time runs at the output's rate).
+    let cycle = AVAudioFramePosition(
+      (Double(next.sampleTime - first.sampleTime) * start.sampleRate / next.sampleRate).rounded())
     guard cycle > 0 else { return nil }
-    let rendered = start.sampleTime + cycle - segment.timelineStart
-    guard rendered >= 0 else { return nil }
+    #if DEBUG
+      NSLog(
+        "neupod reschedule: player time \(start.sampleTime), cycle \(cycle), segment from "
+          + "\(segment.timelineStart)")
+    #endif
+    // Before its start (the node starts a little after play) nothing of it
+    // has been rendered.
+    let rendered = max(start.sampleTime + cycle - segment.timelineStart, 0)
     return segment.startFrame + rendered
   }
 
