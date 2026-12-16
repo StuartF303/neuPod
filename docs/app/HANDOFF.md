@@ -94,6 +94,14 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 - iOS: right after a resume, before the first render, the reported position reads about 22 ms behind the pause point
   (CI: 213 then 191 ms). Harmless today; the remote-commands test waits for the position to move on (#210).
 - iOS damaged ALAC: damage after the first 8 packets is not caught at open (decision 0016).
+- iOS: a queue edit that changes the song after the one playing reschedules it (`AudioEngine.rescheduleCurrent`,
+  #215; 0 to 38 frames off on CI for FLAC). Known overruns, not fixed there: `flush()` runs before `schedule()`, and for
+  Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously, which can take longer than one render cycle,
+  so `play(at:)` gets a time already past; the cycle length is one observed delta between render starts (a `usleep`
+  that oversleeps measures k cycles); each such edit busy-waits the main thread for up to 150 ms; a segment that ends
+  during that wait can play a cycle of the wrong next song; no Vorbis edit case is measured. Direction: prepare the
+  new feed before stopping the node, aim `play(at:)` 50 to 100 ms ahead, and take the cycle from `ioBufferDuration` x
+  the rate.
 
 ## How the team worked this phase
 

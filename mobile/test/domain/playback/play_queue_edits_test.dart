@@ -589,6 +589,79 @@ void main() {
     });
   });
 
+  group('Clear Queue\'s stop is lifted when it no longer holds', () {
+    test('Clear, then Shuffle on: the played songs come after it again, so '
+        'the queue goes on', () {
+      final q = _list(4, 2, repeat: RepeatMode.all)..clearAfterCurrent();
+      expect(q.stopsAfterCurrent, isTrue);
+      q.setShuffle(ShuffleMode.songs);
+      expect(q.hasNext, isTrue);
+      expect(q.stopsAfterCurrent, isFalse);
+      expect(q.export().stopAfter, isNull);
+      expect(q.next(), QueueMove.moved);
+    });
+
+    test('Clear, then a played song moved after it: lifted', () {
+      final q = _list(3, 2)..clearAfterCurrent();
+      expect(q.moveSlot(0, 2), isTrue);
+      expect(q.current, 2);
+      expect(q.hasNext, isTrue);
+      expect(q.stopsAfterCurrent, isFalse);
+      expect(q.autoNext(), QueueMove.moved);
+    });
+
+    test('Clear, Shuffle on, then the engine goes on gaplessly under repeat '
+        'all: the song is not an end when it comes round again', () {
+      final q = _list(4, 1, shuffle: true, repeat: RepeatMode.all);
+      q.next();
+      final c = q.current!;
+      q.clearAfterCurrent();
+      q.setShuffle(ShuffleMode.off);
+      q.setShuffle(ShuffleMode.songs);
+      expect(q.hasNext, isTrue);
+      expect(q.commit(q.peekAuto()!), QueueMove.moved);
+      expect(q.export().stopAfter, isNull);
+      while (q.current != c) {
+        q.next();
+      }
+      expect(q.stopsAfterCurrent, isFalse);
+      expect(q.peekAuto(), isNotNull);
+    });
+
+    test('import of a state on another song than its stop drops it', () {
+      final q = _list(3, 2)..clearAfterCurrent();
+      final r = PlayQueue()..import(q.export().at(0));
+      expect(r.stopsAfterCurrent, isFalse);
+      expect(r.export().stopAfter, isNull);
+    });
+  });
+
+  group('an Add to Queue song playing keeps the Play Next song after it', () {
+    for (final on in [true, false]) {
+      test('Shuffle ${on ? 'on' : 'off'}', () {
+        final q = _list(3, 0, shuffle: !on);
+        q.insertAt(q.length, 1, last: true); // X = 3
+        while (q.current != 3) {
+          q.next();
+        }
+        q.insertAt(q.position + 1, 1); // P = 4
+        expect(_upNext(q).first, 4);
+        q.setShuffle(on ? ShuffleMode.songs : ShuffleMode.off);
+        expect(q.current, 3);
+        expect(_upNext(q).first, 4, reason: 'P still plays next');
+      });
+    }
+
+    test('a played Add to Queue song is not sent to the end to play again', () {
+      final q = _list(4, 0);
+      q.insertAt(1, 1, last: true); // X = 4, played next
+      q.next();
+      q.next(); // X played; playing entry 1
+      q.setShuffle(ShuffleMode.songs);
+      expect(_order(q).indexOf(4), lessThan(q.position));
+    });
+  });
+
   test('the engine\'s opener is current at a shuffled round\'s end, even '
       'one of several added songs before every list song', () {
     final q = _list(6, 0, shuffle: true, repeat: RepeatMode.all);

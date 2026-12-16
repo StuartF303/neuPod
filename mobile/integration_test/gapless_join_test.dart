@@ -304,6 +304,16 @@ void main() {
               (e) => e.index == 0 && e.isPlaying,
               reason: 'A playing',
             );
+            // A audibly under way (150 ms in), so the edit reschedules a song
+            // that has sounded, from the middle (#215's re-review): an edit
+            // made before the node renders anything only moves its start.
+            final heard = Stopwatch()..start();
+            while ((await audio.getState()).positionMs < 150) {
+              if (heard.elapsed > const Duration(seconds: 5)) {
+                fail('$name: A never got 150 ms in');
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
             final took = Stopwatch()..start();
             await edits(c, item(b, 'B'));
             took.stop();
@@ -398,39 +408,50 @@ void main() {
             '${idB == null ? '' : ', then B\'s first ${len - joinFrame + first}'}'
             ' must be in the capture exactly once (marks: $marks)',
       );
-      // A's audible start: its first mark, or a later mark of its own (the
-      // engine scheduled it again) when nothing was heard before that one
-      // (the node starts a moment after play; a reschedule then moves the
-      // start, with silence before it). Never a later mark with A's sound
-      // before it: that is A started again.
+      // A sounded before the edit, so it starts at its first mark and plays
+      // straight through from there: a restart of A, a stretch of it played
+      // twice or skipped, or a silence, moves its end off that mark.
+      final aStart = markA!;
       final aMarks = [
         for (final m in cap.info.marks)
           if (m.itemId == idA) m.frame,
       ];
-      bool silentBefore(int to) {
-        for (var f = markA!; f < to; f++) {
-          for (var c = 0; c < 2; c++) {
-            if (wav.scaled(f, c, 16).abs() > 1) return false;
-          }
-        }
-        return true;
-      }
-
-      final aStart = [
-        for (final m in aMarks)
-          if (m == markA || silentBefore(m)) m,
-      ].lastWhere((m) => m <= base! + _editSlack, orElse: () => markA!);
       // ignore: avoid_print
-      print('EDIT $name: A starts at $aStart (A marks $aMarks)');
+      print('EDIT $name: A marks $aMarks, cut backs ${cap.info.cutBacks}');
       expect(
         (base! - aStart).abs(),
         lessThanOrEqualTo(_editSlack),
         reason:
-            '$name: A must play straight through from its start ($aStart): '
+            '$name: A must play straight through from its mark ($aStart): '
             'its end is ${base - aStart} frames off (positive: some of A '
             'played twice, or a silence; negative: some of A skipped). '
             'Marks: $marks',
       );
+      // A's tail is in the capture once: nothing of A played again later
+      // (after B, or after it ended).
+      final tail = joinFrame - first;
+      var tails = 0;
+      for (var f = 0; f + tail <= wav.frames; f++) {
+        var same = true;
+        for (var i = 0; i < tail && same; i++) {
+          for (var c = 0; c < 2 && same; c++) {
+            same = (wav.scaled(f + i, c, 16) - ch[c][i]).abs() <= maxError;
+          }
+        }
+        if (same) tails++;
+      }
+      expect(tails, 1, reason: '$name: A\'s last $tail frames, $tails times');
+      // Android: the capture was cut back at a re-seek by what the sink had
+      // taken but the AudioTrack had not played: never more than its buffer
+      // (Media3's PCM buffer is at most 750 ms) and one input buffer.
+      final bound = (wav.sampleRate * 0.75).round() + 4096;
+      for (final cut in cap.info.cutBacks ?? const <int>[]) {
+        expect(
+          cut,
+          inInclusiveRange(0, bound),
+          reason: '$name: a cut back of $cut frames (bound $bound)',
+        );
+      }
       if (idB != null) {
         expect(markB, isNotNull, reason: '$name: no capture mark for B');
         expect(

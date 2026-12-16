@@ -370,7 +370,7 @@ void main() {
       await playing(5, 1);
       await c.clearAfterCurrent();
       await rig.settle();
-      expect(engine.calls.first, 'removeRange(2, 5)');
+      expect(engine.calls.take(2), ['setRepeatMode(off)', 'removeRange(2, 5)']);
       expect(engine.calls, isNot(contains(startsWith('setQueue'))));
       expect(engine.calls, isNot(contains(startsWith('skipTo'))));
       expect(_rows(c.upNext), ['t0', 't1*']);
@@ -387,7 +387,9 @@ void main() {
       engine.clockPosition = const Duration(seconds: 42);
       await c.clearAfterCurrent();
       await rig.settle();
-      expect(engine.calls.first, 'removeRange(11, 5000)');
+      expect(engine.calls.where((call) => call.startsWith('remove')), [
+        'removeRange(11, 5000)',
+      ]);
       expect(engine.calls, isNot(contains(startsWith('setQueue'))));
       expect(_files(engine), [for (var i = 0; i <= 10; i++) 't$i']);
       rig.expectInStep();
@@ -416,7 +418,10 @@ void main() {
       await playing(3, 2, settings: {'playback.repeat': 'all'});
       await c.clearAfterCurrent();
       await rig.settle();
-      expect(engine.calls, isNot(contains(startsWith('removeRange'))));
+      // Nothing to remove, but still asked (an empty range, guarded).
+      expect(engine.calls.where((call) => call.startsWith('remove')), [
+        'removeRange(3, 3)',
+      ]);
       expect(engine.state.repeatMode, RepeatMode.off);
       engine.endTrack();
       await rig.settle();
@@ -673,6 +678,79 @@ void main() {
       expect(engine.calls, isNot(contains('play')));
       expect(engine.calls, isNot(contains(startsWith('setQueue'))));
       expect(_rows(c.upNext), ['t0', 't1*', 'a0+', 't2', 'a1+']);
+    });
+  });
+
+  group('re-review of 7ee775b8', () {
+    test('Clear, Shuffle on, then two quick lock-screen Nexts: followed (no '
+        'loop), and the queue goes on', () async {
+      await playing(4, 2, settings: {'playback.repeat': 'all'});
+      await c.clearAfterCurrent();
+      await c.setShuffle(true);
+      await rig.settle();
+      expect(rig.queue.stopsAfterCurrent, isFalse);
+      expect(engine.state.repeatMode, RepeatMode.all, reason: 'given back');
+      engine
+        ..advanceUnseen()
+        ..advanceUnseen()
+        ..deliver();
+      await rig.settle().timeout(const Duration(seconds: 5));
+      expect(rig.queue.position, 2);
+      rig.expectInStep();
+      await c.next();
+      await rig.settle();
+      expect(c.hasQueue, isTrue, reason: 'Next is not the end of the queue');
+    });
+
+    test('Clear on the last song just after an unseen wrap: the stop is on '
+        'the song now playing', () async {
+      await playing(3, 2, settings: {'playback.repeat': 'all'});
+      engine.wrapUnseen();
+      await c.clearAfterCurrent();
+      await rig.settle();
+      expect(engine.calls, contains('refused'));
+      expect(engine.state.round, 1);
+      expect(rig.queue.position, 0);
+      expect(rig.queue.stopsAfterCurrent, isTrue);
+      expect(_rows(c.upNext), ['t0*']);
+      rig.expectInStep();
+    });
+
+    test('Clear gives the engine repeat off before the removal', () async {
+      await playing(4, 1, settings: {'playback.repeat': 'one'});
+      await c.clearAfterCurrent();
+      await rig.settle();
+      final off = engine.calls.indexOf('setRepeatMode(off)');
+      final removal = engine.calls.indexWhere(
+        (call) => call.startsWith('removeRange'),
+      );
+      expect(off, isNonNegative);
+      expect(off, lessThan(removal));
+    });
+
+    test('a Clear the engine refuses leaves repeat as it was', () async {
+      await playing(4, 1, settings: {'playback.repeat': 'all'});
+      engine.refuseEdits = true;
+      await expectLater(c.clearAfterCurrent(), throwsA(isA<QueueEditGaveUp>()));
+      await rig.settle();
+      expect(engine.state.repeatMode, RepeatMode.all);
+      expect(rig.queue.stopsAfterCurrent, isFalse);
+      expect(_rows(c.upNext), ['t0', 't1*', 't2', 't3']);
+    });
+
+    test('an edit the engine keeps refusing is given up with '
+        'QueueEditGaveUp, nothing changed', () async {
+      await playing(3, 0);
+      engine.refuseEdits = true;
+      await expectLater(
+        c.playNext([_item('a0')]),
+        throwsA(isA<QueueEditGaveUp>()),
+      );
+      expect(engine.calls.where((call) => call == 'refused'), hasLength(4));
+      expect(_rows(c.upNext), ['t0*', 't1', 't2']);
+      engine.refuseEdits = false;
+      await c.playNext([_item('a0')]);
+      expect(_rows(c.upNext), ['t0*', 'a0+', 't1', 't2'], reason: 'goes on');
     });
   });
 }

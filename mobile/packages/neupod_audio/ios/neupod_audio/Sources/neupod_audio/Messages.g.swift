@@ -778,6 +778,11 @@ struct PcmCapture: Hashable, CustomStringConvertible {
   /// iOS: a break in the output unit's sample time between two render
   /// cycles. Android: always empty (no such signal is read there).
   var dropouts: [Int64]
+  /// Android: how far the capture was cut back at each queue edit's
+  /// re-seek, in frames, in order: what the sink had taken but the
+  /// AudioTrack had not played (at most the AudioTrack's buffer). Null on
+  /// iOS, which has no such cut.
+  var cutBacks: [Int64]? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -790,6 +795,7 @@ struct PcmCapture: Hashable, CustomStringConvertible {
     let frameCount = pigeonVar_list[5] as! Int64
     let marks = pigeonVar_list[6] as! [PcmCaptureMark]
     let dropouts = pigeonVar_list[7] as! [Int64]
+    let cutBacks: [Int64]? = nilOrValue(pigeonVar_list[8])
 
     return PcmCapture(
       path: path,
@@ -799,7 +805,8 @@ struct PcmCapture: Hashable, CustomStringConvertible {
       isFloat: isFloat,
       frameCount: frameCount,
       marks: marks,
-      dropouts: dropouts
+      dropouts: dropouts,
+      cutBacks: cutBacks
     )
   }
   func toList() -> [Any?] {
@@ -812,13 +819,14 @@ struct PcmCapture: Hashable, CustomStringConvertible {
       frameCount,
       marks,
       dropouts,
+      cutBacks,
     ]
   }
   static func == (lhs: PcmCapture, rhs: PcmCapture) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.sampleRate, rhs.sampleRate) && MessagesPigeonInternal.deepEquals(lhs.channelCount, rhs.channelCount) && MessagesPigeonInternal.deepEquals(lhs.bitsPerSample, rhs.bitsPerSample) && MessagesPigeonInternal.deepEquals(lhs.isFloat, rhs.isFloat) && MessagesPigeonInternal.deepEquals(lhs.frameCount, rhs.frameCount) && MessagesPigeonInternal.deepEquals(lhs.marks, rhs.marks) && MessagesPigeonInternal.deepEquals(lhs.dropouts, rhs.dropouts)
+    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.sampleRate, rhs.sampleRate) && MessagesPigeonInternal.deepEquals(lhs.channelCount, rhs.channelCount) && MessagesPigeonInternal.deepEquals(lhs.bitsPerSample, rhs.bitsPerSample) && MessagesPigeonInternal.deepEquals(lhs.isFloat, rhs.isFloat) && MessagesPigeonInternal.deepEquals(lhs.frameCount, rhs.frameCount) && MessagesPigeonInternal.deepEquals(lhs.marks, rhs.marks) && MessagesPigeonInternal.deepEquals(lhs.dropouts, rhs.dropouts) && MessagesPigeonInternal.deepEquals(lhs.cutBacks, rhs.cutBacks)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -831,10 +839,11 @@ struct PcmCapture: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: frameCount, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: marks, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: dropouts, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cutBacks, hasher: &hasher)
   }
 
   public var description: String {
-    return "PcmCapture(path: \(String(describing: path)), sampleRate: \(String(describing: sampleRate)), channelCount: \(String(describing: channelCount)), bitsPerSample: \(String(describing: bitsPerSample)), isFloat: \(String(describing: isFloat)), frameCount: \(String(describing: frameCount)), marks: \(String(describing: marks)), dropouts: \(String(describing: dropouts)))"
+    return "PcmCapture(path: \(String(describing: path)), sampleRate: \(String(describing: sampleRate)), channelCount: \(String(describing: channelCount)), bitsPerSample: \(String(describing: bitsPerSample)), isFloat: \(String(describing: isFloat)), frameCount: \(String(describing: frameCount)), marks: \(String(describing: marks)), dropouts: \(String(describing: dropouts)), cutBacks: \(String(describing: cutBacks)))"
   }
 }
 

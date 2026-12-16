@@ -141,9 +141,13 @@ class EngineFakePlayer extends FakePlayer {
     if (ahead != null) state = ahead;
   }
 
+  /// Every guarded edit is refused (an engine that keeps moving on).
+  bool refuseEdits = false;
+
   @override
   bool guardHolds(QueueGuard? guard) =>
-      guard == null || (_ahead == null && super.guardHolds(guard));
+      guard == null ||
+      (!refuseEdits && _ahead == null && super.guardHolds(guard));
 
   @override
   Future<bool> refused() async {

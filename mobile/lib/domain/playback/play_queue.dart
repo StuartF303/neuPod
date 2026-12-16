@@ -348,7 +348,18 @@ final class PlayQueue {
 
   /// Clear Queue was used on the song playing, and nothing since: the queue
   /// ends when it does, whatever repeat says. Next ends it too.
-  bool get stopsAfterCurrent => _stopAfter != null && _stopAfter == current;
+  bool get stopsAfterCurrent =>
+      _stopAfter != null && _stopAfter == current && !hasNext;
+
+  /// Lifts a Clear Queue's end once it no longer holds: another song is
+  /// current, or songs follow the current one again (shuffle on brought
+  /// the played ones back, a song was moved after it). Called after every
+  /// change of the position or the order (#215's re-review).
+  void _syncStop() {
+    if (_stopAfter != null && (_stopAfter != current || hasNext)) {
+      _stopAfter = null;
+    }
+  }
 
   /// Some entry is the owner's ([isAdded]).
   bool get hasAdded => _added.isNotEmpty;
@@ -411,6 +422,11 @@ final class PlayQueue {
   /// the mode it already has changes nothing but forgets the next round's
   /// opener.
   void setShuffle(ShuffleMode mode) {
+    _setShuffle(mode);
+    _syncStop();
+  }
+
+  void _setShuffle(ShuffleMode mode) {
     final was = _shuffle != ShuffleMode.off;
     _shuffle = mode;
     _wrapFirst = null;
@@ -458,6 +474,7 @@ final class PlayQueue {
     if (stopsAfterCurrent) return QueueMove.end;
     if (hasNext) {
       _pos++;
+      _syncStop();
       return QueueMove.moved;
     }
     if (_count != 0 && _repeat == RepeatMode.all) return _wrap(_wrapFirst);
@@ -514,6 +531,12 @@ final class PlayQueue {
   /// the planned move when it matches, otherwise it is pulled in as the next
   /// one (a range queue re-bases its permutation on it).
   QueueMove commit(int entry) {
+    final mv = _commit(entry);
+    _syncStop();
+    return mv;
+  }
+
+  QueueMove _commit(int entry) {
     if (_count == 0 || entry < 0 || entry >= _count) return QueueMove.end;
     if (entryAt(_pos) == entry) return QueueMove.restart;
     if (hasAdded) return _commitAround(entry);
@@ -655,6 +678,7 @@ final class PlayQueue {
       }
     }
     _stopAfter = stop;
+    _syncStop();
     return true;
   }
 
@@ -710,6 +734,7 @@ final class PlayQueue {
       _pos++;
     }
     _wrapFirst = null;
+    _syncStop();
     return true;
   }
 
@@ -799,6 +824,7 @@ final class PlayQueue {
     }
     _pos -= before;
     if (_pos >= _count) _pos = _count - 1;
+    _syncStop();
   }
 
   /// Makes slot [slot] current (a restored queue's song), with no
@@ -807,6 +833,7 @@ final class PlayQueue {
     if (slot < 0 || slot >= _count) return false;
     _pos = slot;
     _wrapFirst = null;
+    _syncStop();
     return true;
   }
 
@@ -850,15 +877,27 @@ final class PlayQueue {
 
   /// The play order from the list's new order [list] and the added entries
   /// at their anchors: each anchor's entries in the order they had. Those
-  /// added with Add to Queue go after every list entry, last of all, in the
-  /// order they had.
-  void _merge(List<int> list, List<(int, int, int)> added) {
+  /// added with Add to Queue and still to come (after slot [playedTo] of
+  /// the old order) go after every list entry, last of all, in the order
+  /// they had; one playing or played keeps its anchor as any other (moved
+  /// to the end it would play again, or put a song added with Play Next
+  /// after it before it: #215's re-review).
+  void _merge(
+    List<int> list,
+    List<(int, int, int)> added, {
+    required int playedTo,
+  }) {
     final end = list.length - 1;
+    bool last(int e, int slot) => _added[e] == _last && slot > playedTo;
     added = [
       for (final (e, anchor, slot) in added)
-        (e, _added[e] == _last ? end : anchor, slot),
+        (e, last(e, slot) ? end : anchor, slot),
     ];
-    int key(int e) => _added[e] == _last ? 1 : 0;
+    final lastOnes = {
+      for (final (e, _, slot) in added)
+        if (last(e, slot)) e,
+    };
+    int key(int e) => lastOnes.contains(e) ? 1 : 0;
     added.sort((a, b) {
       var by = a.$2.compareTo(b.$2);
       if (by == 0) by = key(a.$1).compareTo(key(b.$1));
@@ -932,7 +971,7 @@ final class PlayQueue {
       for (final (e, anchor, slot) in added)
         (e, (ref2 + anchor - ref).clamp(-1, m - 1), slot),
     ];
-    _merge(next, kept);
+    _merge(next, kept, playedTo: _pos);
     _pos = _order.indexOf(cur);
     _wrapFirst = null;
   }
@@ -1034,6 +1073,7 @@ final class PlayQueue {
         _merge(
           first == null ? const [] : _shuffledFrom(first, _listEntries()),
           added,
+          playedTo: -1, // a new round: all of it is still to come
         );
         _pos = 0;
         _wrapFirst = null;
@@ -1046,6 +1086,7 @@ final class PlayQueue {
       _pos = 0;
       _wrapFirst = null;
     }
+    _syncStop();
     return QueueMove.wrapped;
   }
 

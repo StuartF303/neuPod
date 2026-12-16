@@ -888,6 +888,53 @@ void main() {
       expect(audio.calls.last, 'refused insert(1)');
     });
 
+    test('a refused edit keeps the next round handed over: the wrap '
+        'still takes it', () async {
+      await player.setQueue([_flac, _mp3, third], startIndex: 2);
+      await player.setNextRound([1, 2, 0]);
+      audio.initial = _event(
+        queueId: 'q1',
+        itemId: 'q1:2',
+        index: 2,
+        queueLength: 3,
+      );
+      audio.refuseNextEdit = true;
+      expect(
+        await player.insert(1, [_flac], guard: const QueueGuard(2, 0)),
+        isFalse,
+      );
+      audio.engineQueue = _engineQueue(
+        'q1',
+        [('q1:1', _mp3), ('q1:2', third), ('q1:0', _flac)],
+        index: 0,
+        round: 1,
+      );
+      audio.emit(
+        _event(
+          queueId: 'q1',
+          itemId: 'q1:1',
+          index: 0,
+          round: 1,
+          queueLength: 3,
+        ),
+      );
+      expect(player.state.queue, [_mp3, third, _flac]);
+    });
+
+    test('an empty range with a guard still asks the engine; without one '
+        'it does not', () async {
+      await player.setQueue([_flac, _mp3], startIndex: 1);
+      expect(await player.removeRange(2, 2), isTrue);
+      expect(audio.calls.skip(1), isEmpty);
+      expect(
+        await player.removeRange(2, 2, guard: const QueueGuard(1, 0)),
+        isTrue,
+      );
+      expect(audio.calls.skip(1), ['removeRange(2, 2)']);
+      expect(audio.guards.last, ('q1:1', 0));
+      expect(player.state.queue, [_flac, _mp3]);
+    });
+
     test('removeRange keeps the current entry in the mirror', () async {
       await player.setQueue([_flac, _mp3, third, _flac], startIndex: 2);
       await player.removeRange(0, 2);

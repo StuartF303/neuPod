@@ -76,6 +76,17 @@ typedef TrackSize = Future<int> Function(QueueItem item);
 /// ([ResumePlaces], files as [items], null for one not known).
 typedef TrackPlaces = Future<ResumePlaces> Function(List<QueueItem> items);
 
+/// A queue edit given up: the engine kept moving on by itself (four
+/// times in a row it was no longer where the edit was worked out), so
+/// nothing was changed. The screen may say so, or let the owner try again.
+final class QueueEditGaveUp implements Exception {
+  const QueueEditGaveUp();
+
+  @override
+  String toString() =>
+      'QueueEditGaveUp: the queue moved on while the edit was made';
+}
+
 /// See the library comment.
 final class QueueController {
   QueueController({
@@ -607,8 +618,14 @@ final class QueueController {
       final q = _session.queue;
       final pos = q.position;
       final length = q.length;
-      if (pos < length - 1 &&
-          !await player.removeRange(pos + 1, length, guard: _guard)) {
+      // Repeat off first: the song may end before the saves below are
+      // done, and the engine must not repeat or wrap it (#215's re-review).
+      // If the edit is refused, the sync after the command gives the saved
+      // mode back.
+      if (_engineModesSet) await _sendRepeat(RepeatMode.off);
+      // Guarded even with nothing after the song (an empty range): an
+      // engine that has just wrapped is not on the song the owner cleared.
+      if (!await player.removeRange(pos + 1, length, guard: _guard)) {
         return false;
       }
       _dropItems(q.clearAfterCurrent().toSet());
@@ -647,6 +664,9 @@ final class QueueController {
   /// is worked out again on the queue as it now is. [edit] changes the
   /// queue only once the player has taken its part, and answers false when
   /// the player refused it. Given up, and logged, after [_editAttempts].
+  ///
+  /// Throws [QueueEditGaveUp] when given up, so the caller (the screen that
+  /// asked) knows the edit was not made.
   Future<void> _guarded(Future<bool> Function() edit) async {
     for (var attempt = 0; attempt < _editAttempts; attempt++) {
       if (attempt > 0) await _follow();
@@ -654,6 +674,7 @@ final class QueueController {
       if (await edit()) return;
     }
     _log('a queue edit was given up: the engine kept moving on');
+    throw const QueueEditGaveUp();
   }
 
   static const _editAttempts = 4;
@@ -902,11 +923,18 @@ final class QueueController {
     if (index == q.position + 1) {
       _session.gaplessAdvanced(_order[index]);
     } else {
-      while (q.position > index) {
+      // Step by step, as the device would; a step that does not move (the
+      // queue says it ends there) stops it rather than looping for ever.
+      while (q.position > index && !q.isEmpty) {
+        final at = q.position;
         _session.previous(Duration.zero);
+        if (q.position == at) break;
       }
-      while (q.position < index) {
+      while (q.position < index && !q.isEmpty) {
+        final at = q.position;
+        if (q.stopsAfterCurrent) break;
         _session.next();
+        if (q.position == at) break;
       }
     }
   }

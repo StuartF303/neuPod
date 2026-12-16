@@ -156,8 +156,10 @@ final class UpNext {
 /// the engine, the gapless look-ahead and the resume record in step.
 ///
 /// Every action runs after the commands before it (Play, Next, a mode
-/// change), in order. An entry id or an index that is not in the queue (it
-/// changed meanwhile) changes nothing.
+/// change), in order. An entry id that is not in the queue (it changed
+/// meanwhile) changes nothing. An edit the engine kept refusing (it moved on
+/// by itself each time the edit was worked out) completes with an error,
+/// `QueueEditGaveUp` (`queue_controller.dart`), and changes nothing.
 abstract interface class QueueActions {
   /// The queue now, in play order.
   UpNext get upNext;

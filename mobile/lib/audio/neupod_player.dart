@@ -209,7 +209,9 @@ class NeupodPlayer implements Player {
   @override
   Future<bool> removeRange(int start, int end, {QueueGuard? guard}) async {
     RangeError.checkValidRange(start, end, _state.queue.length);
-    if (start == end) return true;
+    // An empty range with a guard still asks the engine: the caller wants to
+    // know it is where it was seen (Clear Queue on the last song).
+    if (start == end && guard == null) return true;
     final ok = await _edit(
       guard,
       (id, round) => _audio.removeRange(
@@ -220,6 +222,7 @@ class NeupodPlayer implements Player {
       ),
     );
     if (!ok) return false;
+    if (start == end) return true;
     _entryIds = removedRange(_entryIds, start, end);
     final rest = removedRange(_state.queue, start, end);
     _publish(
@@ -273,15 +276,24 @@ class NeupodPlayer implements Player {
       id = _entryIds[guard.index];
       round = guard.round;
     }
+    // Counted before it is sent, so that a read-back of the engine's queue
+    // overlapping the edit is taken again: one answered after the engine
+    // made the edit but before this returns would otherwise be applied, and
+    // the edit applied to the mirror a second time. A refused edit leaves an
+    // overlapping read-back to be taken again, nothing worse.
     _edits++;
-    _nextRound = null;
+    final handed = _nextRound;
     try {
       await send(id, round);
     } on PlatformException catch (e) {
       if (e.code != 'stale-queue') rethrow;
+      // The engine kept its next round (it refused the edit): so does the
+      // mirror.
       await _catchUp();
       return false;
     }
+    // Made: the engine dropped its next round with the edit.
+    if (identical(_nextRound, handed)) _nextRound = null;
     return true;
   }
 

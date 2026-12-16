@@ -782,6 +782,7 @@ class PcmCapture {
     required this.frameCount,
     required this.marks,
     required this.dropouts,
+    this.cutBacks,
   });
 
   /// The WAV file written.
@@ -813,6 +814,12 @@ class PcmCapture {
   /// cycles. Android: always empty (no such signal is read there).
   List<int> dropouts;
 
+  /// Android: how far the capture was cut back at each queue edit's
+  /// re-seek, in frames, in order: what the sink had taken but the
+  /// AudioTrack had not played (at most the AudioTrack's buffer). Null on
+  /// iOS, which has no such cut.
+  List<int>? cutBacks;
+
   List<Object?> _toList() {
     return <Object?>[
       path,
@@ -823,6 +830,7 @@ class PcmCapture {
       frameCount,
       marks,
       dropouts,
+      cutBacks,
     ];
   }
 
@@ -841,6 +849,7 @@ class PcmCapture {
       frameCount: result[5]! as int,
       marks: (result[6]! as List<Object?>).cast<PcmCaptureMark>(),
       dropouts: (result[7]! as List<Object?>).cast<int>(),
+      cutBacks: (result[8] as List<Object?>?)?.cast<int>(),
     );
   }
 
@@ -860,7 +869,8 @@ class PcmCapture {
         _deepEquals(isFloat, other.isFloat) &&
         _deepEquals(frameCount, other.frameCount) &&
         _deepEquals(marks, other.marks) &&
-        _deepEquals(dropouts, other.dropouts);
+        _deepEquals(dropouts, other.dropouts) &&
+        _deepEquals(cutBacks, other.cutBacks);
   }
 
   @override
@@ -869,7 +879,7 @@ class PcmCapture {
 
   @override
   String toString() {
-    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts)';
+    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts, cutBacks: $cutBacks)';
   }
 }
 

@@ -358,6 +358,12 @@ class PcmCapture {
   /// iOS: a break in the output unit's sample time between two render
   /// cycles. Android: always empty (no such signal is read there).
   List<int> dropouts;
+
+  /// Android: how far the capture was cut back at each queue edit's
+  /// re-seek, in frames, in order: what the sink had taken but the
+  /// AudioTrack had not played (at most the AudioTrack's buffer). Null on
+  /// iOS, which has no such cut.
+  List<int>? cutBacks;
 }
 
 /// What the system media session shows (the lock screen and the

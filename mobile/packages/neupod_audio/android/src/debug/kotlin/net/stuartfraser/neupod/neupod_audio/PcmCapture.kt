@@ -122,6 +122,9 @@ object PcmRecorder {
     /** Where renderer times fall in the file: (capture frame, renderer time µs), oldest first. */
     private val anchors = ArrayDeque<LongArray>()
 
+    /** How far the capture was cut back at each edit's re-seek, in frames ([PcmCapture.cutBacks]). */
+    private val cutBacks = mutableListOf<Long>()
+
     /** The entry of a queue edit's re-seek whose first buffer is still to come. */
     private var reseekEntry: String? = null
 
@@ -287,6 +290,7 @@ object PcmRecorder {
             running = false
             return
         }
+        cutBacks.add(frames - heardFrame)
         frames = heardFrame
         while (anchors.isNotEmpty() && anchors.last()[0] >= heardFrame) anchors.removeLast()
         while (starts.isNotEmpty() && starts.last() > heardFrame) starts.removeAt(starts.size - 1)
@@ -312,6 +316,7 @@ object PcmRecorder {
         boundary = Boundary.NONE
         starts.clear()
         entries.clear()
+        cutBacks.clear()
         inputTimes.clear()
         anchors.clear()
         lastInputPts = C.TIME_UNSET
@@ -338,6 +343,7 @@ object PcmRecorder {
             // The capture is taken before the AudioTrack, so an output underrun (the AudioTrack
             // starved) never takes frames out of it: there is no dropout to report here.
             dropouts = emptyList(),
+            cutBacks = cutBacks.toList(),
         )
     }
 
