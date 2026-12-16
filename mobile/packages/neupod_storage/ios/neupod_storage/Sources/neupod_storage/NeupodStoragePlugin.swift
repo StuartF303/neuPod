@@ -15,8 +15,11 @@ import UniformTypeIdentifiers
 ///   is held for the life of the process, so the scanner (`dart:io`, any isolate)
 ///   and the audio engine can open `file://` URLs under the root. **Only this
 ///   plugin starts or stops security-scoped access**; the audio plugin never does.
-/// - Nothing here writes, moves or deletes a file. The picker grants read-write
-///   to the tree; read-only is enforced by this API having no write call.
+/// - Nothing here writes, moves or deletes a file of a folder the app holds. The
+///   picker grants read-write to the tree; read-only is enforced by this API
+///   having no write call. A playlist file is picked and read in place, read
+///   only; an export is a copy in the app's temporary folder that the system's
+///   save dialog copies to the place the user chooses.
 ///
 /// Threading: all bookmark, access and walk state lives on `queue` (serial);
 /// replies go back on the main thread.
@@ -47,6 +50,12 @@ public class NeupodStoragePlugin: NSObject, FlutterPlugin, NeupodStorageApi, UID
   private var walks: [String: Walk] = [:]
   // Touched only on the main thread.
   private var pendingPick: ((Result<StorageRoot?, Error>) -> Void)?
+  private var pendingFile: ((Result<PickedFile?, Error>) -> Void)?
+  private var pendingFileMax = 0
+  private var filePicker: UIDocumentPickerViewController?
+  private var pendingExport: ((Result<Bool, Error>) -> Void)?
+  private var exportPicker: UIDocumentPickerViewController?
+  private var exportFolder: URL?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = NeupodStoragePlugin()
@@ -148,7 +157,7 @@ public class NeupodStoragePlugin: NSObject, FlutterPlugin, NeupodStorageApi, UID
   // MARK: NeupodStorageApi
 
   func pickFolder(completion: @escaping (Result<StorageRoot?, Error>) -> Void) {
-    if pendingPick != nil {
+    if dialogOpen {
       completion(.failure(PigeonError(code: "busy", message: "the folder picker is already open", details: nil)))
       return
     }
@@ -164,6 +173,14 @@ public class NeupodStoragePlugin: NSObject, FlutterPlugin, NeupodStorageApi, UID
   }
 
   public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    if controller === filePicker {
+      filePicked(urls.first)
+      return
+    }
+    if controller === exportPicker {
+      exportDone(saved: true)
+      return
+    }
     guard let completion = pendingPick else { return }
     pendingPick = nil
     guard let url = urls.first else {
@@ -175,6 +192,14 @@ public class NeupodStoragePlugin: NSObject, FlutterPlugin, NeupodStorageApi, UID
   }
 
   public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    if controller === filePicker {
+      filePicked(nil)
+      return
+    }
+    if controller === exportPicker {
+      exportDone(saved: false)
+      return
+    }
     pendingPick?(.success(nil))
     pendingPick = nil
   }
@@ -368,6 +393,161 @@ public class NeupodStoragePlugin: NSObject, FlutterPlugin, NeupodStorageApi, UID
     #else
       throw PigeonError(code: "unsupported", message: "debugAddRoot is for debug builds", details: nil)
     #endif
+  }
+
+  // MARK: Playlist files
+
+  /// Whether one of this plugin's pickers is open (a second would lose the first's answer). Main thread.
+  private var dialogOpen: Bool { pendingPick != nil || pendingFile != nil || pendingExport != nil }
+
+  /// The most of a playlist file read at once (the app asks for 256 KiB, as the device reads).
+  private static let maxReadBytes: Int64 = 1024 * 1024
+
+  func pickFile(maxBytes: Int64, completion: @escaping (Result<PickedFile?, Error>) -> Void) {
+    if dialogOpen {
+      completion(.failure(PigeonError(code: "busy", message: "a picker is already open", details: nil)))
+      return
+    }
+    guard let presenter = topViewController() else {
+      completion(.failure(PigeonError(code: "no-activity", message: "no view controller to present from", details: nil)))
+      return
+    }
+    var types: [UTType] = [.m3uPlaylist]
+    for ext in ["m3u8", "m3u"] {
+      if let t = UTType(filenameExtension: ext), !types.contains(t) { types.append(t) }
+    }
+    // Opened in place (not copied): its security-scoped access is held only for the read, and no
+    // bookmark is kept. The caller checks the name.
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+    picker.allowsMultipleSelection = false
+    picker.delegate = self
+    pendingFile = completion
+    pendingFileMax = Int(min(max(0, maxBytes), Self.maxReadBytes))
+    filePicker = picker
+    presenter.present(picker, animated: true)
+  }
+
+  private func filePicked(_ url: URL?) {
+    guard let completion = pendingFile else { return }
+    let limit = pendingFileMax
+    pendingFile = nil
+    filePicker = nil
+    guard let url else {
+      completion(.success(nil))
+      return
+    }
+    statusQueue.async {
+      let result = Result<PickedFile?, Error> { try self.readPicked(url, maxBytes: limit) }
+      DispatchQueue.main.async { completion(result) }
+    }
+  }
+
+  func debugReadFile(uri: String, maxBytes: Int64, completion: @escaping (Result<PickedFile, Error>) -> Void) {
+    #if DEBUG
+      guard let url = URL(string: uri), url.isFileURL else {
+        completion(.failure(PigeonError(code: "open-failed", message: "not a file URL", details: nil)))
+        return
+      }
+      let limit = Int(min(max(0, maxBytes), Self.maxReadBytes))
+      statusQueue.async {
+        let result = Result<PickedFile, Error> { try self.readPicked(url, maxBytes: limit) }
+        DispatchQueue.main.async { completion(result) }
+      }
+    #else
+      completion(.failure(PigeonError(code: "unsupported", message: "debugReadFile is for debug builds", details: nil)))
+    #endif
+  }
+
+  /// Reads at most [maxBytes] of [url] (one byte more, to know whether there is more), in a
+  /// coordinated read as Apple asks for a picked document, and finds the root it is in.
+  private func readPicked(_ url: URL, maxBytes: Int) throws -> PickedFile {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    var data: Data?
+    var readError: Error?
+    var coordError: NSError?
+    NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [.withoutChanges], error: &coordError) {
+      real in
+      do {
+        let handle = try FileHandle(forReadingFrom: real)
+        defer { try? handle.close() }
+        data = try handle.read(upToCount: maxBytes + 1) ?? Data()
+      } catch {
+        readError = error
+      }
+    }
+    if let error = coordError ?? readError as NSError? {
+      throw PigeonError(code: "open-failed", message: error.localizedDescription, details: nil)
+    }
+    let all = data ?? Data()
+    let cut = all.count > maxBytes
+    let found = queue.sync { self.locate(url) }
+    return PickedFile(
+      name: url.lastPathComponent, bytes: FlutterStandardTypedData(bytes: cut ? all.prefix(maxBytes) : all), cut: cut,
+      rootId: found?.0, relPath: found?.1)
+  }
+
+  /// The root (Documents or a held folder) that [url] is in, the deepest one, and its path there. On `queue`.
+  private func locate(_ url: URL) -> (String, String)? {
+    func canonical(_ u: URL) -> String { u.standardizedFileURL.resolvingSymlinksInPath().path }
+    let file = canonical(url)
+    var best: (String, String, Int)?
+    let roots = [(Self.documentsId, documentsURL)] + stored.compactMap { s in held[s.id].map { (s.id, $0.url) } }
+    for (id, root) in roots {
+      let r = canonical(root)
+      let prefix = r.hasSuffix("/") ? r : r + "/"
+      guard file.hasPrefix(prefix), file.count > prefix.count else { continue }
+      if best == nil || prefix.count > best!.2 { best = (id, String(file.dropFirst(prefix.count)), prefix.count) }
+    }
+    return best.map { ($0.0, $0.1) }
+  }
+
+  func exportFile(name: String, bytes: FlutterStandardTypedData, completion: @escaping (Result<Bool, Error>) -> Void) {
+    if dialogOpen {
+      completion(.failure(PigeonError(code: "busy", message: "a picker is already open", details: nil)))
+      return
+    }
+    guard let presenter = topViewController() else {
+      completion(.failure(PigeonError(code: "no-activity", message: "no view controller to present from", details: nil)))
+      return
+    }
+    let safe = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+    // A copy in a folder of its own in the app's temporary folder, which the save dialog copies to the
+    // place the user chooses; the folder is removed once the dialog is done.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "neupod-export-\(UUID().uuidString)", isDirectory: true)
+    let file = folder.appendingPathComponent(safe.isEmpty ? "Playlist.m3u8" : safe)
+    do {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try bytes.data.write(to: file, options: .atomic)
+    } catch {
+      removeExportCopy(folder)
+      completion(.failure(PigeonError(code: "write-failed", message: error.localizedDescription, details: nil)))
+      return
+    }
+    let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+    picker.delegate = self
+    pendingExport = completion
+    exportPicker = picker
+    exportFolder = folder
+    presenter.present(picker, animated: true)
+  }
+
+  private func exportDone(saved: Bool) {
+    let completion = pendingExport
+    pendingExport = nil
+    exportPicker = nil
+    if let folder = exportFolder { removeExportCopy(folder) }
+    exportFolder = nil
+    completion?(.success(saved))
+  }
+
+  /// Removes the export's own copy in the app's temporary folder; never anything else.
+  private func removeExportCopy(_ folder: URL) {
+    guard folder.path.hasPrefix(FileManager.default.temporaryDirectory.path),
+      folder.lastPathComponent.hasPrefix("neupod-export-")
+    else { return }
+    try? FileManager.default.removeItem(at: folder)
   }
 
   // MARK: Helpers
