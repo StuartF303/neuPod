@@ -6,6 +6,9 @@
 // activates; a choice that worked flashes the row with a tick; move mode
 // moves the picked row with the wheel and Select drops it.
 
+import 'dart:async';
+
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/domain/wheel/feedback_ports.dart';
@@ -307,6 +310,45 @@ void main() {
     expect(rig.bus.holdMs[WheelButton.centre], 500);
   });
 
+  testWidgets('a held Select dismisses a panel, as a press does', (
+    tester,
+  ) async {
+    final log = _Log();
+    final rig = await _pump(tester, log);
+    await _step(tester, rig, 1); // B: the centre holds here
+    unawaited(
+      rig.container
+          .read(shellProvider.notifier)
+          .showPanel(title: "Can't add", message: 'x'),
+    );
+    await tester.pump();
+    await _hold(tester, rig);
+    expect(rig.container.read(shellProvider).panel, isNull);
+    expect(_menuOpen(), isFalse, reason: 'the hold went to the panel');
+  });
+
+  testWidgets('the screen reader has More options on a row with a menu only', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final log = _Log();
+    await _pump(tester, log);
+    final id = CustomSemanticsAction.getIdentifier(
+      const CustomSemanticsAction(label: rowMenuActionLabel),
+    );
+    List<int> actionsOf(String title) =>
+        tester
+            .getSemantics(
+              find.byWidgetPredicate((w) => w is NeupodRow && w.title == title),
+            )
+            .getSemanticsData()
+            .customSemanticsActionIds ??
+        const [];
+    expect(actionsOf('B'), contains(id));
+    expect(actionsOf('A'), isNot(contains(id)));
+    handle.dispose();
+  });
+
   group('move mode', () {
     List<String> shown(WidgetTester tester) {
       final rows = tester
@@ -336,7 +378,13 @@ void main() {
       final before = rig.haptics.played.length;
       await _step(tester, rig, 2);
       expect(shown(tester), ['A', 'C', 'D', 'B', 'E']);
-      expect(_row(tester, 'B').selection, RowSelection.selected);
+      // The picked row is drawn lifted: the flash's bar, no tick.
+      expect(_row(tester, 'B').selection, RowSelection.lifted);
+      expect(
+        tester.widget<SelectionBar>(find.byType(SelectionBar)).flash,
+        isTrue,
+      );
+      expect(rig.bus.semantics.value.label, 'Moving');
       // E is not movable: B stops above it, with the end haptic once.
       await _step(tester, rig, 1);
       await _step(tester, rig, 1);
@@ -350,6 +398,76 @@ void main() {
       await _press(tester, rig, WheelButton.centre);
       expect(log.calls, ['move(1, 0)']);
       expect(controller.moving, isFalse);
+      // This owner ignores the move: its own order comes back, with the bar
+      // on the row, and move mode can start again.
+      await tester.pump();
+      expect(shown(tester), ['A', 'B', 'C', 'D', 'E']);
+      expect(_row(tester, 'B').selection, RowSelection.selected);
+      controller.startMove(1);
+      await tester.pump();
+      expect(controller.moving, isTrue);
+    });
+
+    testWidgets('an owner that applies the move keeps the new order', (
+      tester,
+    ) async {
+      final controller = NeupodListController();
+      final rig = await pumpShell(
+        tester,
+        home: (_) => _Reorderable(controller: controller),
+      );
+      controller.startMove(0); // A
+      await tester.pump();
+      await _step(tester, rig, 2);
+      await _press(tester, rig, WheelButton.centre);
+      // Until the owner answers, the new order shows.
+      expect(shown(tester), ['B', 'C', 'A', 'D']);
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      expect(shown(tester), ['B', 'C', 'A', 'D']);
+      expect(_row(tester, 'A').selection, RowSelection.selected);
+      controller.startMove(2);
+      await tester.pump();
+      expect(controller.moving, isTrue);
+    });
+
+    testWidgets('an owner whose move fails gets its order back', (
+      tester,
+    ) async {
+      final controller = NeupodListController();
+      final rig = await pumpShell(
+        tester,
+        home: (_) => _Reorderable(controller: controller, fail: true),
+      );
+      controller.startMove(0);
+      await tester.pump();
+      await _step(tester, rig, 1);
+      await _press(tester, rig, WheelButton.centre);
+      expect(shown(tester), ['B', 'A', 'C', 'D']);
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      expect(shown(tester), ['A', 'B', 'C', 'D']);
+      expect(_row(tester, 'A').selection, RowSelection.selected);
+    });
+
+    testWidgets('a screen pushed mid-move puts the row back and moves '
+        'nothing', (tester) async {
+      final log = _Log();
+      final controller = NeupodListController();
+      final rig = await _pump(tester, log, controller: controller);
+      controller.startMove(1);
+      await tester.pump();
+      await _step(tester, rig, 2);
+      rig.container
+          .read(shellProvider.notifier)
+          .push(ShellPage(name: 'x', builder: (_) => const StandInScreen('X')));
+      await settle(tester);
+      rig.container.read(shellProvider.notifier).pop();
+      await settle(tester);
+      expect(controller.moving, isFalse);
+      expect(shown(tester), ['A', 'B', 'C', 'D', 'E']);
+      expect(log.calls, isEmpty);
+      expect(_row(tester, 'B').selection, RowSelection.selected);
     });
 
     testWidgets('Menu puts the row back and moves nothing', (tester) async {
@@ -425,4 +543,43 @@ void main() {
       expect(log.calls, ['move(0, 2)']);
     });
   });
+}
+
+/// An owner that applies a move to its rows (or fails to).
+class _Reorderable extends StatefulWidget {
+  const _Reorderable({required this.controller, this.fail = false});
+
+  final NeupodListController controller;
+  final bool fail;
+
+  @override
+  State<_Reorderable> createState() => _ReorderableState();
+}
+
+class _ReorderableState extends State<_Reorderable> {
+  List<String> rows = ['A', 'B', 'C', 'D'];
+
+  Future<void> _move(int from, int to) async {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    if (widget.fail) throw StateError('stale entry');
+    setState(() {
+      final next = [...rows];
+      next.insert(to, next.removeAt(from));
+      rows = next;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ShellFrame(
+    title: 'Up Next',
+    body: NeupodList(
+      indexed: false,
+      controller: widget.controller,
+      onMove: _move,
+      items: [
+        for (final r in rows)
+          NeupodListItem.row(height: 56, title: r, id: r, movable: true),
+      ],
+    ),
+  );
 }

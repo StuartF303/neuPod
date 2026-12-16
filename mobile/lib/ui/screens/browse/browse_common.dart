@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/icloud_download_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
+import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/library_view/reason_words.dart';
 import 'package:neupod/domain/playback/queue_actions.dart';
@@ -267,6 +268,11 @@ Future<void> download(WidgetRef ref, Song song) async {
 /// loaded when chosen) to the queue actions; the row flashes with a tick
 /// when they are in. `Add to On-The-Go` is greyed until On-The-Go is built
 /// (phase 6), as the firmware dims it where there are no playlists.
+///
+/// With nothing loaded, both start the songs playing and open Now Playing,
+/// as if Select had been pressed (owner decision 22; [playFrom]). A row
+/// none of whose songs can play opens no menu ([RowMenuSpec.available]),
+/// as a song that cannot play has none.
 RowMenuSpec queueRowMenu(
   WidgetRef ref, {
   required String title,
@@ -276,12 +282,16 @@ RowMenuSpec queueRowMenu(
     Future<void> Function(QueueActions actions, List<Song> songs) action,
   ) async {
     try {
+      final idle = ref.read(playerProvider).state.current == null;
       final library = await ref.read(libraryViewProvider.future);
       final list = await songs(library);
       // Unplayable songs are left out by the queue (owner decision 19); a
       // row with none to add confirms nothing.
       if (!list.any((s) => s.playable)) return false;
       await action(ref.read(queueActionsProvider), list);
+      if (idle) {
+        ref.read(shellProvider.notifier).open(ShellDestination.nowPlaying);
+      }
       return true;
     } on Object catch (e) {
       debugPrint('neupod: queue action failed: $e');
@@ -299,6 +309,14 @@ RowMenuSpec queueRowMenu(
 
   return RowMenuSpec(
     title: title,
+    available: () async {
+      try {
+        final library = await ref.read(libraryViewProvider.future);
+        return (await songs(library)).any((s) => s.playable);
+      } on Object {
+        return true; // the choice says what went wrong
+      }
+    },
     entries: [
       RowMenuEntry('Play Next', onSelect: () => run((a, s) => a.playNext(s))),
       RowMenuEntry(

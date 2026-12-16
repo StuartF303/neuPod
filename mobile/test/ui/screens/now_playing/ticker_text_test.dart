@@ -9,9 +9,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/ui/components/list_row.dart';
-import 'package:neupod/ui/components/neupod_screen.dart';
 import 'package:neupod/ui/screens/now_playing/now_playing_view.dart';
-import 'package:neupod/ui/screens/now_playing/ticker_text.dart';
+import 'package:neupod/ui/components/ticker_text.dart';
 import 'package:neupod/ui/style/text_tier.dart';
 
 import '../screens_test_support.dart';
@@ -178,27 +177,73 @@ void main() {
     expect(_offset(tester), lessThan(0));
   });
 
-  testWidgets('a long name in a list row keeps its ellipsis', (tester) async {
+  Future<void> pumpRows(WidgetTester tester, {bool reduce = false}) async {
     addTearDown(() => debugDisableShadows = true);
     await pumpScreenCanvas(
       tester,
       designedStyles.values.first,
       TextTier.standard,
-      const Align(
-        alignment: Alignment.topLeft,
-        child: NeupodRow(
-          title: _long,
-          subtitle: _long,
-          selection: RowSelection.selected,
+      MediaQuery(
+        data: MediaQueryData(disableAnimations: reduce),
+        child: const Align(
+          alignment: Alignment.topLeft,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NeupodRow(
+                title: _long,
+                subtitle: _long,
+                selection: RowSelection.selected,
+              ),
+              NeupodRow(title: 'Other $_long', subtitle: 'Second $_long'),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  testWidgets("the focused row's two lines are tickers; the other rows keep "
+      'their ellipsis', (tester) async {
+    await pumpRows(tester);
+    expect(
+      find.byWidgetPredicate((w) => w is TickerText && w.text == _long),
+      findsNWidgets(2),
+    );
+    for (final t in ['Other $_long', 'Second $_long']) {
+      final text = tester.widget<Text>(find.text(t));
+      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.maxLines, 1);
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(_offset(tester), lessThan(0), reason: 'the focused row scrolls');
+  });
+
+  testWidgets('under Reduce Motion the focused row keeps its ellipsis too', (
+    tester,
+  ) async {
+    await pumpRows(tester, reduce: true);
     await tester.pump(const Duration(seconds: 3));
-    expect(find.byType(TickerText), findsNothing);
+    expect(_offset(tester), 0);
+    expect(find.text(_long), findsNWidgets(2));
     for (final t in tester.widgetList<Text>(find.text(_long))) {
       expect(t.overflow, TextOverflow.ellipsis);
-      expect(t.maxLines, 1);
     }
-    expect(find.byType(NeupodText), findsNWidgets(2));
+  });
+
+  testWidgets('new text of the same width during the pause waits the whole '
+      'pause again', (tester) async {
+    await _pumpTicker(tester, _twenty);
+    await tester.pump(); // the loop starts
+    await tester.pump(const Duration(milliseconds: 800));
+    // Same width in the test font (every glyph is as wide).
+    await _pumpTicker(tester, 'Harbour Lights Again'.toUpperCase());
+    await tester.pump(); // the new text's clock
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(_offset(tester), 0, reason: 'a full second from the new text');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_offset(tester), lessThan(0));
   });
 }

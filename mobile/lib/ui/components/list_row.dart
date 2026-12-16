@@ -8,17 +8,21 @@
 /// text tier: 56 / 66 / 77 px for one line and 75 / 99 / 129 for two.
 library;
 
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/widgets.dart';
 import 'package:neupod/ui/components/neupod_screen.dart';
+import 'package:neupod/ui/components/row_menu.dart' show rowMenuActionLabel;
+import 'package:neupod/ui/components/ticker_text.dart';
 import 'package:neupod/ui/style/icons/neupod_glyphs.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 import 'package:neupod/ui/style/neupod_type.dart';
 import 'package:neupod/ui/style/skins.dart';
 
-/// The bar under a row: none, the selection bar, or the bar confirming an
+/// The bar under a row: none, the selection bar, the bar confirming an
 /// action with a tick ("Added to On-The-Go"; UI styles Open question 3 asks
-/// whether Classic flashes pale, as drawn, or blinks).
-enum RowSelection { none, selected, flash }
+/// whether Classic flashes pale, as drawn, or blinks), or a row picked up in
+/// move mode: the flash's bar without the tick, for as long as it moves.
+enum RowSelection { none, selected, flash, lifted }
 
 class NeupodRow extends StatelessWidget {
   const NeupodRow({
@@ -40,6 +44,7 @@ class NeupodRow extends StatelessWidget {
     this.position,
     this.paintsBar = true,
     this.onTap,
+    this.moreOptions,
   });
 
   final String title;
@@ -102,6 +107,10 @@ class NeupodRow extends StatelessWidget {
   final bool paintsBar;
   final VoidCallback? onTap;
 
+  /// Opens the row's menu, the one a held Select opens (owner decision
+  /// 22): the screen reader's `More options` action on the row.
+  final VoidCallback? moreOptions;
+
   bool get twoLine => subtitle != null;
   bool get greyed => disabledReason != null;
 
@@ -128,12 +137,13 @@ class NeupodRow extends StatelessWidget {
     final height = twoLine ? tier.row2Height : tier.rowHeight;
     final onBar = selection != RowSelection.none;
     final flash = selection == RowSelection.flash && !greyed;
+    final lifted = selection == RowSelection.lifted;
 
     final Color ink;
     final Color ink2;
     final Color numberInk;
     final Color chevronInk;
-    if (flash) {
+    if (flash || lifted) {
       ink = ink2 = numberInk = chevronInk = sel.flashText;
     } else if (greyed && !onBar) {
       ink = ink2 = numberInk = chevronInk = list.disabled;
@@ -145,7 +155,9 @@ class NeupodRow extends StatelessWidget {
       numberInk = list.number;
       chevronInk = list.chevron;
     }
-    final shadows = onBar && !flash ? sel.textShadows : const <Shadow>[];
+    final shadows = onBar && !flash && !lifted
+        ? sel.textShadows
+        : const <Shadow>[];
     TextStyle withShadow(TextStyle s) =>
         shadows.isEmpty ? s : s.copyWith(shadows: shadows);
 
@@ -156,16 +168,21 @@ class NeupodRow extends StatelessWidget {
     final secondLine = reasonBelow
         ? (disabledReason!.isEmpty ? subtitle : '$disabledReason · $subtitle')
         : subtitle;
+    // The focused row's text scrolls as the device's ticker when it does
+    // not fit (`style_row` in app/ui/ui_list.c, docs/ui.md "Text that does
+    // not fit"); the other rows end in an ellipsis.
+    Widget line(String s, TextStyle style) =>
+        onBar ? TickerText(s, style) : NeupodText(s, style);
     final text = twoLine
         ? Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              NeupodText(title, withShadow(type.body(ink))),
-              NeupodText(secondLine!, withShadow(type.small(ink2))),
+              line(title, withShadow(type.body(ink))),
+              line(secondLine!, withShadow(type.small(ink2))),
             ],
           )
-        : NeupodText(title, withShadow(type.body(ink)));
+        : line(title, withShadow(type.body(ink)));
 
     final children = <Widget>[
       if (number != null) ...[
@@ -266,7 +283,7 @@ class NeupodRow extends StatelessWidget {
     final radius = twoLine ? sel.radiusTwoLine : sel.radiusOneLine;
     if (onBar && paintsBar) {
       row = SkinBox(
-        skin: (flash ? sel.flash : sel.bar).copyWith(radius: radius),
+        skin: (flash || lifted ? sel.flash : sel.bar).copyWith(radius: radius),
         child: row,
       );
     } else if (pressed) {
@@ -287,6 +304,12 @@ class NeupodRow extends StatelessWidget {
         button: !greyed || action != null,
         hint: greyed ? action : null,
         onTap: greyed && action == null ? null : onTap,
+        customSemanticsActions: moreOptions == null
+            ? null
+            : {
+                const CustomSemanticsAction(label: rowMenuActionLabel):
+                    moreOptions!,
+              },
         child: ExcludeSemantics(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,

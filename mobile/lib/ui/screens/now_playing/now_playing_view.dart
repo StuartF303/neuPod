@@ -17,7 +17,7 @@ import 'package:neupod/ui/components/status_bar.dart';
 import 'package:neupod/ui/screens/common/scroll_window.dart';
 import 'package:neupod/ui/screens/now_playing/now_playing_format.dart';
 import 'package:neupod/ui/screens/now_playing/now_playing_options.dart';
-import 'package:neupod/ui/screens/now_playing/ticker_text.dart';
+import 'package:neupod/ui/components/ticker_text.dart';
 import 'package:neupod/ui/style/icons/neupod_glyphs.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 import 'package:neupod/ui/style/neupod_type.dart';
@@ -441,7 +441,8 @@ class NowPlayingView extends StatelessWidget {
             editing: ratingEditing,
             onTap: () => onPage2Tap?.call(Page2Row.rating),
           ),
-          Page2Row.shuffle => row(r, value: onOff(data.shuffle)),
+          // The firmware's words: `Songs` or `Off` (`p2_get`).
+          Page2Row.shuffle => row(r, value: data.shuffle ? 'Songs' : 'Off'),
           Page2Row.repeat => row(
             r,
             value: switch (data.repeat) {

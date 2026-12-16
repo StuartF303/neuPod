@@ -26,9 +26,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
+import 'package:neupod/domain/wheel/firmware_constants.dart';
 import 'package:neupod/domain/wheel/wheel_events.dart';
 import 'package:neupod/ui/components/art_frame.dart';
 import 'package:neupod/ui/components/neupod_screen.dart';
+import 'package:neupod/ui/components/row_menu.dart';
 import 'package:neupod/ui/device/device_feedback.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
 import 'package:neupod/ui/screens/browse/browse_common.dart';
@@ -101,6 +103,11 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
   bool _dragging = false;
   bool _atEnd = false;
 
+  /// The centred album's row menu (owner decision 22: a held Select on any
+  /// row), and whether the centre's hold time is ours on the bus.
+  late final RowMenuDriver _menu = RowMenuDriver(changed: _menuChanged);
+  bool _holdSet = false;
+
   @override
   void initState() {
     super.initState();
@@ -115,6 +122,7 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
     if (mounted) {
       setState(() => _albums = albums);
       _describe();
+      _syncHold();
     }
   }
 
@@ -124,18 +132,80 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
     final handle = ScreenScope.maybeOf(context);
     if (handle != _handle) {
       _handle?.isTop.removeListener(_describe);
+      _handle?.isTop.removeListener(_onTopChanged);
       if (_handle?.wheel == _onWheel) _handle?.wheel = null;
       _handle = handle;
       handle?.wheel = _onWheel;
       handle?.isTop.addListener(_describe);
+      handle?.isTop.addListener(_onTopChanged);
     }
+    _syncHold();
   }
 
   @override
   void dispose() {
     _handle?.isTop.removeListener(_describe);
+    _handle?.isTop.removeListener(_onTopChanged);
     if (_handle?.wheel == _onWheel) _handle?.wheel = null;
+    _dropHold();
     super.dispose();
+  }
+
+  bool get _isTop => _handle?.isTop.value ?? true;
+
+  void _onTopChanged() {
+    if (!_isTop) _menu.close();
+    _syncHold();
+  }
+
+  /// Select holds for `UI_SELHOLD_MS` while Cover Flow is on top with an
+  /// album centred and no menu open; only the centre's entry is touched.
+  void _syncHold() {
+    final albums = _albums;
+    final want =
+        mounted &&
+        _isTop &&
+        !_menu.isOpen &&
+        albums != null &&
+        albums.isNotEmpty;
+    if (want) {
+      _bus.holdMs[WheelButton.centre] = uiSelHoldMs;
+      _holdSet = true;
+    } else {
+      _dropHold();
+    }
+  }
+
+  void _dropHold() {
+    if (!_holdSet) return;
+    _holdSet = false;
+    if (_bus.holdMs[WheelButton.centre] == uiSelHoldMs) {
+      _bus.holdMs.remove(WheelButton.centre);
+    }
+  }
+
+  void _menuChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _syncHold();
+    if (_menu.isOpen) {
+      final d = _menu.describe();
+      _bus.semantics.value = WheelSemantics(
+        label: d.label,
+        value: d.value,
+        increasedValue: d.increased,
+        decreasedValue: d.decreased,
+        playing: ref.read(playerStateProvider).value?.playWhenReady ?? false,
+      );
+    } else {
+      _describe();
+    }
+  }
+
+  void _openMenu() {
+    final albums = _albums;
+    if (albums == null || albums.isEmpty || _menu.isOpen) return;
+    unawaited(_menu.open(albumRowMenu(ref, albums[_index])));
   }
 
   int get _index => _pos.round();
@@ -146,6 +216,7 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
     final albums = _albums;
     if (!mounted || albums == null || albums.isEmpty) return;
     if (_handle != null && !_handle!.isTop.value) return;
+    if (_menu.isOpen) return;
     final i = _index;
     // After the frame: the shell's route change may be mid-build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -160,12 +231,24 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
   }
 
   bool _onWheel(WheelEvent e) {
+    if (_menu.isOpen) {
+      final feedback = ref.read(deviceFeedbackProvider);
+      return _menu.onWheel(
+        e,
+        detent: feedback.detent,
+        endReached: feedback.endReached,
+        chosen: (_) {},
+      );
+    }
     switch (e) {
       case WheelStep(:final steps):
         _step(steps);
         return true;
       case WheelPress(button: WheelButton.centre):
         _open();
+        return true;
+      case WheelHoldStart(button: WheelButton.centre):
+        _openMenu();
         return true;
       case _:
         return false;
@@ -234,7 +317,25 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
       title: 'Cover Flow',
       palette: palette,
       backdrop: BackdropLayout.album,
-      body: Builder(builder: (context) => _flow(context, albums, current)),
+      body: Builder(
+        builder: (context) => Stack(
+          children: [
+            Positioned.fill(child: _flow(context, albums, current)),
+            if (_menu.isOpen)
+              Positioned.fill(
+                child: RowMenu(
+                  spec: _menu.spec!,
+                  selected: _menu.selected,
+                  onTap: (i) {
+                    _menu.select(i);
+                    unawaited(_menu.choose(i));
+                  },
+                  onCancel: _menu.close,
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 

@@ -29,14 +29,19 @@
 ///   wheel moves its bar, Select chooses, Menu cancels; Play/Pause,
 ///   Previous and Next still reach the player. A choice that worked flashes
 ///   the row with a tick for [rowFlashHold].
+///   The screen reader reaches the same menu through the row's `More
+///   options` action.
 /// - **Move mode** ([NeupodListController.startMove], or a `Move` choice):
-///   the wheel moves the picked row among the movable rows next to it,
-///   Select drops it (`onMove`), Menu puts it back.
+///   the picked row is drawn lifted ([RowSelection.lifted]) and announced;
+///   the wheel moves it among the movable rows next to it, Select drops it
+///   (`onMove`), Menu puts it back. A drop the owner does not apply comes
+///   back to the owner's order.
 library;
 
 import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/providers.dart';
@@ -62,6 +67,7 @@ class ItemState {
     required this.onTap,
     required this.position,
     this.moving = false,
+    this.moreOptions,
   });
 
   /// [RowSelection.selected] on the selected row.
@@ -79,6 +85,10 @@ class ItemState {
 
   /// The row is picked up in move mode: the wheel moves it.
   final bool moving;
+
+  /// Opens the row's menu: give it to the row's `moreOptions` (the screen
+  /// reader's `More options` action). Null when the row has none.
+  final VoidCallback? moreOptions;
 }
 
 /// One item of a [NeupodList]: a row, or a heading or header that the wheel
@@ -163,6 +173,7 @@ class NeupodListItem {
         position: s.position,
         paintsBar: false,
         onTap: s.onTap,
+        moreOptions: s.moreOptions,
       ),
     );
   }
@@ -231,7 +242,7 @@ class NeupodListController {
   bool get moving => _state?._order != null && _state!._moving;
 
   /// The row menu is open.
-  bool get menuOpen => _state?._menu != null;
+  bool get menuOpen => _state?._menu.isOpen ?? false;
 }
 
 /// The list.
@@ -257,7 +268,11 @@ class NeupodList extends ConsumerStatefulWidget {
   /// A picked-up row was dropped: the item at [from] of [items] ends up at
   /// [to], as `list.insert(to, list.removeAt(from))` would put it. Called
   /// only when it moved. The owner rebuilds the list with the new order.
-  final void Function(int from, int to)? onMove;
+  ///
+  /// The owner may answer later (a queue edit): the new order shows until
+  /// it rebuilds the list, and comes back to the owner's own one if it has
+  /// not by the frame after the answer (an ignored or failed move).
+  final FutureOr<void> Function(int from, int to)? onMove;
 
   /// The item selected first; the first selectable one if null.
   final int? initialSelection;
@@ -315,10 +330,13 @@ class _NeupodListState extends ConsumerState<NeupodList>
   int _moveFrom = -1;
 
   /// The row menu over the list, for the row at [_menuRow].
-  RowMenuSpec? _menu;
+  late final RowMenuDriver _menu = RowMenuDriver(changed: _menuChanged);
   int _menuRow = -1;
-  int _menuSel = 0;
-  bool _menuBusy = false;
+  Object? _menuRowId;
+
+  /// Counts drops and moves, so an owner's late answer to an old drop
+  /// changes nothing.
+  int _settling = 0;
 
   /// The row flashing with a tick, or -1.
   int _flash = -1;
@@ -378,7 +396,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
       // the row it was about.
       _order = null;
       _moving = false;
-      if (_menu != null && !_menuBusy) _closeMenu();
+      if (_menu.isOpen && !_menu.busy) _closeMenu();
     }
     _showItems();
     if (flashId != null) {
@@ -424,7 +442,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
     if (!_isTop) {
       // Another screen came over this one: the menu goes, a picked-up row
       // goes back (nothing is applied unseen), and the hold is given back.
-      if (_menu != null) _closeMenu();
+      if (_menu.isOpen) _closeMenu();
       if (_moving) _cancelMove();
     }
     _syncHold();
@@ -438,7 +456,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
     final want =
         mounted &&
         _isTop &&
-        _menu == null &&
+        !_menu.isOpen &&
         !_moving &&
         _sel >= 0 &&
         _sel < _items.length &&
@@ -460,93 +478,76 @@ class _NeupodListState extends ConsumerState<NeupodList>
   }
 
   /// Select was held on the row on the bar.
-  void _hold() {
-    if (_sel < 0 || _sel >= _items.length) return;
-    final item = _items[_sel];
+  Future<void> _hold() => _openMenuFor(_sel);
+
+  /// Opens row [i]'s menu (a held Select on it, or the screen reader's
+  /// `More options`), or runs its plain hold.
+  Future<void> _openMenuFor(int i) async {
+    if (_menu.isOpen || _moving) return;
+    if (i < 0 || i >= _items.length) return;
+    final item = _items[i];
     if (!item.holds) return;
+    if (i != _sel) _select(i, animate: false);
     final menu = item.menu;
     if (menu == null) {
       item.onHold?.call();
       return;
     }
-    setState(() {
-      _menu = menu;
-      _menuRow = _sel;
-      _menuSel = 0;
-      _atEnd = false;
-      _endFlash();
-    });
+    _endFlash();
+    _menuRow = i;
+    _menuRowId = item.id;
+    if (!await _menu.open(menu)) {
+      _menuRow = -1;
+      return;
+    }
+    if (!mounted) return;
+    _atEnd = false;
     _syncHold();
     _describeMenu();
   }
 
-  void _closeMenu() {
-    _menu = null;
-    _menuRow = -1;
-    _menuBusy = false;
-    if (mounted) setState(() {});
+  void _menuChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (_menu.isOpen) {
+      _describeMenu();
+    } else {
+      _scheduleDescribe();
+    }
     _syncHold();
-    _scheduleDescribe();
+  }
+
+  void _closeMenu() {
+    _menu.close();
+    _menuRow = -1;
   }
 
   bool _onMenuWheel(WheelEvent e) {
-    final menu = _menu!;
-    switch (e) {
-      case WheelStep(:final steps):
-        final to = (_menuSel + steps).clamp(0, menu.entries.length - 1);
-        final feedback = ref.read(deviceFeedbackProvider);
-        if (to == _menuSel) {
-          if (!_atEnd) feedback.endReached(); // once, as in the list
-          _atEnd = true;
-        } else {
-          _atEnd = false;
-          feedback.detent();
-          setState(() => _menuSel = to);
-          _describeMenu();
-        }
-        return true;
-      case WheelPress(button: WheelButton.centre):
-        _chooseInMenu(_menuSel);
-        return true;
-      case WheelPress(button: WheelButton.menu):
-        _closeMenu();
-        return true;
-      case WheelPress():
-        return false; // Play/Pause, Previous and Next drive the player
-      case _:
-        return true;
-    }
+    final feedback = ref.read(deviceFeedbackProvider);
+    return _menu.onWheel(
+      e,
+      detent: feedback.detent,
+      endReached: feedback.endReached,
+      chosen: _afterChoice,
+    );
   }
 
-  Future<void> _chooseInMenu(int i) async {
-    final menu = _menu;
-    if (menu == null || _menuBusy || i < 0 || i >= menu.entries.length) {
-      return;
-    }
-    final entry = menu.entries[i];
-    if (!entry.enabled) return; // greyed: nothing, as on the device
-    final row = _menuRow;
-    if (entry.startsMove) {
-      _closeMenu();
-      _startMove(row);
-      return;
-    }
-    final rowId = row >= 0 && row < _items.length ? _items[row].id : null;
-    _menuBusy = true;
-    var done = false;
-    try {
-      done = await entry.onSelect!();
-    } on Object catch (e) {
-      debugPrint('neupod: row menu "${entry.title}" failed: $e');
-    }
+  /// What a choice came to: a flash with a tick on the row if it worked, or
+  /// the row picked up for a `Move`.
+  void _afterChoice(RowMenuOutcome outcome) {
     if (!mounted) return;
-    _menuBusy = false;
-    if (_menu == menu) _closeMenu();
-    if (!done) return;
-    final at = rowId == null
-        ? row
-        : _items.indexWhere((item) => item.id == rowId);
-    _flashRow(at);
+    final row = _menuRow;
+    final id = _menuRowId;
+    _menuRow = -1;
+    final at = id == null ? row : _items.indexWhere((item) => item.id == id);
+    switch (outcome) {
+      case RowMenuOutcome.worked:
+        _flashRow(at);
+      case RowMenuOutcome.move:
+        _startMove(at);
+      case RowMenuOutcome.failed || RowMenuOutcome.nothing:
+        break;
+    }
   }
 
   void _flashRow(int index) {
@@ -565,8 +566,12 @@ class _NeupodListState extends ConsumerState<NeupodList>
   }
 
   void _startMove(int index) {
-    if (!mounted || index < 0 || index >= _items.length) return;
-    if (!_items[index].movable || _order != null) return;
+    if (!mounted || _moving || index < 0 || index >= _items.length) return;
+    if (!_items[index].movable) return;
+    // A drop still waiting for its owner: what is shown now is the owner's
+    // list as it stands.
+    if (_order != null) _settleOrder();
+    _settling++;
     setState(() {
       _order = [for (var i = 0; i < widget.items.length; i++) i];
       _moving = true;
@@ -579,6 +584,21 @@ class _NeupodListState extends ConsumerState<NeupodList>
     });
     _syncHold();
     _scheduleDescribe();
+    _announce(
+      'Moving ${_items[index].label}. Turn to move it, Select to drop it, '
+      'Menu to put it back.',
+    );
+  }
+
+  void _announce(String message) {
+    if (!mounted) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        TextDirection.ltr,
+      ),
+    );
   }
 
   /// Moves the picked row [steps] places among the movable rows next to it.
@@ -620,30 +640,52 @@ class _NeupodListState extends ConsumerState<NeupodList>
     setState(() => _moving = false);
     _syncHold();
     final onMove = widget.onMove;
-    if (from != to && onMove != null) {
-      // The shown order stays until the owner rebuilds with the new one.
-      onMove(from, to);
-    } else {
-      setState(() {
-        _order = null;
-        _showItems();
-      });
+    if (from == to || onMove == null) {
+      _settleOrder(select: from);
+      _scheduleDescribe();
+      return;
     }
+    // The new order shows until the owner rebuilds the list with it. If it
+    // has not by the frame after its answer (it ignored the move, the move
+    // failed, or the queue did not change), the owner's order comes back,
+    // so a dropped row never sticks where the owner did not put it.
+    final token = ++_settling;
+    _announce('Dropped');
+    Future<void>.sync(() => onMove(from, to))
+        .catchError((Object e) {
+          debugPrint('neupod: move not applied: $e');
+        })
+        .whenComplete(() {
+          if (!mounted || token != _settling) return;
+          SchedulerBinding.instance.scheduleFrame();
+          SchedulerBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || token != _settling) return;
+            if (_order != null && !_moving) _settleOrder(select: from);
+          });
+        });
     _scheduleDescribe();
   }
 
-  void _cancelMove() {
-    final from = _moveFrom;
-    _moving = false;
+  /// Shows the owner's order again; [select] is the item to put the bar on.
+  void _settleOrder({int? select}) {
     _order = null;
     if (!mounted) return;
     setState(() {
       _showItems();
       _layout();
-      _sel = from;
-      _scroll = _scrollFor(from, _scroll);
+      if (select != null && select >= 0 && select < _items.length) {
+        _sel = select;
+        _scroll = _scrollFor(select, _scroll);
+      }
     });
     _syncHold();
+  }
+
+  void _cancelMove() {
+    final from = _moveFrom;
+    _moving = false;
+    _settling++;
+    _settleOrder(select: from);
     _scheduleDescribe();
   }
 
@@ -666,20 +708,14 @@ class _NeupodListState extends ConsumerState<NeupodList>
   }
 
   void _describeMenu() {
-    final menu = _menu;
-    if (menu == null || !mounted || !_isTop) return;
-    final n = menu.entries.length;
-    String say(int i) {
-      final e = menu.entries[i];
-      return '${e.title}${e.enabled ? '' : ', dimmed'}, ${i + 1} of $n';
-    }
-
+    if (!_menu.isOpen || !mounted || !_isTop) return;
+    final d = _menu.describe();
     final playing = ref.read(playerStateProvider).value?.playWhenReady ?? false;
     _bus.semantics.value = WheelSemantics(
-      label: menu.title,
-      value: say(_menuSel),
-      increasedValue: _menuSel + 1 < n ? say(_menuSel + 1) : '',
-      decreasedValue: _menuSel > 0 ? say(_menuSel - 1) : '',
+      label: d.label,
+      value: d.value,
+      increasedValue: d.increased,
+      decreasedValue: d.decreased,
       playing: playing,
     );
   }
@@ -825,7 +861,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
   }
 
   bool _onWheel(WheelEvent e) {
-    if (_menu != null) return _onMenuWheel(e);
+    if (_menu.isOpen) return _onMenuWheel(e);
     if (_moving) return _onMoveWheel(e);
     switch (e) {
       case WheelStep(:final steps):
@@ -835,7 +871,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
         _activate(_sel);
         return true;
       case WheelHoldStart(button: WheelButton.centre):
-        _hold();
+        unawaited(_hold());
         return true;
       case _:
         return false;
@@ -843,7 +879,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
   }
 
   void _tap(int i) {
-    if (_menu != null || _moving) return;
+    if (_menu.isOpen || _moving) return;
     if (!_items[i].selectable) return;
     if (i != _sel) _select(i, animate: false);
     _activate(i);
@@ -852,7 +888,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
   // -- touch ----------------------------------------------------------
 
   void _drag(double dy) {
-    if (_menu != null || _moving) return;
+    if (_menu.isOpen || _moving) return;
     final max = (_total - _viewport).clamp(0.0, double.infinity);
     final next = (_scroll - dy).clamp(0.0, max);
     if (next == _scroll) return;
@@ -923,7 +959,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
   void _describe() {
     if (!mounted) return;
     if (_handle != null && !_handle!.isTop.value) return;
-    if (_menu != null) return _describeMenu();
+    if (_menu.isOpen) return _describeMenu();
     final n = _selectableCount;
     String say(int i) => '${_items[i].label}, ${_ordinal(i)} of $n';
     int neighbour(int dir) {
@@ -937,6 +973,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
     final prev = _sel < 0 ? -1 : neighbour(-1);
     final playing = ref.read(playerStateProvider).value?.playWhenReady ?? false;
     _bus.semantics.value = WheelSemantics(
+      label: _moving ? 'Moving' : 'Click wheel',
       value: _sel < 0 ? '' : say(_sel),
       increasedValue: next < 0 ? '' : say(next),
       decreasedValue: prev < 0 ? '' : say(prev),
@@ -985,7 +1022,7 @@ class _NeupodListState extends ConsumerState<NeupodList>
               height: selectedItem.height,
               child: SelectionBar(
                 twoLine: selectedItem.twoLine,
-                flash: _flash == _sel,
+                flash: _flash == _sel || _moving,
               ),
             ),
           for (var i = first; i < last; i++)
@@ -1060,14 +1097,14 @@ class _NeupodListState extends ConsumerState<NeupodList>
                   ),
                 ),
               ),
-            if (_menu != null)
+            if (_menu.isOpen)
               Positioned.fill(
                 child: RowMenu(
-                  spec: _menu!,
-                  selected: _menuSel,
+                  spec: _menu.spec!,
+                  selected: _menu.selected,
                   onTap: (i) {
-                    setState(() => _menuSel = i);
-                    unawaited(_chooseInMenu(i));
+                    _menu.select(i);
+                    unawaited(_menu.choose(i).then(_afterChoice));
                   },
                   onCancel: _closeMenu,
                 ),
@@ -1112,8 +1149,13 @@ class _NeupodListState extends ConsumerState<NeupodList>
         ItemState(
           selection: !selected
               ? RowSelection.none
+              : _moving
+              ? RowSelection.lifted
               : (_flash == i ? RowSelection.flash : RowSelection.selected),
           moving: _moving && selected,
+          moreOptions: item.menu != null && item.selectable
+              ? () => unawaited(_openMenuFor(i))
+              : null,
           pressed: _pressed == i,
           onTap: item.selectable ? () => _tap(i) : null,
           position: item.selectable

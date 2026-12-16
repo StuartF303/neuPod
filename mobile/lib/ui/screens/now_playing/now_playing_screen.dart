@@ -46,6 +46,10 @@ const Duration volumeBarHold = Duration(milliseconds: 1200);
 /// How long a status-bar message stays (UI styles design: about two seconds).
 const Duration messageHold = Duration(seconds: 2);
 
+/// What Go to album or Go to artist says when the song is not in the
+/// library, or the album has no artist (the firmware's toast).
+const String notInLibrary = 'Not in the library';
+
 /// How often `NowPlayingControl.tick` runs.
 const Duration _tickEvery = Duration(milliseconds: 50);
 
@@ -548,18 +552,22 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         ref.read(playbackChoicesProvider.notifier).cycleRepeat();
       case Page2Row.gapless:
         // `player_set_gapless(!player_gapless_enabled())`, a saved setting.
-        unawaited(
-          ref
-              .read(queueControllerProvider)
-              .setGapless(!ref.read(gaplessProvider)),
-        );
+        // The controller's mode now, not the stream's last word, so two
+        // quick Selects toggle twice.
+        final controller = ref.read(queueControllerProvider);
+        unawaited(controller.setGapless(!controller.modes.gapless));
       case Page2Row.addToOnTheGo:
         // Greyed until On-The-Go is built (the firmware dims it where there
         // are no playlists): Select does nothing.
         break;
       case Page2Row.goToAlbum:
         final album = ref.read(playingPlaceProvider).value?.album;
-        if (album == null) return; // greyed: not in the library
+        if (album == null) {
+          // Greyed: the device's words (`ui_nowplaying.c`), in the status
+          // bar (the app has no toasts; UI styles "Feedback").
+          _say(notInLibrary);
+          return;
+        }
         ref
             .read(shellProvider.notifier)
             .push(
@@ -570,7 +578,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
             );
       case Page2Row.goToArtist:
         final artist = ref.read(playingPlaceProvider).value?.artist;
-        if (artist == null) return; // greyed: a compilation, or unknown
+        if (artist == null) {
+          _say(notInLibrary); // greyed: a compilation, or not known
+          return;
+        }
         ref
             .read(shellProvider.notifier)
             .push(
@@ -614,8 +625,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         label: _ratingEditing ? 'Rating' : 'Click wheel',
         value: _ratingEditing
             ? '${_rating()} of 5 stars'
-            : '${_focus.title}, ${_focus.index + 1} of '
-                  '${Page2Row.values.length}',
+            : '${_focus.title}${_dimmed(_focus) ? ', dimmed' : ''}, '
+                  '${_focus.index + 1} of ${Page2Row.values.length}',
         playing: playing,
       );
     } else if (_npc.mode == NowPlayingWheelMode.seek) {
@@ -632,6 +643,17 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         playing: playing,
       );
     }
+  }
+
+  /// Whether page 2's [row] is greyed now.
+  bool _dimmed(Page2Row row) {
+    final place = ref.read(playingPlaceProvider).value;
+    return switch (row) {
+      Page2Row.addToOnTheGo => true, // until On-The-Go is built
+      Page2Row.goToAlbum => place?.album == null,
+      Page2Row.goToArtist => place?.artist == null,
+      _ => false,
+    };
   }
 
   /// The stars of the track playing: the one the wheel last set while its

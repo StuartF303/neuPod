@@ -6,11 +6,12 @@
 // two give the row's songs to the queue actions; a short Select still does
 // what it did.
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
+import 'package:neupod/domain/playback/player_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
-import 'package:neupod/domain/playback/queue_actions.dart';
 import 'package:neupod/domain/wheel/wheel_events.dart';
 import 'package:neupod/ui/components/list_row.dart';
 import 'package:neupod/ui/components/row_menu.dart';
@@ -23,52 +24,19 @@ import 'package:neupod/ui/screens/browse/songs_screen.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
 
+import '../../fakes/fake_queue_actions.dart';
 import 'screens_harness.dart';
-
-/// Records the queue actions the menu calls.
-class FakeQueueActions implements QueueActions {
-  final List<String> calls = [];
-  final List<List<String>> given = [];
-  Object? failWith;
-
-  Future<void> _record(String name, List<Song> songs) async {
-    calls.add(name);
-    given.add([for (final s in songs) s.id]);
-    final e = failWith;
-    if (e != null) throw e;
-  }
-
-  @override
-  Future<void> playNext(List<Song> songs) => _record('playNext', songs);
-
-  @override
-  Future<void> addToQueue(List<Song> songs) => _record('addToQueue', songs);
-
-  @override
-  Future<void> move(int entryId, int toIndex) async =>
-      calls.add('move($entryId, $toIndex)');
-
-  @override
-  Future<void> remove(int entryId) async => calls.add('remove($entryId)');
-
-  @override
-  Future<void> clearAfterCurrent() async => calls.add('clearAfterCurrent');
-
-  @override
-  UpNext get upNext => UpNext.empty;
-
-  @override
-  Stream<UpNext> get upNextChanges => Stream.value(UpNext.empty);
-}
 
 Future<(ShellRig, FakeQueueActions)> _pump(
   WidgetTester tester,
-  WidgetBuilder home,
-) async {
+  WidgetBuilder home, {
+  PlayerState? playing,
+}) async {
   final actions = FakeQueueActions();
   final rig = await pumpShell(
     tester,
     home: home,
+    playing: playing,
     overrides: [queueActionsProvider.overrideWithValue(actions)],
   );
   return (rig, actions);
@@ -80,7 +48,10 @@ Future<void> _hold(WidgetTester tester, ShellRig rig) async {
     ..emit(const WheelHoldStart(WheelButton.centre))
     ..emit(const WheelButtonUp(WheelButton.centre))
     ..emit(const WheelHoldEnd(WheelButton.centre));
-  await tester.pump();
+  // The menu opens once it has asked whether the row has songs to add.
+  for (var i = 0; i < 3; i++) {
+    await tester.pump();
+  }
 }
 
 /// Chooses menu row [i] (0 Play Next, 1 Add to Queue, 2 Add to On-The-Go).
@@ -110,12 +81,99 @@ RowSelection _barOf(WidgetTester tester, String title) => tester
     .selection;
 
 void main() {
+  testWidgets('with nothing loaded, Play Next plays and opens Now Playing, '
+      'as if Select had been pressed', (tester) async {
+    final songs = await gateLibrary.songs();
+    final first = songs.firstWhere((s) => s.playable);
+    final (rig, actions) = await _pump(tester, (_) => const SongsScreen());
+    await _to(tester, rig, songs.indexOf(first));
+    await _hold(tester, rig);
+    await _choose(tester, rig, 0);
+    expect(actions.calls, ['playNext']);
+    expect(
+      rig.container.read(shellProvider).top?.name,
+      ShellDestination.nowPlaying.name,
+    );
+  });
+
+  testWidgets('with a song loaded, Add to Queue stays on the list', (
+    tester,
+  ) async {
+    final songs = await gateLibrary.songs();
+    final first = songs.firstWhere((s) => s.playable);
+    final (rig, actions) = await _pump(
+      tester,
+      (_) => const SongsScreen(),
+      playing: playingState(songs.lastWhere((s) => s.playable)),
+    );
+    await _to(tester, rig, songs.indexOf(first));
+    await _hold(tester, rig);
+    await _choose(tester, rig, 1);
+    expect(actions.calls, ['addToQueue']);
+    expect(rig.container.read(shellProvider).pages, hasLength(1));
+  });
+
+  testWidgets('an album none of whose songs can play opens no menu', (
+    tester,
+  ) async {
+    final album = (await gateLibrary.albums()).first;
+    final detail = (await gateLibrary.album(album.id))!;
+    final greyed = _GreyedLibrary(gateLibrary, {
+      for (final s in detail.songs) s.id,
+    });
+    final actions = FakeQueueActions();
+    final rig = await pumpShell(
+      tester,
+      home: (_) => const AlbumsScreen(),
+      library: greyed,
+      overrides: [queueActionsProvider.overrideWithValue(actions)],
+    );
+    await _hold(tester, rig);
+    expect(_menuOpen(), isFalse);
+  });
+
+  testWidgets('the screen reader opens the same menu with More options', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final songs = await gateLibrary.songs();
+    final first = songs.firstWhere((s) => s.playable);
+    final (rig, actions) = await _pump(
+      tester,
+      (_) => const SongsScreen(),
+      playing: playingState(songs.lastWhere((s) => s.playable)),
+    );
+    final row = find.byWidgetPredicate(
+      (w) => w is NeupodRow && w.title == first.title,
+    );
+    final node = tester.getSemantics(row);
+    final id = CustomSemanticsAction.getIdentifier(
+      const CustomSemanticsAction(label: rowMenuActionLabel),
+    );
+    expect(node.getSemanticsData().customSemanticsActionIds, contains(id));
+    node.owner!.performAction(node.id, SemanticsAction.customAction, id);
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
+    expect(_menuOpen(), isTrue);
+    expect(_barOf(tester, first.title), RowSelection.selected);
+    rig.press(WheelButton.centre); // Play Next
+    await tester.pump();
+    await tester.pump();
+    expect(actions.given.single, [first.id]);
+    handle.dispose();
+  });
+
   testWidgets('a song: Play Next gives the song to the queue and the row '
       'flashes with a tick', (tester) async {
     final songs = await gateLibrary.songs();
     final first = songs.firstWhere((s) => s.playable);
     final at = songs.indexOf(first);
-    final (rig, actions) = await _pump(tester, (_) => const SongsScreen());
+    final (rig, actions) = await _pump(
+      tester,
+      (_) => const SongsScreen(),
+      playing: playingState(songs.lastWhere((s) => s.playable)),
+    );
     await _to(tester, rig, at);
     expect(rig.bus.holdMs[WheelButton.centre], 500);
     await _hold(tester, rig);
@@ -256,4 +314,61 @@ void main() {
     expect(rig.container.read(shellProvider).panel?.title, "Can't add");
     expect(_barOf(tester, first.title), RowSelection.selected);
   });
+}
+
+/// The gate library with [unplayable] songs greyed.
+class _GreyedLibrary implements LibraryView {
+  _GreyedLibrary(this._base, this.unplayable);
+
+  final LibraryView _base;
+  final Set<String> unplayable;
+
+  Song _grey(Song s) => unplayable.contains(s.id)
+      ? Song(
+          id: s.id,
+          title: s.title,
+          artist: s.artist,
+          album: s.album,
+          albumId: s.albumId,
+          uri: s.uri,
+          track: s.track,
+          disc: s.disc,
+          duration: s.duration,
+          genre: s.genre,
+          unplayableReason: 'Damaged file',
+          sortLetter: s.sortLetter,
+          art: s.art,
+        )
+      : s;
+
+  List<Song> _all(List<Song> l) => [for (final s in l) _grey(s)];
+
+  @override
+  Future<AlbumDetail?> album(String albumId) async {
+    final d = await _base.album(albumId);
+    if (d == null) return null;
+    return AlbumDetail(
+      album: d.album,
+      discs: [
+        for (final disc in d.discs)
+          Disc(number: disc.number, songs: _all(disc.songs)),
+      ],
+    );
+  }
+
+  @override
+  Future<List<Song>> songs() async => _all(await _base.songs());
+
+  @override
+  Future<Song?> song(String songId) async {
+    final s = await _base.song(songId);
+    return s == null ? null : _grey(s);
+  }
+
+  @override
+  Future<List<Album>> albums() => _base.albums();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
 }

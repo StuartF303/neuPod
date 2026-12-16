@@ -5,6 +5,8 @@
 /// never comes up.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +14,9 @@ import 'package:neupod/app/icloud_download_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/text_entry/wheel_text_entry.dart' as entry;
+import 'package:neupod/domain/wheel/firmware_constants.dart';
 import 'package:neupod/domain/wheel/wheel_events.dart';
+import 'package:neupod/ui/components/row_menu.dart';
 import 'package:neupod/ui/device/device_feedback.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
 import 'package:neupod/ui/screens/browse/album_screen.dart';
@@ -20,6 +24,7 @@ import 'package:neupod/ui/screens/browse/browse_common.dart';
 import 'package:neupod/ui/screens/browse/collection_screen.dart';
 import 'package:neupod/ui/screens/search/search_session.dart';
 import 'package:neupod/ui/screens/search/search_view.dart';
+import 'package:neupod/ui/screens/shell/neupod_list.dart' show rowFlashHold;
 import 'package:neupod/ui/screens/shell/screen_scope.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
@@ -165,6 +170,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void dispose() {
     _screen?.isTop.removeListener(_onTop);
     if (_screen?.wheel == _onWheel) _screen?.wheel = null;
+    _flashTimer?.cancel();
+    _disposing = true;
     _release();
     super.dispose();
   }
@@ -187,10 +194,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     // Menu held 600 ms clears the field (`CLEAR_HOLD_MS`).
     _bus.holdMs[WheelButton.menu] = entry.kClearHoldTime.inMilliseconds;
     _ownHolds = Map.of(_bus.holdMs);
+    _syncCentreHold();
     _describe();
   }
 
   void _release() {
+    if (_menu.isOpen) _menu.close();
     if (!_claimed) return;
     _claimed = false;
     // Only if they are still ours: another screen may have replaced them.
@@ -203,12 +212,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   void _onChange() {
     if (mounted) setState(() {});
+    _syncCentreHold();
     _describe();
   }
 
   void _describe() {
     if (!mounted || !_claimed || !_isTop) return;
     if (ref.read(shellProvider).panel != null) return;
+    if (_menu.isOpen) return;
     final playing = ref.read(playerProvider).state.isPlaying;
     if (_session.phase == SearchPhase.typing) {
       _bus.semantics.value = WheelSemantics(
@@ -266,12 +277,125 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// is not taken, the shell does: Menu goes back (on an empty field, which
   /// is leaving Search), Previous and Next skip tracks and Play/Pause plays
   /// in the results.
+  // ---- the row menu (owner decision 22) on the results --------------------
+
+  late final RowMenuDriver _menu = RowMenuDriver(changed: _menuChanged);
+  bool _flashing = false;
+  Timer? _flashTimer;
+
+  /// The selected result, in the results phase.
+  SearchHit? get _hit {
+    if (_session.phase != SearchPhase.results) return null;
+    final all = _session.flatResults;
+    final i = _session.selected;
+    return i >= 0 && i < all.length ? all[i] : null;
+  }
+
+  /// The menu of [hit]: its songs to Play Next or Add to Queue. None on a
+  /// song that cannot play.
+  RowMenuSpec? _menuOf(SearchHit hit) => switch (hit.kind) {
+    SearchKind.song =>
+      hit.reason != null
+          ? null
+          : queueRowMenu(
+              ref,
+              title: hit.title,
+              songs: (library) async => [?await library.song(hit.id)],
+            ),
+    SearchKind.album => queueRowMenu(
+      ref,
+      title: hit.title,
+      songs: (library) async => (await library.album(hit.id))?.songs ?? [],
+    ),
+    SearchKind.artist => queueRowMenu(
+      ref,
+      title: hit.title,
+      songs: (library) => library.songsOfArtist(hit.id),
+    ),
+  };
+
+  /// Select holds for `UI_SELHOLD_MS` on a result that has a menu; only
+  /// the centre's entry is touched, and what this screen holds is noted so
+  /// that leaving puts the holds back.
+  void _syncCentreHold() {
+    if (!_claimed) return;
+    final hit = _hit;
+    final want = _isTop && !_menu.isOpen && hit != null && _menuOf(hit) != null;
+    if (want) {
+      _bus.holdMs[WheelButton.centre] = uiSelHoldMs;
+    } else if (_bus.holdMs[WheelButton.centre] == uiSelHoldMs) {
+      _bus.holdMs.remove(WheelButton.centre);
+    }
+    _ownHolds = Map.of(_bus.holdMs);
+  }
+
+  Future<void> _openMenu(SearchHit hit) async {
+    final spec = _menuOf(hit);
+    if (spec == null || _menu.isOpen) return;
+    _endFlash();
+    await _menu.open(spec);
+  }
+
+  bool _disposing = false;
+
+  void _menuChanged() {
+    if (!mounted || _disposing) return;
+    setState(() {});
+    _syncCentreHold();
+    if (_menu.isOpen) {
+      final d = _menu.describe();
+      _bus.semantics.value = WheelSemantics(
+        label: d.label,
+        value: d.value,
+        increasedValue: d.increased,
+        decreasedValue: d.decreased,
+        playing: ref.read(playerProvider).state.isPlaying,
+      );
+    } else {
+      _describe();
+    }
+  }
+
+  void _afterChoice(RowMenuOutcome outcome) {
+    if (!mounted || outcome != RowMenuOutcome.worked) return;
+    _flashTimer?.cancel();
+    setState(() => _flashing = true);
+    _flashTimer = Timer(rowFlashHold, () {
+      if (mounted) setState(() => _flashing = false);
+    });
+  }
+
+  void _endFlash() {
+    _flashTimer?.cancel();
+    _flashing = false;
+  }
+
   bool _onWheel(WheelEvent e) {
     if (!_isTop) return false;
+    if (_menu.isOpen) {
+      final feedback = ref.read(deviceFeedbackProvider);
+      return _menu.onWheel(
+        e,
+        detent: feedback.detent,
+        endReached: feedback.endReached,
+        chosen: _afterChoice,
+      );
+    }
+    final used = _onWheelOf(e);
+    _syncCentreHold();
+    return used;
+  }
+
+  bool _onWheelOf(WheelEvent e) {
     final feedback = ref.read(deviceFeedbackProvider);
     final typing = _session.phase == SearchPhase.typing;
     switch (e) {
+      case WheelHoldStart(button: WheelButton.centre):
+        final hit = _hit;
+        if (hit != null) unawaited(_openMenu(hit));
+        return true;
       case WheelStep(:final steps):
+        if (steps != 0) _endFlash();
         final moved = _session.wheel(steps);
         if (!typing) {
           if (moved) {
@@ -345,12 +469,33 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return ShellFrame(
       title: 'Search',
       context: found,
-      body: SearchView(
-        session: _session,
-        withStatusBar: false,
-        onOpen: _open,
-        notice: _notice,
-        downloading: ref.watch(icloudDownloadsProvider),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: SearchView(
+              session: _session,
+              withStatusBar: false,
+              onOpen: _open,
+              notice: _notice,
+              downloading: ref.watch(icloudDownloadsProvider),
+              flashing: _flashing,
+              moreOptions: (hit) =>
+                  _menuOf(hit) == null ? null : () => unawaited(_openMenu(hit)),
+            ),
+          ),
+          if (_menu.isOpen)
+            Positioned.fill(
+              child: RowMenu(
+                spec: _menu.spec!,
+                selected: _menu.selected,
+                onTap: (i) {
+                  _menu.select(i);
+                  unawaited(_menu.choose(i).then(_afterChoice));
+                },
+                onCancel: _menu.close,
+              ),
+            ),
+        ],
       ),
     );
   }

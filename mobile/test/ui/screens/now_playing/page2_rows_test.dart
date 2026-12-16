@@ -135,9 +135,41 @@ void main() {
     final rig = await _page2(tester, song);
     expect(_row(tester, 'Go to album').greyed, isFalse);
     expect(_row(tester, 'Go to artist').greyed, isTrue);
+    rig.step(Page2Row.goToArtist.index);
+    await tester.pump();
+    // The screen reader hears that it is dimmed.
+    expect(rig.bus.semantics.value.value, 'Go to artist, dimmed, 7 of 8');
     final pages = rig.container.read(shellProvider).pages.length;
-    await _select(tester, rig, Page2Row.goToArtist);
+    rig.press(WheelButton.centre);
+    await tester.pump();
     expect(rig.container.read(shellProvider).pages, hasLength(pages));
+    // The device's toast, in the status bar.
+    expect(find.text(notInLibrary), findsOneWidget);
+    await tester.pump(messageHold);
+    expect(find.text(notInLibrary), findsNothing);
+  });
+
+  testWidgets('Shuffle reads Songs or Off, as the firmware', (tester) async {
+    final song = (await gateLibrary.songs()).firstWhere((s) => s.playable);
+    final rig = await _page2(tester, song);
+    expect(_row(tester, 'Shuffle').value, 'Off');
+    await _select(tester, rig, Page2Row.shuffle);
+    expect(_row(tester, 'Shuffle').value, 'Songs');
+  });
+
+  testWidgets('two quick Selects on Gapless toggle it twice', (tester) async {
+    final song = (await gateLibrary.songs()).firstWhere((s) => s.playable);
+    final rig = await _page2(tester, song);
+    rig.step(Page2Row.gapless.index);
+    await tester.pump();
+    final controller = rig.container.read(queueControllerProvider);
+    rig
+      ..press(WheelButton.centre)
+      ..press(WheelButton.centre); // before the stream says anything
+    expect(controller.modes.gapless, isTrue);
+    rig.press(WheelButton.centre);
+    expect(controller.modes.gapless, isFalse);
+    await settle(tester);
   });
 
   testWidgets('Up Next opens its route: a stand-in until the screen is built', (

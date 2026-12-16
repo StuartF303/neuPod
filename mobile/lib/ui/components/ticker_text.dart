@@ -125,6 +125,7 @@ class _TickerTextState extends State<TickerText>
     with SingleTickerProviderStateMixin {
   Ticker? _ticker;
   TickerClock? _clock;
+  String? _clockText;
   Duration _last = Duration.zero;
   int _offset = 0;
 
@@ -144,18 +145,24 @@ class _TickerTextState extends State<TickerText>
     if (clock.offset != _offset) setState(() => _offset = clock.offset);
   }
 
-  /// Starts, keeps or stops the loop for a text that scrolls [distance] px
-  /// (null: it fits).
-  void _sync(int? distance) {
+  /// Starts, keeps or stops the loop for [text], which scrolls [distance]
+  /// px (null: it fits). New text goes through [TickerClock.retext], even of
+  /// the same width: during a pause it waits the whole pause again, as
+  /// LVGL's `overwrite_anim_property` does.
+  void _sync(int? distance, String text) {
     if (distance == null) {
       _clock = null;
+      _clockText = null;
       _offset = 0;
       if (_ticker?.isActive ?? false) _ticker!.stop();
       return;
     }
     final clock = _clock;
-    if (clock != null && clock.distance == distance) return;
+    if (clock != null && clock.distance == distance && _clockText == text) {
+      return;
+    }
     _clock = clock == null ? TickerClock(distance) : clock.retext(distance);
+    _clockText = text;
     _offset = _clock!.offset;
     _ticker ??= createTicker(_onTick);
     if (!_ticker!.isActive) {
@@ -171,7 +178,10 @@ class _TickerTextState extends State<TickerText>
       builder: (context, c) {
         final scaler =
             MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
-        final size = _measure(widget.text, scaler);
+        // Measured in the style the Text draws with (merged with the
+        // default text style), so the two agree.
+        final style = DefaultTextStyle.of(context).style.merge(widget.style);
+        final size = _measure(widget.text, style, scaler);
         final width = size.width;
         final fits = width <= c.maxWidth + 0.01 || !c.hasBoundedWidth;
         if (fits || reduce) {
@@ -179,7 +189,7 @@ class _TickerTextState extends State<TickerText>
           _schedule(null);
           return NeupodText(widget.text, widget.style);
         }
-        final gap = _measure(' ', scaler).width.round() * tickerGapChars;
+        final gap = _measure(' ', style, scaler).width.round() * tickerGapChars;
         final distance = width.ceil() + gap;
         _schedule(distance);
         final line = Text(
@@ -224,18 +234,21 @@ class _TickerTextState extends State<TickerText>
 
   void _schedule(int? distance) {
     _wanted = distance;
-    if (_clock?.distance == distance || _queued) return;
+    final same = distance == null
+        ? _clock == null
+        : _clock?.distance == distance && _clockText == widget.text;
+    if (same || _queued) return;
     _queued = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _queued = false;
       if (!mounted) return;
-      setState(() => _sync(_wanted));
+      setState(() => _sync(_wanted, widget.text));
     });
   }
 
-  Size _measure(String text, TextScaler scaler) {
+  Size _measure(String text, TextStyle style, TextScaler scaler) {
     final painter = TextPainter(
-      text: TextSpan(text: text, style: widget.style),
+      text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
       maxLines: 1,
