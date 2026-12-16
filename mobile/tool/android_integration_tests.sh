@@ -65,6 +65,50 @@ dadb logcat -d -v monotonic -b all | grep -E -i "qemu-props|heapsize|ZygoteInit|
 dadb shell 'ps -A -o PID,STIME,NAME | grep -E "zygote|qemu-props|init$"' || true
 echo "::endgroup::"
 
+# NEUPOD_EMULATOR_PHONE_HEAP=1 (the CI job sets it): give the emulator a phone's Java heap before any test. The API 29
+# emulator image sets dalvik.vm.heapsize only in its `on boot` rules (init.ranchu.rc), which init runs about 0.3 s after
+# it has started the zygote (CI boot log: zygote started at 6.416 s, `on boot` from 6.457 s, the ranchu rules after
+# `class_start hal` at 6.740 s), and the image sets no dalvik.vm.heapgrowthlimit. The zygote reads both as it starts,
+# finds neither, and every app it forks gets the runtime's built-in -Xmx16m: Runtime.maxMemory() is 16 MiB although
+# getprop says 512m afterwards (run 49846481312). A phone sets both in its build properties, before init starts any
+# service: a Pixel's growth limit is 256 MiB (AOSP phone-xhdpi-6144-dalvik-heap.mk: 256m, heapsize 512m). So set a
+# phone's values and restart the framework, which starts a zygote that reads them. Needs adb root (emulator images).
+phone_heap() {
+  echo "::group::emulator heap: a phone's (growth limit 256m, max 512m), then restart the framework"
+  adb root
+  adb wait-for-device
+  local before now deadline
+  before=$(dadb shell pidof system_server | tr -d '\r')
+  dadb shell setprop dalvik.vm.heapgrowthlimit 256m
+  dadb shell setprop dalvik.vm.heapsize 512m
+  dadb shell setprop sys.boot_completed 0
+  dadb shell stop
+  dadb shell start
+  deadline=$((SECONDS + 240))
+  while true; do
+    now=$(dadb shell pidof system_server 2>/dev/null | tr -d '\r' || true)
+    if [ -n "$now" ] && [ "$now" != "$before" ] \
+      && [ "$(dadb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+      break
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "::error::the framework did not come back within 240 s of the heap restart"
+      exit 1
+    fi
+    sleep 2
+  done
+  adb unroot || true
+  adb wait-for-device
+  # As after a boot (android-emulator-runner): the settings it changed persist, the lock screen does not.
+  dadb shell input keyevent 82 || true
+  echo "system_server $before -> $now; heap properties: growth limit" \
+    "$(dadb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'), max $(dadb shell getprop dalvik.vm.heapsize | tr -d '\r')"
+  echo "::endgroup::"
+}
+if [ "${NEUPOD_EMULATOR_PHONE_HEAP:-}" = 1 ]; then
+  phone_heap
+fi
+
 per_file_timeout="${PER_FILE_TIMEOUT:-8m}"
 for file in "${files[@]}"; do
   if [ "$file" = integration_test/folder_access_test.dart ]; then

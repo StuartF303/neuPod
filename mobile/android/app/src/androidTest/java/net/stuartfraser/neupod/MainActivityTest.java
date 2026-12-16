@@ -3,20 +3,17 @@
 package net.stuartfraser.neupod;
 
 import android.Manifest;
-import android.app.ActivityManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Debug;
-import android.util.Log;
 import android.provider.MediaStore;
+import android.util.Log;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 import dev.flutter.plugins.integration_test.FlutterTestRunner;
-import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -31,6 +28,9 @@ import org.junit.runner.RunWith;
 // integration_test/media_store_test.dart only), the rule first grants the app the permission that reads the shared
 // music collection and puts a short WAV in MediaStore under Music/neuPodIT/. That is the test's fixture, written by the
 // test harness; the app itself only reads (test/read_only_guard_test.dart).
+//
+// Every run logs the app's Java heap limit and its peak use under the tag NeupodHeap (startHeapLog); the script prints
+// those lines for each file.
 @RunWith(FlutterTestRunner.class)
 public class MainActivityTest {
   @Rule
@@ -57,34 +57,22 @@ public class MainActivityTest {
     return String.format(java.util.Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
   }
 
-  /** DIAGNOSTIC: logs the app's own Java heap limit and the peak use, and with neupodHeapDump=true dumps the heap once near the limit. */
+  /**
+   * Logs the app's own Java heap limit (Runtime.maxMemory(): the growth limit the zygote gave this process, which is
+   * what an OutOfMemoryError is measured against; the dalvik.vm.* properties can say otherwise, see
+   * tool/android_integration_tests.sh) and then each new peak of the heap in use, in steps of 1 MiB, for the run's log.
+   */
   static void startHeapLog() {
-    Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
-    ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
     Runtime rt = Runtime.getRuntime();
-    Log.i(HEAP_TAG, "maxMemory " + mib(rt.maxMemory()) + " (" + rt.maxMemory() + " bytes); memoryClass " + am.getMemoryClass()
-        + " MiB, largeMemoryClass " + am.getLargeMemoryClass() + " MiB; used " + mib(rt.totalMemory() - rt.freeMemory()));
-    boolean dump = "true".equals(InstrumentationRegistry.getArguments().getString("neupodHeapDump"));
-    File dir = ctx.getExternalFilesDir(null);
+    Log.i(HEAP_TAG, "maxMemory " + mib(rt.maxMemory()) + " (" + rt.maxMemory() + " bytes); used "
+        + mib(rt.totalMemory() - rt.freeMemory()));
     Thread t = new Thread(() -> {
-      long peak = 0;
-      double[] marks = {0.6, 0.75, 0.9};
-      int next = 0;
+      long logged = 0;
       while (true) {
         long used = rt.totalMemory() - rt.freeMemory();
-        if (used > peak + (256 << 10)) {
-          peak = used;
-          Log.i(HEAP_TAG, "peak used " + mib(peak) + " of " + mib(rt.maxMemory()));
-        }
-        if (dump && next < marks.length && used > marks[next] * rt.maxMemory()) {
-          String path = new File(dir, "heap-" + (int) (marks[next] * 100) + ".hprof").getPath();
-          next++;
-          try {
-            Debug.dumpHprofData(path);
-            Log.i(HEAP_TAG, "dumped " + path + " at " + mib(used));
-          } catch (IOException | RuntimeException e) {
-            Log.w(HEAP_TAG, "dump failed: " + e);
-          }
+        if (used >= logged + (1 << 20)) {
+          logged = used;
+          Log.i(HEAP_TAG, "peak used " + mib(used) + " of " + mib(rt.maxMemory()));
         }
         try {
           Thread.sleep(50);
