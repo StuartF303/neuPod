@@ -92,6 +92,13 @@ class DriftTrackStatsStore implements TrackStatsStore {
     }
   });
 
+  /// Reset ratings and play counts (Settings, with a panel to confirm
+  /// first): every row of the stats database's one table goes, every track's
+  /// stars, plays and "last played" with it; the serial starts again from 0.
+  /// The library and the music files are not touched. Returns the number of
+  /// rows removed.
+  Future<int> clearAll() => _stats.delete(_stats.trackStats).go();
+
   /// The numbers kept for [path] of [size] bytes.
   Future<PlayStats> statsAt(String path, int size) async {
     final row = await _row(path, size);

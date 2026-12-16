@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:neupod/app/providers.dart';
 import 'package:neupod/ui/device/device_finish.dart';
 
 /// The device view's switchable choices. Several are the design gate's
@@ -31,10 +35,13 @@ class DeviceViewOptions {
   /// as specified.
   final bool leftEdgeSwipeIsMenu;
 
-  /// The in-app Haptics setting (On by default).
+  /// The in-app Haptics setting (On by default, the device view design's
+  /// section 5). Haptics play only while it is on and the phone's own
+  /// setting is on: the platform APIs obey the phone's (decision 0007).
   final bool haptics;
 
-  /// The Click sound setting (Off by default). A seam only in R1's phase 2.
+  /// The Click sound setting (Off by default): a system sound, so it follows
+  /// the ringer switch (owner decision 13).
   final bool clickSound;
 
   /// The body finish follows the mode: silver in Light, black in Dark
@@ -76,18 +83,73 @@ class DeviceViewOptions {
   );
 }
 
-/// Holds the device view's options. In memory for the design gate; Settings
-/// persists them later.
+/// The settings-file key for Haptics (`true` or `false`).
+const String hapticsSettingKey = 'device.haptics';
+
+/// The settings-file key for Click sound (`true` or `false`).
+const String clickSoundSettingKey = 'device.clickSound';
+
+/// Holds the device view's options. Haptics and Click sound are Settings
+/// rows and are kept in the settings file; the rest are the design gate's
+/// switches, in memory.
 class DeviceViewOptionsNotifier extends Notifier<DeviceViewOptions> {
+  bool _hapticsSet = false;
+  bool _clickSoundSet = false;
+
+  /// Completes when the stored values have been read (each applied unless
+  /// it was changed meanwhile). Never completes with an error.
+  Future<void> loaded = Future<void>.value();
+
   @override
-  DeviceViewOptions build() => const DeviceViewOptions();
+  DeviceViewOptions build() {
+    loaded = _load();
+    return const DeviceViewOptions();
+  }
+
+  Future<void> _load() async {
+    try {
+      final stored = await ref.read(settingsStoreProvider).read();
+      if (!ref.mounted) return;
+      final haptics = stored[hapticsSettingKey];
+      final click = stored[clickSoundSettingKey];
+      state = state.copyWith(
+        haptics: !_hapticsSet && haptics is bool ? haptics : null,
+        clickSound: !_clickSoundSet && click is bool ? click : null,
+      );
+    } on Object catch (e) {
+      debugPrint('neupod: device options not loaded: $e');
+    }
+  }
 
   /// Replaces the options.
-  void set(DeviceViewOptions value) => state = value;
+  void set(DeviceViewOptions value) {
+    final was = state;
+    state = value;
+    _save(was, value);
+  }
 
   /// Changes some options.
   void update(DeviceViewOptions Function(DeviceViewOptions) change) =>
-      state = change(state);
+      set(change(state));
+
+  void _save(DeviceViewOptions was, DeviceViewOptions now) {
+    if (now.haptics != was.haptics) {
+      _hapticsSet = true;
+      unawaited(_put(hapticsSettingKey, now.haptics));
+    }
+    if (now.clickSound != was.clickSound) {
+      _clickSoundSet = true;
+      unawaited(_put(clickSoundSettingKey, now.clickSound));
+    }
+  }
+
+  Future<void> _put(String key, bool value) async {
+    try {
+      await ref.read(settingsStoreProvider).put(key, value);
+    } on Object catch (e) {
+      debugPrint('neupod: $key not saved: $e');
+    }
+  }
 }
 
 /// The device view's options.
