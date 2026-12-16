@@ -114,4 +114,29 @@ void main() {
     expect(await s.deleteNamed('../otg'), isFalse);
     await expectLater(s.writeNamed('a/b', kept([])), throwsArgumentError);
   });
+
+  test(
+    'writes from two stores over one folder never share a temp file',
+    () async {
+      final a = store();
+      final b = store();
+      await Future.wait([
+        for (var i = 0; i < 20; i++)
+          (i.isEven ? a : b).writeOnTheGo(kept(['/$i.flac'])),
+      ]);
+      expect(pathsOf(await store().readOnTheGo()), ['/19.flac']);
+      expect(File('${dir.path}/otg.m3u8.tmp').existsSync(), isFalse);
+    },
+  );
+
+  test('a file without its end line gives way to a whole temp file', () async {
+    Directory(dir.path).createSync(recursive: true);
+    final cut = kept(['/old.flac']);
+    File('${dir.path}/otg.m3u8')
+        .writeAsBytesSync(cut.sublist(0, cut.length - 6));
+    // No whole temp file: the cut file's songs are still the list.
+    expect(pathsOf(await store().readOnTheGo()), ['/old.flac']);
+    File('${dir.path}/otg.m3u8.tmp').writeAsBytesSync(kept(['/new.flac']));
+    expect(pathsOf(await store().readOnTheGo()), ['/new.flac']);
+  });
 }

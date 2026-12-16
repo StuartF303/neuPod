@@ -401,7 +401,7 @@ public class NeupodStoragePlugin: NSObject, FlutterPlugin, NeupodStorageApi, UID
   private var dialogOpen: Bool { pendingPick != nil || pendingFile != nil || pendingExport != nil }
 
   /// The most of a playlist file read at once (the app asks for 256 KiB, as the device reads).
-  private static let maxReadBytes: Int64 = 16 * 1024 * 1024
+  private static let maxReadBytes: Int64 = 1024 * 1024
 
   func pickFile(maxBytes: Int64, completion: @escaping (Result<PickedFile?, Error>) -> Void) {
     if dialogOpen {

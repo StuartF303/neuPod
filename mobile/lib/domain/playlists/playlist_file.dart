@@ -120,7 +120,7 @@ Uint8List encodeExportedPlaylist(
     if (t != null) {
       b.write(
         formatPlaylistEntry(
-          t.relPath,
+          exportLine(t.relPath),
           t.title.isNotEmpty ? t.title : e.title,
           t.artist.isNotEmpty ? t.artist : e.artist,
           t.durationMs > 0 ? t.durationMs ~/ 1000 : e.secs,
@@ -128,13 +128,38 @@ Uint8List encodeExportedPlaylist(
       );
     } else if (e.resolvable) {
       b.write(
-        formatPlaylistEntry(_relative(e.path), e.title, e.artist, e.secs),
+        formatPlaylistEntry(
+          exportLine(_relative(e.path)),
+          e.title,
+          e.artist,
+          e.secs,
+        ),
       );
     } else {
       b.write(formatPlaylistEntry(e.line, e.title, e.artist, e.secs));
     }
   }
   return Uint8List.fromList(utf8.encode(b.toString()));
+}
+
+/// The line an export writes for [rel], a path relative to the playlist's
+/// folder: [rel] itself when the device's reader reads it back as that path,
+/// else `./` and [rel] when that reads back right (a name starting with `#`
+/// or a space, or a first name like `C:` that reads as a drive). A path
+/// neither form keeps (a name with `://`, a backslash or a control character
+/// in it, or one ending in a space) is written as it is: no line the reader
+/// takes can name it.
+String exportLine(String rel) {
+  if (_readsBack(rel, rel)) return rel;
+  final dotted = './$rel';
+  return _readsBack(dotted, rel) ? dotted : rel;
+}
+
+bool _readsBack(String line, String rel) {
+  final read = readPlaylistBytes(utf8.encode('$line\n'), dir: '/d').entries;
+  return read.length == 1 &&
+      read.single.resolvable &&
+      read.single.path == '/d/$rel';
 }
 
 /// The file name an export offers: the playlist's name with the characters

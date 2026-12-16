@@ -226,6 +226,42 @@ void main() {
     );
   });
 
+  group('On-The-Go rewrites', () {
+    test(
+      'a song the library no longer has survives a rewrite, greyed',
+      () async {
+        final p = open();
+        await p.addToOnTheGo([s(1), s(2)]);
+        lib.tracksList.removeWhere((t) => t.id == '2');
+        lib.songsList.removeWhere((x) => x.id == '2');
+        // Adds and removes rewrite the file; the missing song stays in it.
+        await p.addToOnTheGo([s(3)]);
+        await p.removeFromOnTheGo(0);
+        final items = (await p.open(PlaylistRef.onTheGo)).items;
+        expect(items.map((i) => i.state), [
+          PlaylistEntryState.missing,
+          PlaylistEntryState.ok,
+        ]);
+        expect(items.first.entry!.path, '/Artist/Album/002.flac');
+        // Back in the library, it is the song again.
+        lib.add(2, 'Artist/Album/002.flac');
+        expect((await p.open(PlaylistRef.onTheGo)).items.first.song?.id, '2');
+      },
+    );
+
+    test('a song whose path no playlist file can keep is refused', () async {
+      lib.add(500, '${'n' * 255}.flac');
+      final p = open();
+      expect((await p.addToOnTheGo([s(500)])).status, PlaylistStatus.bad);
+      expect(
+        (await p.createPlaylist('X', songs: [s(500)])).status,
+        PlaylistStatus.bad,
+      );
+      // As on the device, the add was still noted.
+      expect(lib.notes, hasLength(1));
+    });
+  });
+
   group('named playlists', () {
     test('create, rename, add, reorder, remove, delete', () async {
       final p = open();

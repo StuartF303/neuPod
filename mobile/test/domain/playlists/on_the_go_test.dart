@@ -147,4 +147,22 @@ void main() {
       expect(namedMove([song(1), song(2)], 1, 0).entries, [song(2), song(1)]);
     });
   });
+
+  test(
+    'a path a playlist file cannot keep is refused, as pls_otg_add does',
+    () {
+      final long = PlaylistEntry(path: '/${'n' * 255}'); // 256 bytes
+      final ok = PlaylistEntry(path: '/${'n' * 254}'); // 255
+      const newline = PlaylistEntry(path: '/A/two\nlines.flac');
+      const backslash = PlaylistEntry(path: '/A/b\\c.flac');
+      const unnormal = PlaylistEntry(path: '/A/../b.flac');
+      for (final bad in [long, newline, backslash, unnormal]) {
+        expect(keepablePath(bad), isFalse, reason: bad.path);
+        expect(onTheGoAdd([], bad).status, PlaylistStatus.bad);
+        expect(namedAdd([], [bad]).status, PlaylistStatus.bad);
+      }
+      expect(keepablePath(ok), isTrue);
+      expect(onTheGoAdd([], ok).status, PlaylistStatus.ok);
+    },
+  );
 }

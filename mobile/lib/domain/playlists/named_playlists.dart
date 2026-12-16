@@ -45,7 +45,7 @@ String freeName(String name, Iterable<String> taken) {
 
 /// [list] with [songs] added at the end.
 ListChange namedAdd(List<PlaylistEntry> list, List<PlaylistEntry> songs) =>
-    songs.any((s) => !s.resolvable || s.path.isEmpty)
+    songs.any((s) => !keepablePath(s))
     ? ListChange(PlaylistStatus.bad, list)
     : ListChange(PlaylistStatus.ok, [...list, ...songs]);
 

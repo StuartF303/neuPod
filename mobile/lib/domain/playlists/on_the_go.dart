@@ -11,6 +11,8 @@
 /// - an add of a song already in the list changes nothing and answers
 ///   [PlaylistStatus.duplicate] (`PLS_DUPLICATE`, "Already in On-The-Go"):
 ///   the paths are compared ignoring ASCII case, as `cmp_nocase` does;
+/// - an add of a song whose path the file cannot keep (over 255 bytes, a
+///   line end) answers [PlaylistStatus.bad] (`pls_otg_add`, `PL_PATH_MAX`);
 /// - an add to a list holding [onTheGoMax] songs changes nothing and answers
 ///   [PlaylistStatus.full] (`PLS_FULL`);
 /// - remove takes an index among all the list's entries, as the rows show
@@ -21,6 +23,7 @@
 /// the queue (owner decision 22).
 library;
 
+import 'package:neupod/domain/playlists/m3u.dart';
 import 'package:neupod/domain/playlists/playlist.dart';
 import 'package:neupod/domain/playlists/track_resolver.dart';
 
@@ -42,6 +45,15 @@ bool sameOnTheGoSong(PlaylistEntry a, PlaylistEntry b) =>
     asciiLower(a.path) == asciiLower(b.path) &&
     (a.folder == null || b.folder == null || a.folder == b.folder);
 
+/// Whether [song]'s path can be kept in a playlist file and read back the
+/// same: `pls_otg_add` refuses a path of [playlistPathMax] bytes or more, and
+/// a path the reader would read as another (one with a line end or a
+/// control character, a `\`, a `://`) would not be the song when read back.
+bool keepablePath(PlaylistEntry song) =>
+    song.resolvable &&
+    song.path.isNotEmpty &&
+    resolvePlaylistPath('/', song.path) == song.path;
+
 /// The entries a rewrite keeps (`rw_cb`).
 List<PlaylistEntry> _kept(List<PlaylistEntry> list) => [
   for (final e in list)
@@ -50,9 +62,7 @@ List<PlaylistEntry> _kept(List<PlaylistEntry> list) => [
 
 /// Adds [song] at the end (`OP_OTG_ADD`).
 ListChange onTheGoAdd(List<PlaylistEntry> list, PlaylistEntry song) {
-  if (!song.resolvable || song.path.isEmpty) {
-    return ListChange(PlaylistStatus.bad, list);
-  }
+  if (!keepablePath(song)) return ListChange(PlaylistStatus.bad, list);
   final kept = _kept(list);
   if (kept.any((e) => sameOnTheGoSong(e, song))) {
     return ListChange(PlaylistStatus.duplicate, list);

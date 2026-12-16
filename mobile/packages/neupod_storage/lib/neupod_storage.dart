@@ -194,9 +194,10 @@ class NeupodStorage {
   Future<PickedFile?> pickFile({required int maxBytes}) =>
       _guard(() => _api.pickFile(maxBytes));
 
-  /// Offers [bytes] as a new file named [name] through the system's save
-  /// dialog. False if the user cancelled. The app never picks the place: the
-  /// user does, in the system's dialog.
+  /// Offers [bytes] as a file named [name] through the system's save dialog
+  /// (on Android, a new document or one the user agreed to replace). False
+  /// if the user cancelled. The app never picks the place: the user does, in
+  /// the system's dialog.
   Future<bool> exportFile(String name, Uint8List bytes) =>
       _guard(() => _api.exportFile(name, bytes));
 

@@ -17,7 +17,10 @@
 ///    whole names compared from the file name back, the shorter of the two
 ///    matching entirely. So a card playlist's `/Music/A/b.flac` finds
 ///    `A/b.flac` in a folder picked at the card's `Music`, and `/A/b.flac`
-///    finds `Music/A/b.flac` in a folder picked at the card's root. The
+///    finds `Music/A/b.flac` in a folder picked at the card's root. At least
+///    two names must match (the file name and its folder), unless both paths
+///    are a bare file name or the track is in the folder the entry names: a
+///    bare `01 Intro.mp3` never finds another album's track. The
 ///    track matching the most names wins; then one in the folder the entry
 ///    names; then one whose path is exactly as long as the entry's; then the
 ///    folder added first; then the lowest library id. Names are compared
@@ -77,6 +80,13 @@ final class TrackResolver {
     for (final c in named) {
       final m = _tail(c.parts, parts, caseless: caseless);
       if (m == 0) continue;
+      // A file name alone is not enough: at least two names must match,
+      // unless both paths are a bare name, or the track is in the folder
+      // the entry names.
+      final bare = c.parts.length == 1 && parts.length == 1;
+      if (m < 2 && !bare && !(folder != null && c.track.folder == folder)) {
+        continue;
+      }
       if (best == null || _better(c, m, best, bestM, parts.length, folder)) {
         best = c;
         bestM = m;

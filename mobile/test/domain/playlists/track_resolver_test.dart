@@ -82,7 +82,11 @@ void main() {
     // all three of the entry's.
     expect(nested.resolve('/a/b/c.flac')?.id, 'c');
     expect(nested.resolve('/z/b/c.flac')?.id, 'b');
-    expect(nested.resolve('/z/c.flac')?.id, 'a');
+    // One name only: not enough, unless both are bare names or the track is
+    // in the folder the entry names.
+    expect(nested.resolve('/z/c.flac'), isNull);
+    expect(nested.resolve('/c.flac')?.id, 'a');
+    expect(nested.resolve('/z/c.flac', folder: 'f')?.id, 'a');
   });
 
   test(
@@ -126,4 +130,18 @@ void main() {
     final one = TrackResolver([t('z', 'f', 1, 'Big Album/01.flac')]);
     expect(one.resolve('/Album/01.flac'), isNull);
   });
+
+  test(
+    'bare file names from a playlist outside the folders stay unresolved',
+    () {
+      final albums = TrackResolver([
+        t('1', 'music', 1, 'Aurora Lane/First Light/01 Intro.mp3'),
+        t('2', 'music', 1, 'Other Band/Second/01 Intro.mp3'),
+      ]);
+      // A playlist read from outside the held folders: its bare lines resolve
+      // against "/", and must not land on some album's 01 Intro.mp3.
+      expect(albums.resolve('/01 Intro.mp3'), isNull);
+      expect(albums.resolve('/02 Song.mp3'), isNull);
+    },
+  );
 }

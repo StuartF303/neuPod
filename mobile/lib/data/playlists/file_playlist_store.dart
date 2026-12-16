@@ -105,6 +105,10 @@ class FilePlaylistStore implements PlaylistStore {
   Future<bool> deleteNamed(String id) async {
     final f = await _named(id);
     if (f == null) return false;
+    return _locked(f.path, () => _delete(f));
+  }
+
+  static Future<bool> _delete(File f) async {
     final temp = File('${f.path}.tmp');
     var had = false;
     if (await f.exists()) {
@@ -129,17 +133,42 @@ class FilePlaylistStore implements PlaylistStore {
     }
   }
 
-  /// [file], or its whole temp file when the file is not there
-  /// (`otg_read_path`); null when neither is.
+  /// [file] when it is whole (it ends in `# end`), else its whole temp
+  /// file (`otg_read_path`), else [file] as it is (a file cut by something
+  /// other than this store: its songs before the cut are still the list);
+  /// null when there is neither.
   static Future<Uint8List?> _read(File file) async {
-    if (await file.exists()) return file.readAsBytes();
+    final main = await file.exists() ? await file.readAsBytes() : null;
+    if (main != null && isWholeKeptFile(main)) return main;
     final temp = File('${file.path}.tmp');
-    if (!await temp.exists()) return null;
-    final bytes = await temp.readAsBytes();
-    return isWholeKeptFile(bytes) ? bytes : null;
+    if (await temp.exists()) {
+      final bytes = await temp.readAsBytes();
+      if (isWholeKeptFile(bytes)) return bytes;
+    }
+    return main;
   }
 
-  Future<void> _write(File file, Uint8List bytes) async {
+  /// The write or delete under way for each file, across every store in the
+  /// process, so two never share a temp file.
+  static final _busy = <String, Future<void>>{};
+
+  /// Runs [op] once every write or delete of [path] asked for before it is
+  /// done.
+  static Future<T> _locked<T>(String path, Future<T> Function() op) {
+    final before = _busy[path] ?? Future<void>.value();
+    final done = before.then((_) => op());
+    final tail = done.then<void>((_) {}, onError: (Object _) {});
+    _busy[path] = tail;
+    tail.then((_) {
+      if (identical(_busy[path], tail)) _busy.remove(path);
+    });
+    return done;
+  }
+
+  Future<void> _write(File file, Uint8List bytes) =>
+      _locked(file.path, () => _writeNow(file, bytes));
+
+  Future<void> _writeNow(File file, Uint8List bytes) async {
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.tmp');
     await temp.writeAsBytes(bytes, flush: true);

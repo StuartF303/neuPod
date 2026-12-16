@@ -48,12 +48,13 @@ import java.util.concurrent.Executors
  *
  * - [pickFile] opens one playlist file with ACTION_OPEN_DOCUMENT and reads it (read only, no grant kept);
  *   [exportFile] offers a playlist through ACTION_CREATE_DOCUMENT, the system's save dialog, and writes
- *   the bytes into the one new document the user made there, nowhere else.
+ *   the bytes into the one document the user chose there (a new one, or one the user agreed to replace),
+ *   nowhere else; an export that wrote nothing deletes the empty document it left.
  *
  * Every ContentResolver (binder) call runs off the platform thread: walks and
  * root queries on one executor, opens on another (a provider can block an open).
  * Nothing here writes, moves or deletes a document of a folder the app holds, and no write permission
- * is ever requested or taken (the export's one new document is the user's choice in the save dialog).
+ * is ever requested or taken (the export's one document is the user's choice in the save dialog).
  */
 class NeupodStoragePlugin :
     FlutterPlugin,
@@ -679,23 +680,57 @@ class NeupodStoragePlugin :
     }
 
     private fun exportChosen(resultCode: Int, data: Intent?): Boolean {
-        val callback = pendingExport ?: return true
+        val callback = pendingExport
         val bytes = pendingExportBytes
         pendingExport = null
         pendingExportBytes = null
         val uri = data?.data
-        if (resultCode != Activity.RESULT_OK || uri == null || bytes == null) {
-            callback(Result.success(false))
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            callback?.invoke(Result.success(false))
+            return true
+        }
+        if (callback == null || bytes == null) {
+            // The activity was recreated while the dialog was open: the bytes are gone, and the document the
+            // user made is left empty. Take that empty document away again (never one with anything in it).
+            removeIfEmpty(uri)
             return true
         }
         background(openExecutor, callback) {
-            // The new, empty document the user just made in the save dialog: the only place written.
-            val stream = resolver.openOutputStream(uri, "w")
-                ?: throw FlutterError("write-failed", "the provider returned no stream")
-            stream.use { it.write(bytes) }
+            // The document the user chose in the save dialog: a new one, or an existing one the user agreed to
+            // replace. "wt" truncates, so a shorter playlist over a longer file leaves nothing of the old one.
+            try {
+                val stream = resolver.openOutputStream(uri, "wt")
+                    ?: throw FlutterError("write-failed", "the provider returned no stream")
+                stream.use { it.write(bytes) }
+            } catch (e: Exception) {
+                removeIfEmpty(uri)
+                throw if (e is FlutterError) e else FlutterError("write-failed", e.message)
+            }
             true
         }
         return true
+    }
+
+    /**
+     * Deletes the export document [uri] if it holds nothing (a save that wrote nothing into the document the user
+     * made): a document with any bytes in it is the user's and is left alone. Best effort, off the platform thread.
+     */
+    private fun removeIfEmpty(uri: Uri) {
+        val on = openExecutor ?: return
+        try {
+            on.execute {
+                try {
+                    val size = resolver.query(uri, arrayOf(Document.COLUMN_SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+                    }
+                    if (size == 0L) DocumentsContract.deleteDocument(resolver, uri)
+                } catch (_: Exception) {
+                    // The provider refused or the document is gone: nothing more to do.
+                }
+            }
+        } catch (_: Exception) {
+            // Detached: the executor is gone.
+        }
     }
 
     // iCloud downloads (owner decision 7) are iOS only: an Android walk never reports a file as not downloaded (the
@@ -731,7 +766,7 @@ class NeupodStoragePlugin :
         const val REQUEST_EXPORT = 0x4e53
 
         /** The most of a playlist file read at once (the app asks for 256 KiB, as the device reads). */
-        const val MAX_READ_BYTES = 16 * 1024 * 1024
+        const val MAX_READ_BYTES = 1024 * 1024
         const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         const val PRIMARY_PREFIX = "primary:"
 

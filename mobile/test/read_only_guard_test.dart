@@ -342,10 +342,20 @@ const _allowed = <_Allowed>[
   _Allowed(
     'packages/neupod_storage/android/src/main/kotlin/net/stuartfraser/'
         'neupod_storage/NeupodStoragePlugin.kt',
-    'val stream = resolver.openOutputStream(uri, "w")',
-    'exportFile: the one new, empty document the owner has just made in the '
-        "system's save dialog (ACTION_CREATE_DOCUMENT, which never replaces an "
-        'existing file); no other document is ever opened for writing',
+    'val stream = resolver.openOutputStream(uri, "wt")',
+    'exportFile: the one document the owner has just chosen in the '
+        "system's save dialog (ACTION_CREATE_DOCUMENT): a new one, or an "
+        'existing one the owner confirmed replacing there, so it is written '
+        'truncating ("wt"); no other document is ever opened for writing',
+  ),
+  _Allowed(
+    'packages/neupod_storage/android/src/main/kotlin/net/stuartfraser/'
+        'neupod_storage/NeupodStoragePlugin.kt',
+    'if (size == 0L) DocumentsContract.deleteDocument(resolver, uri)',
+    'exportFile: deletes that same export document only when it holds '
+        'nothing (the activity was recreated, or the write failed), so a '
+        'save never leaves an empty file behind; a document with any bytes '
+        'in it is never deleted',
   ),
   _Allowed(
     'packages/neupod_storage/ios/neupod_storage/Sources/neupod_storage/'

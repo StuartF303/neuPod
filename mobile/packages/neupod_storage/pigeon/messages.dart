@@ -273,11 +273,12 @@ abstract class NeupodStorageApi {
   @asyncCallback
   PickedFile? pickFile(int maxBytes);
 
-  /// Offers [bytes] as a new file named [name] through the system's save
+  /// Offers [bytes] as a file named [name] through the system's save
   /// dialog, where the user chooses the place: Android
-  /// `ACTION_CREATE_DOCUMENT` (a new document: SAF never replaces an
-  /// existing file) and the bytes written to that one new document only;
-  /// iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
+  /// `ACTION_CREATE_DOCUMENT`, the bytes written (truncating, mode `wt`) to
+  /// the one document it returns: a new one, or an existing one when the
+  /// user confirmed replacing it; a save that wrote nothing deletes the
+  /// document it left empty (never one with anything in it). iOS `UIDocumentPickerViewController(forExporting:asCopy:)` from a copy
   /// in the app's temporary folder, which the system copies and the app then
   /// removes. The app itself never writes into a library folder. Returns
   /// false if the user cancelled.

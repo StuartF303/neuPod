@@ -153,4 +153,42 @@ void main() {
       expect(importedName('.m3u'), '.m3u');
     });
   });
+
+  test('an export read back gives every path it wrote, awkward names too', () {
+    const rels = [
+      'Plain/01 Song.flac',
+      '#1 Record/01 Hash.flac', // would be a comment
+      ' Lead space/01.flac', // would be trimmed
+      'C:/01 Drive.flac', // would read as a drive letter
+      'a:b/c.flac',
+      'Deep/#x/ y/z.flac',
+    ];
+    final tracks = [
+      for (final (i, r) in rels.indexed)
+        LibraryTrack(
+          id: '$i',
+          folder: 'f',
+          folderOrder: 1,
+          relPath: r,
+          size: 1,
+          mtime: 1,
+        ),
+    ];
+    final bytes = encodeExportedPlaylist('N', [
+      for (final t in tracks) PlaylistEntry(path: t.path),
+    ], tracks);
+    for (final dir in ['/', '/Music', '/a/b']) {
+      final read = readPlaylistBytes(bytes, dir: dir);
+      final base = dir == '/' ? '' : dir;
+      expect(read.entries.map((e) => e.path), [
+        for (final r in rels) '$base/$r',
+      ]);
+    }
+    final text = utf8.decode(bytes);
+    expect(text, contains('\nPlain/01 Song.flac\n'));
+    expect(text, contains('\n./#1 Record/01 Hash.flac\n'));
+    expect(text, contains('\n./C:/01 Drive.flac\n'));
+    expect(exportLine('a:b/c.flac'), './a:b/c.flac'); // reads as drive a:
+    expect(exportLine('ab:c/d.flac'), 'ab:c/d.flac');
+  });
 }

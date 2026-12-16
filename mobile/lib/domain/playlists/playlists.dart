@@ -304,6 +304,16 @@ final class Playlists implements PlaylistActions {
   @override
   Future<OnTheGoAdd> addToOnTheGo(List<Song> songs) => _serial(() async {
     final found = await _tracksOf(songs);
+    // The device notes the track in its plays store when the add is asked
+    // for (`p2_add_otg`, as it posts the request), whatever the add answers.
+    for (final (_, t) in found) {
+      if (t == null) continue;
+      try {
+        await _library.note(t.path, t.size);
+      } on Object {
+        // A note that cannot be kept changes nothing the owner sees here.
+      }
+    }
     final List<PlaylistEntry> now;
     try {
       now = (await _readOnTheGo()).entries;
@@ -320,16 +330,6 @@ final class Playlists implements PlaylistActions {
     final (result, next) = onTheGoAddAll(now, adds);
     if (result.added > 0 && await _writeOnTheGo(next) != PlaylistStatus.ok) {
       return const OnTheGoAdd(status: PlaylistStatus.error);
-    }
-    // The device notes the track in its plays store with every add
-    // (`p2_add_otg`), whatever the add answered.
-    for (final (_, t) in found) {
-      if (t == null) continue;
-      try {
-        await _library.note(t.path, t.size);
-      } on Object {
-        // A note that cannot be kept changes nothing the owner sees here.
-      }
     }
     return result;
   });
@@ -418,7 +418,11 @@ final class Playlists implements PlaylistActions {
     if (found.any((f) => f.$2 == null)) {
       return (status: PlaylistStatus.bad, ref: null);
     }
-    return _create(name, [for (final (_, t) in found) _entryOf(t!)]);
+    final entries = [for (final (_, t) in found) _entryOf(t!)];
+    if (!entries.every(keepablePath)) {
+      return (status: PlaylistStatus.bad, ref: null);
+    }
+    return _create(name, entries);
   });
 
   Future<PlaylistStatus> _changeNamed(
@@ -541,7 +545,8 @@ final class Playlists implements PlaylistActions {
         for (final m in read.entries) {
           final e = PlaylistEntry.fromM3u(m, folder: picked.folder);
           final t = resolver.resolveEntry(e);
-          if (t == null) {
+          // A song whose path a playlist file cannot keep stays as read.
+          if (t == null || !keepablePath(_entryOf(t))) {
             unresolved++;
             entries.add(e);
             continue;
