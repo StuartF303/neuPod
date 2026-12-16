@@ -50,9 +50,9 @@ import java.nio.ByteOrder
  * n-th start in the sink is the n-th entry. (The sink's configuration names a period too, but a
  * decoder renderer that reads ahead, as the ALAC one does, can name the next one.)
  *
- * **What is heard, at a flush.** The capture is taken as the sink takes the PCM, ahead of the
- * AudioTrack by what it buffers. A flush drops what the AudioTrack has not played yet, so at a
- * flush the capture is cut back to what was heard: the sink's played position
+ * **What is heard, at a queue edit's re-seek.** The capture is taken as the sink takes the PCM,
+ * ahead of the AudioTrack by what it buffers. A flush drops what the AudioTrack has not played yet,
+ * so at the flush of an edit's re-seek (below) the capture is cut back to what was heard: the sink's played position
  * (`getCurrentPositionUs`, renderer time), placed in the file by the renderer time of each start's
  * first buffer. Starts after that point (a next entry the sink had taken but nobody heard) go too.
  * Without this, a flush mid-entry would show the unplayed stretch twice.
@@ -207,7 +207,9 @@ object PcmRecorder {
             } catch (_: RuntimeException) {
                 AudioSink.CURRENT_POSITION_NOT_SET
             }
-            synchronized(lock) { if (heard != AudioSink.CURRENT_POSITION_NOT_SET) cutBackTo(heard) }
+            synchronized(lock) {
+                if (heard != AudioSink.CURRENT_POSITION_NOT_SET && editReseek()) cutBackTo(heard)
+            }
             sinkFlushed()
             super.flush()
         }
@@ -237,6 +239,15 @@ object PcmRecorder {
             entries.add(edited)
         }
     }
+
+    /**
+     * A flush now is a queue edit's re-seek ([queueEdited], within [EDIT_FLUSH_MS]). Only those are
+     * cut back: a seek's capture is started after its flush, and at the end of the queue (a stop,
+     * a clear) the sink has played what it took, while its reported position may trail it.
+     * Lock held.
+     */
+    private fun editReseek(): Boolean =
+        editedEntry != null && android.os.SystemClock.elapsedRealtime() - editedAt < EDIT_FLUSH_MS
 
     /**
      * Cuts the capture back to renderer time [heardUs] (what the AudioTrack played), dropping the
