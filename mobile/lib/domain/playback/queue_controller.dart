@@ -616,7 +616,9 @@ final class QueueController {
   /// The session queue's play order, entry by slot.
   List<int> _playOrder() {
     final q = _session.queue;
-    return List.unmodifiable([for (var s = 0; s < q.length; s++) q.entryAt(s)!]);
+    return List.unmodifiable([
+      for (var s = 0; s < q.length; s++) q.entryAt(s)!,
+    ]);
   }
 
   /// The player's order ([_order], from before an edit) is the queue's

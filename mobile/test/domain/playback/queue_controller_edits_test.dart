@@ -410,9 +410,7 @@ void main() {
       await c.play(_items(2), 0);
       await rig.settle();
       expect(
-        [for (final e in c.upNext.entries) e.id]
-            .toSet()
-            .intersection(ids.toSet()),
+        {for (final e in c.upNext.entries) e.id}.intersection(ids.toSet()),
         isEmpty,
       );
     });

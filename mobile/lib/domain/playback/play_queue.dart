@@ -664,9 +664,7 @@ final class PlayQueue {
   /// numbers before the renumbering), ascending.
   List<int> clearAfterCurrent() {
     if (_count == 0) return const [];
-    final gone = <int>{
-      for (var s = _pos + 1; s < _count; s++) entryAt(s)!,
-    };
+    final gone = <int>{for (var s = _pos + 1; s < _count; s++) entryAt(s)!};
     dropEntries(gone);
     return gone.toList()..sort();
   }

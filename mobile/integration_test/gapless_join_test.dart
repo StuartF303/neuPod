@@ -23,11 +23,25 @@
 // A play during which the output dropped out (an audio overload, see
 // EngineDriver.undisturbed) is not measured: the pair is played again, up
 // to three times. A play without a dropout is checked as above.
+//
+// Queue edits while A plays (spec owner decision 22: Play Next, Add to
+// Queue, Move, Remove), made through the app's queue controller on the real
+// engine: the engine's queue and the controller's agree after the edits (B
+// next, in both), and A still joins B with no gap: the capture around B's
+// mark is the source's join window, sample for sample. An edit that changes
+// the song after A may make the engine play A again from where it is (iOS
+// reschedules), so A's own mark is not compared; the window, 128 frames
+// either side of the join, is.
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:neupod/audio/neupod_player.dart';
+import 'package:neupod/domain/playback/playback_modes.dart';
+import 'package:neupod/domain/playback/queue_controller.dart';
+import 'package:neupod/domain/playback/queue_item.dart';
+import 'package:neupod/domain/playback/resume.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
 import 'support/engine_driver.dart';
@@ -231,4 +245,171 @@ void main() {
       await log.close();
     }
   });
+
+  group('queue edits while A plays keep the join', () {
+    // On the file's one plugin instance (a new one would take the engine's
+    // events from the driver); never disposed, which would unregister it.
+    late final player = NeupodPlayer(audio);
+
+    QueueItem item(String file, String id) =>
+        QueueItem(id: id, uri: file, duration: const Duration(seconds: 1));
+
+    int idOf(QueueController c, String trackId) =>
+        c.upNext.entries.firstWhere((e) => e.track.id == trackId).id;
+
+    /// Plays [start] from its first song (pair A) through a queue
+    /// controller, makes [edits] while A plays (given B, to add), checks that the engine and
+    /// the controller then both hold A, B with B next, lets B play out, and
+    /// checks the join in the capture.
+    Future<void> editedJoin(
+      String name,
+      List<String> start,
+      Future<void> Function(QueueController c, QueueItem b) edits,
+    ) async {
+      final p = pair('gapless_flac');
+      final window = p['join_window'] as Map<String, dynamic>;
+      final joinFrame = p['join_frame'] as int;
+      final a = await fixtures.uri(p['a'] as String);
+      final b = await fixtures.uri(p['b'] as String);
+      final x = await fixtures.uri(pair('mismatch_flac')['a'] as String);
+      final files = {'A': a, 'B': b, 'X': x};
+      final (cap, idB) = await untilUndisturbed(name, () async {
+        final c = QueueController(
+          player: player,
+          settings: _Modes(),
+          resume: _NoResume(),
+          entropy: () => 1,
+          nowMs: () => 0,
+        );
+        try {
+          String? idB;
+          final cap = await driver.capture(name, () async {
+            await c.play([for (final f in start) item(files[f]!, f)], 0);
+            final q = player.queueId!;
+            await driver.reaches(
+              q,
+              (e) => e.index == 0 && e.isPlaying,
+              reason: 'A playing',
+            );
+            final took = Stopwatch()..start();
+            await edits(c, item(b, 'B'));
+            took.stop();
+            final engine = await audio.getQueue();
+            expect(
+              [for (final i in engine.items) i.uri],
+              [a, b],
+              reason: '$name: the engine\'s queue after the edits',
+            );
+            expect(
+              engine.index,
+              0,
+              reason:
+                  '$name: A still playing after the edits '
+                  '(${took.elapsedMilliseconds} ms)',
+            );
+            expect(
+              [for (final e in c.upNext.entries) e.track.uri],
+              [a, b],
+              reason: '$name: the controller\'s queue after the edits',
+            );
+            final pq = c.session.queue;
+            expect(pq.position, 0);
+            expect(
+              pq.peekAuto(),
+              pq.entryAt(1),
+              reason: '$name: the look-ahead is B, as in the engine',
+            );
+            idB = engine.items[1].id;
+            await driver.reaches(
+              q,
+              (e) => e.index == 1 && e.status == EngineStatus.ended,
+              reason: '$name: B played out',
+            );
+          });
+          return ((cap, idB!), cap.info);
+        } finally {
+          await c.dispose();
+        }
+      }, reset: driver.reset);
+
+      final wav = cap.wav;
+      final markB = cap.markOf(idB);
+      expect(markB, isNotNull, reason: '$name: no capture mark for B');
+      // Where A's first frame would be, had it played straight through.
+      final base = markB! - joinFrame;
+      final first = window['first_frame'] as int;
+      final len = window['length'] as int;
+      expect(base + first, greaterThanOrEqualTo(0));
+      final ch = [
+        (window['ch0'] as List).cast<int>(),
+        (window['ch1'] as List).cast<int>(),
+      ];
+      var worst = 0.0;
+      for (var i = 0; i < len; i++) {
+        for (var c = 0; c < 2; c++) {
+          final e = (wav.scaled(base + first + i, c, 16) - ch[c][i]).abs();
+          if (e > worst) worst = e;
+        }
+      }
+      expect(
+        worst,
+        window['max_abs_error'] ?? 0,
+        reason:
+            '$name: around the join the capture must be the source (no '
+            'gap, no frame dropped or added); worst sample error $worst',
+      );
+      final step =
+          wav.scaled(base + joinFrame, 0, 16) -
+          wav.scaled(base + joinFrame - 1, 0, 16);
+      expect(step.round(), p['join_step_ch0'], reason: '$name: join step');
+    }
+
+    testWidgets('Play Next B, then remove the song after it', (tester) async {
+      await editedJoin('edit_play_next', ['A', 'X'], (c, b) async {
+        await c.playNext([b]);
+        await c.remove(idOf(c, 'X'));
+      });
+    });
+
+    testWidgets('move B up to play next, remove the song between', (
+      tester,
+    ) async {
+      await editedJoin('edit_move', ['A', 'X', 'B'], (c, b) async {
+        await c.move(idOf(c, 'B'), 1);
+        await c.remove(idOf(c, 'X'));
+      });
+    });
+
+    testWidgets('Add to Queue on the last song', (tester) async {
+      await editedJoin('edit_add', ['A'], (c, b) async {
+        await c.addToQueue([b]);
+      });
+    });
+  });
+}
+
+/// The saved modes, in memory: shuffle off, repeat off, gapless on.
+final class _Modes implements PlaybackSettingsStore {
+  PlaybackModes _modes = PlaybackModes.defaults;
+
+  @override
+  Future<PlaybackModes> load() async => _modes;
+
+  @override
+  Future<void> save(PlaybackModes modes) async => _modes = modes;
+}
+
+/// No resume record (not under test here).
+final class _NoResume implements ResumeStore {
+  @override
+  Future<(ResumeQueue?, ResumePlace?)> load() async => (null, null);
+
+  @override
+  Future<void> saveQueue(ResumeQueue queue) async {}
+
+  @override
+  Future<void> savePlace(ResumePlace place) async {}
+
+  @override
+  Future<void> clear() async {}
 }
