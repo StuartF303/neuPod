@@ -233,6 +233,12 @@ const _allowed = <_Allowed>[
     'drift: deletes an emptied track_stats row (no rating, never noted) of '
         'the stats database, not a file (decision 0011)',
   ),
+  _Allowed(
+    'lib/data/db/drift_track_stats_store.dart',
+    'Future<int> clearAll() => _stats.delete(_stats.trackStats).go();',
+    'drift: Settings > Reset ratings and play counts deletes every '
+        'track_stats row of the stats database, not a file (decision 0011)',
+  ),
   // The wheel text entry's `delete` key (backspace): an enum value, no file.
   _Allowed(
     'lib/ui/screens/search/search_session.dart',

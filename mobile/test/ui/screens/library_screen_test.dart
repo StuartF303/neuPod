@@ -106,8 +106,10 @@ Future<ShellRig> _openLibrary(
   );
   await _step(tester, rig, 2); // Settings
   await _select(tester, rig);
+  // About, Style, Mode, Custom look, Click sound, Haptics, Gapless playback,
+  // Shuffle, Repeat, Resume playing, Library.
+  await _step(tester, rig, 10);
   expect(_row('Library'), findsOneWidget);
-  await _step(tester, rig, 3); // Style, Mode, Custom look, Library
   await _select(tester, rig);
   expect(rig.container.read(shellProvider).top!.name, 'Library');
   return rig;

@@ -16,6 +16,7 @@ import 'package:neupod/app/providers.dart';
 import 'package:neupod/data/playback/drift_track_sizes.dart';
 import 'package:neupod/data/playback/file_resume_store.dart';
 import 'package:neupod/data/playback/settings_playback_store.dart';
+import 'package:neupod/data/settings/resume_playing_setting.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/playback_modes.dart';
 import 'package:neupod/domain/playback/queue_controller.dart';
@@ -191,6 +192,9 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
     placesOf: (items) =>
         ref.read(trackFilesProvider).placesOf([for (final i in items) i.id]),
+    // Resume playing (owner decision 23): read from the settings file when
+    // a saved queue is restored.
+    resumePlaying: () => readResumePlaying(ref.read(settingsStoreProvider)),
     log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());
@@ -206,14 +210,16 @@ final playbackModesProvider = StreamProvider<PlaybackModes>((ref) async* {
   yield* controller.modeChanges;
 });
 
-/// Gapless on or off (a saved setting, on by default; its Settings row is
-/// phase 6).
+/// Gapless on or off (a saved setting, on by default; Settings > Gapless
+/// playback).
 final gaplessProvider = Provider<bool>(
   (ref) => ref.watch(playbackModesProvider).value?.gapless ?? true,
 );
 
-/// At app launch: adopts the queue Android's service kept playing, or
-/// restores the saved one, paused; and saves the place whenever the app
+/// At app launch: adopts the queue Android's service kept playing, as it
+/// is, or restores the saved one, paused, or playing again when it was
+/// playing and Resume playing is On (owner decision 23,
+/// [QueueController.resumePlaying]); and saves the place whenever the app
 /// leaves the front.
 final playbackLaunchProvider = FutureProvider<void>((ref) async {
   final controller = ref.watch(queueControllerProvider);

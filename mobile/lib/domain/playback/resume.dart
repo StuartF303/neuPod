@@ -11,9 +11,9 @@
 ///   at once; a periodic update while playing at most every
 ///   [resumePeriod] (`RESUME_PERIOD_MS`; [ResumeWrites]);
 /// - at launch, [resumePlan] decides where to start (`resume_plan`), and
-///   playback comes back paused (`player_resume_folder` with the default
-///   "Resume playing" off; that setting is an open owner question, so the
-///   app does not have it).
+///   playback comes back playing only when it was playing and Resume
+///   playing is on (`player_resume_autoplay() && r.playing`; owner decision
+///   23, default On here), otherwise paused.
 ///
 /// Where the app keeps more than the device: the device rebuilds its folder
 /// queue with the saved modes and a fresh shuffle; the app keeps the whole
