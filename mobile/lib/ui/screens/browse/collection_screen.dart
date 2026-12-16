@@ -72,8 +72,11 @@ class CollectionScreen extends ConsumerWidget {
                               (_) => SongListScreen(
                                 title: 'All Songs',
                                 load: songs,
+                                indexed: false,
                               ),
                             ),
+                            // All Songs is the artist's or genre's songs.
+                            menu: queueRowMenu(ref, title: title, songs: songs),
                           ),
                           for (final a in list)
                             albumItem(
@@ -85,6 +88,7 @@ class CollectionScreen extends ConsumerWidget {
                                 a.title,
                                 (_) => AlbumScreen(albumId: a.id),
                               ),
+                              menu: albumRowMenu(ref, a),
                             ),
                         ],
                       );

@@ -32,12 +32,17 @@ enum ShellDestination {
   nowPlaying,
 
   /// Search, typed with the wheel (the Music menu's last item).
-  search;
+  search,
+
+  /// Up Next, the queue (Now Playing's Select menu; owner decision 22). A
+  /// stand-in until its screen registers.
+  upNext;
 
   /// The name on the screen.
   String get title => switch (this) {
     nowPlaying => 'Now Playing',
     search => 'Search',
+    upNext => 'Up Next',
   };
 }
 

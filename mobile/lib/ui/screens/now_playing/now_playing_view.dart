@@ -17,6 +17,7 @@ import 'package:neupod/ui/components/status_bar.dart';
 import 'package:neupod/ui/screens/common/scroll_window.dart';
 import 'package:neupod/ui/screens/now_playing/now_playing_format.dart';
 import 'package:neupod/ui/screens/now_playing/now_playing_options.dart';
+import 'package:neupod/ui/screens/now_playing/ticker_text.dart';
 import 'package:neupod/ui/style/icons/neupod_glyphs.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 import 'package:neupod/ui/style/neupod_type.dart';
@@ -33,23 +34,45 @@ enum NowPlayingMode {
   /// Seek mode: the target in amber.
   seek,
 
-  /// Page 2: the rating, shuffle, repeat and the way to the queue.
+  /// Page 2: Now Playing's Select menu.
   page2,
 }
 
-/// The rows of page 2, in order.
+/// The rows of page 2, in order: the firmware's page 2 (`p2_row_t` in
+/// `app/ui/ui_nowplaying.c`: Shuffle, Repeat, Gapless, Add to On-The-Go, Go
+/// to album, Go to artist) after the Rating row (owner decision 13: the
+/// stars are a Rating row set with the wheel), and then the app's Up Next
+/// (owner decision 22: the queue screen opens from Now Playing's Select
+/// menu), added at the end so the device's rows keep their order.
 enum Page2Row {
   /// The five stars.
-  rating,
+  rating('Rating'),
 
   /// Shuffle on or off.
-  shuffle,
+  shuffle('Shuffle'),
 
   /// Repeat off, all or one.
-  repeat,
+  repeat('Repeat'),
 
-  /// Opens the queue.
-  queue,
+  /// Gapless on or off (`player_set_gapless`).
+  gapless('Gapless'),
+
+  /// Adds the song playing to On-The-Go.
+  addToOnTheGo('Add to On-The-Go'),
+
+  /// Opens the song's album.
+  goToAlbum('Go to album'),
+
+  /// Opens the song's artist.
+  goToArtist('Go to artist'),
+
+  /// Opens Up Next, the queue.
+  upNext('Up Next');
+
+  const Page2Row(this.title);
+
+  /// The row's words.
+  final String title;
 }
 
 /// The track and the player's state, as Now Playing draws them.
@@ -71,6 +94,10 @@ class NowPlayingData {
     this.rating = 0,
     this.queueLabel,
     this.contextLabel,
+    this.gapless = true,
+    this.canAddToOnTheGo = false,
+    this.canGoToAlbum = false,
+    this.canGoToArtist = false,
   });
 
   /// The title.
@@ -114,6 +141,21 @@ class NowPlayingData {
 
   /// What a screen reader says for [queueLabel] (`track 3 of 12`).
   final String? contextLabel;
+
+  /// Gapless is on (page 2).
+  final bool gapless;
+
+  /// Page 2's Add to On-The-Go can be used; greyed otherwise, as the
+  /// firmware dims it where there are no playlists (`PLS_AVAILABLE`).
+  final bool canAddToOnTheGo;
+
+  /// The song is in the library with an album: Go to album is not greyed
+  /// (`album_id != LIB_NONE`).
+  final bool canGoToAlbum;
+
+  /// The song's album has an artist (not a compilation): Go to artist is not
+  /// greyed (`artist_id != LIB_NONE`).
+  final bool canGoToArtist;
 
   /// `Album · Year`, or whichever part there is.
   String? get albumLine {
@@ -247,12 +289,14 @@ class NowPlayingView extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            NeupodText(data.title, type.large(t.ink)),
+            // The device's tickers (`line_label()`): each line scrolls round
+            // when it does not fit.
+            TickerText(data.title, type.large(t.ink)),
             const SizedBox(height: 6),
-            NeupodText(data.artist, type.body(t.ink2)),
+            TickerText(data.artist, type.body(t.ink2)),
             if (!seek && data.albumLine != null) ...[
               const SizedBox(height: 4),
-              NeupodText(data.albumLine!, type.small(t.ink2)),
+              TickerText(data.albumLine!, type.small(t.ink2)),
             ],
             const Spacer(),
             if (seek)
@@ -364,55 +408,72 @@ class NowPlayingView extends StatelessWidget {
   Widget _page2(BuildContext context) {
     final theme = NeupodTheme.of(context);
     final tier = theme.tier;
-    final focused = page2Focus.index;
+    final focused = page2Focus;
+    final count = Page2Row.values.length;
+    RowSelection sel(Page2Row row) =>
+        focused == row ? RowSelection.selected : RowSelection.none;
+    String at(Page2Row row) => '${row.index + 1} of $count';
+    String onOff(bool on) => on ? 'On' : 'Off';
+
+    Widget row(
+      Page2Row r, {
+      String? value,
+      bool chevron = false,
+      bool enabled = true,
+    }) => NeupodRow(
+      title: r.title,
+      value: value,
+      chevron: chevron,
+      // A greyed row, as the firmware dims it (`out->dim`): the bar still
+      // lands on it, and Select does nothing.
+      disabledReason: enabled ? null : '',
+      selection: sel(r),
+      position: at(r),
+      onTap: () => onPage2Tap?.call(r),
+    );
+
     final rows = <Widget>[
-      _RatingRow(
-        rating: data.rating,
-        selected: focused == Page2Row.rating.index,
-        editing: ratingEditing,
-        onTap: () => onPage2Tap?.call(Page2Row.rating),
-      ),
-      NeupodRow(
-        title: 'Shuffle',
-        value: data.shuffle ? 'On' : 'Off',
-        selection: focused == Page2Row.shuffle.index
-            ? RowSelection.selected
-            : RowSelection.none,
-        position: '2 of 4',
-        onTap: () => onPage2Tap?.call(Page2Row.shuffle),
-      ),
-      NeupodRow(
-        title: 'Repeat',
-        value: switch (data.repeat) {
-          RepeatState.off => 'Off',
-          RepeatState.all => 'All',
-          RepeatState.one => 'One',
+      for (final r in Page2Row.values)
+        switch (r) {
+          Page2Row.rating => _RatingRow(
+            rating: data.rating,
+            selected: focused == Page2Row.rating,
+            editing: ratingEditing,
+            onTap: () => onPage2Tap?.call(Page2Row.rating),
+          ),
+          Page2Row.shuffle => row(r, value: onOff(data.shuffle)),
+          Page2Row.repeat => row(
+            r,
+            value: switch (data.repeat) {
+              RepeatState.off => 'Off',
+              RepeatState.all => 'All',
+              RepeatState.one => 'One',
+            },
+          ),
+          Page2Row.gapless => row(r, value: onOff(data.gapless)),
+          Page2Row.addToOnTheGo => row(r, enabled: data.canAddToOnTheGo),
+          Page2Row.goToAlbum => row(
+            r,
+            chevron: true,
+            enabled: data.canGoToAlbum,
+          ),
+          Page2Row.goToArtist => row(
+            r,
+            chevron: true,
+            enabled: data.canGoToArtist,
+          ),
+          Page2Row.upNext => row(r, chevron: true),
         },
-        selection: focused == Page2Row.repeat.index
-            ? RowSelection.selected
-            : RowSelection.none,
-        position: '3 of 4',
-        onTap: () => onPage2Tap?.call(Page2Row.repeat),
-      ),
-      NeupodRow(
-        title: 'Queue',
-        chevron: true,
-        selection: focused == Page2Row.queue.index
-            ? RowSelection.selected
-            : RowSelection.none,
-        position: '4 of 4',
-        onTap: () => onPage2Tap?.call(Page2Row.queue),
-      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AlbumHeader(
-          artist: data.title,
-          details: [
-            data.artist,
+        _Page2Header(
+          title: data.title,
+          line2: [
+            if (data.artist.isNotEmpty) data.artist,
             if (data.album != null && data.album!.isNotEmpty) data.album!,
-          ],
+          ].join(' · '),
           art: data.art,
         ),
         Expanded(
@@ -420,12 +481,62 @@ class NowPlayingView extends StatelessWidget {
             topRule: true,
             child: ScrollWindow(
               heights: [for (final _ in rows) tier.rowHeight],
-              selected: focused,
+              selected: focused.index,
               children: rows,
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Page 2's header, laid out as the album header (`AlbumHeader`): the cover,
+/// the title, and `Artist · Album` under it. Both lines are tickers, as on
+/// the device (`ui_screen_nowplaying_page2_create`).
+class _Page2Header extends StatelessWidget {
+  const _Page2Header({required this.title, required this.line2, this.art});
+
+  final String title;
+  final String line2;
+  final Widget? art;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = NeupodTheme.of(context);
+    final type = NeupodType(theme.tier);
+    final skin = theme.style.header;
+    return Semantics(
+      header: true,
+      label: [title, if (line2.isNotEmpty) line2].join(', '),
+      child: ExcludeSemantics(
+        child: SizedBox(
+          height: AlbumHeader.height,
+          child: SkinBox(
+            skin: skin.ground,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 19),
+              child: Row(
+                children: [
+                  ArtFrame(size: 96, use: ArtUse.header, art: art),
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TickerText(title, type.large(theme.style.tokens.ink)),
+                        const SizedBox(height: 4),
+                        TickerText(line2, type.small(skin.secondary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

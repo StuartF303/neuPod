@@ -8,7 +8,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
+import 'package:neupod/app/providers.dart';
+import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/playback_modes.dart';
 import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/playback/queue_controller.dart';
@@ -151,3 +154,35 @@ final volumeFailureProvider =
     NotifierProvider<VolumeFailureNotifier, VolumeFailure?>(
       VolumeFailureNotifier.new,
     );
+
+/// Where the song playing lives in the library, for page 2's Go to album and
+/// Go to artist (`player_now_handle()` and `library_track_ids()` in the
+/// firmware): its album, and the album's artist. The artist is null for a
+/// compilation, as the firmware's `artist_id` is `LIB_NONE` there.
+@immutable
+class PlayingPlace {
+  /// A place.
+  const PlayingPlace({this.album, this.artist});
+
+  /// The song's album, or null when the song is not in the library.
+  final Album? album;
+
+  /// The album's artist, or null (not in the library, or a compilation).
+  final Artist? artist;
+}
+
+/// The [PlayingPlace] of the song now loaded; an empty one while nothing is
+/// loaded or the song is not in the library.
+final playingPlaceProvider = FutureProvider<PlayingPlace>((ref) async {
+  final id = ref.watch(playerStateProvider.select((s) => s.value?.current?.id));
+  if (id == null) return const PlayingPlace();
+  final library = await ref.watch(libraryViewProvider.future);
+  final song = await library.song(id);
+  if (song == null) return const PlayingPlace();
+  final album = (await library.album(song.albumId))?.album;
+  final artistId = album?.artistId;
+  final artist = artistId == null || (album?.compilation ?? false)
+      ? null
+      : await library.artist(artistId);
+  return PlayingPlace(album: album, artist: artist);
+});

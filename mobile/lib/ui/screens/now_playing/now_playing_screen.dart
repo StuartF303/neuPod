@@ -27,6 +27,8 @@ import 'package:neupod/ui/device/device_feedback.dart';
 import 'package:neupod/ui/device/device_view.dart' show gateSwitchesEnabled;
 import 'package:neupod/ui/device/system_volume.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
+import 'package:neupod/ui/screens/browse/album_screen.dart';
+import 'package:neupod/ui/screens/browse/collection_screen.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/screen_scope.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
@@ -50,11 +52,12 @@ const Duration _tickEvery = Duration(milliseconds: 50);
 /// The Now Playing screen.
 class NowPlayingScreen extends ConsumerStatefulWidget {
   /// Now Playing. Menu on page 1 goes back through the shell;
-  /// [onOpenQueue] is the Queue row of page 2 (the queue screen is not built
-  /// yet).
+  /// [onOpenQueue] is page 2's Up Next row.
   const NowPlayingScreen({this.onOpenQueue, super.key});
 
-  /// The route to the queue.
+  /// The route to Up Next. Null: the shell opens
+  /// [ShellDestination.upNext] (a stand-in until the Up Next screen
+  /// registers).
   final VoidCallback? onOpenQueue;
 
   @override
@@ -543,8 +546,46 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         ref.read(playbackChoicesProvider.notifier).toggleShuffle();
       case Page2Row.repeat:
         ref.read(playbackChoicesProvider.notifier).cycleRepeat();
-      case Page2Row.queue:
-        widget.onOpenQueue?.call();
+      case Page2Row.gapless:
+        // `player_set_gapless(!player_gapless_enabled())`, a saved setting.
+        unawaited(
+          ref
+              .read(queueControllerProvider)
+              .setGapless(!ref.read(gaplessProvider)),
+        );
+      case Page2Row.addToOnTheGo:
+        // Greyed until On-The-Go is built (the firmware dims it where there
+        // are no playlists): Select does nothing.
+        break;
+      case Page2Row.goToAlbum:
+        final album = ref.read(playingPlaceProvider).value?.album;
+        if (album == null) return; // greyed: not in the library
+        ref
+            .read(shellProvider.notifier)
+            .push(
+              ShellPage(
+                name: album.title,
+                builder: (_) => AlbumScreen(albumId: album.id),
+              ),
+            );
+      case Page2Row.goToArtist:
+        final artist = ref.read(playingPlaceProvider).value?.artist;
+        if (artist == null) return; // greyed: a compilation, or unknown
+        ref
+            .read(shellProvider.notifier)
+            .push(
+              ShellPage(
+                name: artist.name,
+                builder: (_) => CollectionScreen.artist(artist),
+              ),
+            );
+      case Page2Row.upNext:
+        final open = widget.onOpenQueue;
+        if (open != null) {
+          open();
+        } else {
+          ref.read(shellProvider.notifier).open(ShellDestination.upNext);
+        }
     }
   }
 
@@ -573,12 +614,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         label: _ratingEditing ? 'Rating' : 'Click wheel',
         value: _ratingEditing
             ? '${_rating()} of 5 stars'
-            : switch (_focus) {
-                Page2Row.rating => 'Rating, 1 of 4',
-                Page2Row.shuffle => 'Shuffle, 2 of 4',
-                Page2Row.repeat => 'Repeat, 3 of 4',
-                Page2Row.queue => 'Queue, 4 of 4',
-              },
+            : '${_focus.title}, ${_focus.index + 1} of '
+                  '${Page2Row.values.length}',
         playing: playing,
       );
     } else if (_npc.mode == NowPlayingWheelMode.seek) {
@@ -636,6 +673,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final item = state.current;
     if (item != null) ref.watch(trackStatsProvider(item.id));
     final art = ref.watch(playingArtProvider).value;
+    final gapless = ref.watch(gaplessProvider);
+    final place = ref.watch(playingPlaceProvider).value;
 
     final seek = _npc.mode == NowPlayingWheelMode.seek;
     final mode = _page2
@@ -668,6 +707,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       contextLabel: queueLabel == null
           ? null
           : 'track ${state.index! + 1} of ${state.queue.length}',
+      gapless: gapless,
+      canGoToAlbum: place?.album != null,
+      canGoToArtist: place?.artist != null,
     );
 
     return ShellFrame(

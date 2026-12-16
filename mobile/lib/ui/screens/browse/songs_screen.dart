@@ -38,8 +38,14 @@ class SongListScreen extends ConsumerWidget {
     required this.title,
     required this.load,
     this.emptyHint = false,
+    this.indexed = true,
     super.key,
   });
+
+  /// Whether the fast-scroll letter tile shows. The device shows it only on
+  /// the top-level lists (`ui_library.c`, `is_top`); an artist's or genre's
+  /// All Songs is in album order, where the letters mean nothing.
+  final bool indexed;
 
   final String title;
   final Future<List<Song>> Function(LibraryView library) load;
@@ -62,6 +68,7 @@ class SongListScreen extends ConsumerWidget {
             : BrowseListBody(
                 child: Builder(
                   builder: (context) => NeupodList(
+                    indexed: indexed,
                     items: [
                       if (songs.isEmpty && emptyHint) noSongsItem(context, ref),
                       for (final song in songs)
@@ -70,6 +77,7 @@ class SongListScreen extends ConsumerWidget {
                           song: song,
                           onActivate: () => playFrom(ref, songs, song),
                           downloading: downloading,
+                          menu: songRowMenu(ref, song),
                         ),
                     ],
                   ),

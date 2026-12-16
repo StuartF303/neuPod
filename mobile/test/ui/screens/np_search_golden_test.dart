@@ -152,7 +152,7 @@ void main() {
       () => const NowPlayingView(
         data: _track,
         mode: NowPlayingMode.page2,
-        page2Focus: Page2Row.queue,
+        page2Focus: Page2Row.upNext,
       ),
       tiers: const [TextTier.largest],
     );

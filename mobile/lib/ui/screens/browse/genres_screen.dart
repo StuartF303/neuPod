@@ -43,6 +43,12 @@ class GenresScreen extends ConsumerWidget {
                                 g.name,
                                 (_) => CollectionScreen.genre(g),
                               ),
+                              menu: queueRowMenu(
+                                ref,
+                                title: g.name,
+                                songs: (library) => library.songsOfGenre(g.id),
+                              ),
+                              id: g.id,
                             ),
                         ],
                       );

@@ -363,16 +363,16 @@ void main() {
     expect(_view(tester).mode, NowPlayingMode.page2);
     expect(_view(tester).ratingEditing, isFalse);
     expect(find.text('Shuffle'), findsOneWidget);
-    expect(find.text('Queue'), findsOneWidget);
 
-    // Shuffle, Repeat and the Queue route.
+    // Shuffle, Repeat and the Up Next route (the last row).
     await rig.turn(1);
     await rig.press(WheelButton.centre);
     expect(rig.container.read(playbackChoicesProvider).shuffle, isTrue);
     await rig.turn(1);
     await rig.press(WheelButton.centre);
     expect(rig.container.read(playbackChoicesProvider).repeat, RepeatState.one);
-    await rig.turn(1);
+    await rig.turn(5);
+    expect(_view(tester).page2Focus, Page2Row.upNext);
     await rig.press(WheelButton.centre);
     expect(rig.queues, 1);
 

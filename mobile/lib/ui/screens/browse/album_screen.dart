@@ -95,6 +95,7 @@ class AlbumScreen extends ConsumerWidget {
             reasonGlyph: songReasonGlyph(song),
             greyedAction: song.downloadable ? downloadActionText : null,
             onActivate: () => playFrom(ref, songs, song),
+            menu: songRowMenu(ref, song),
             id: song.id,
           ),
       ],

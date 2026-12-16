@@ -175,7 +175,10 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
   void _step(int steps) {
     final albums = _albums;
     if (albums == null || albums.isEmpty) return;
-    final to = (_index + steps).clamp(0, albums.length - 1);
+    // One album a detent, up to three when the wheel is fast (`lib_scroll`
+    // in app/ui/ui_library.c caps the accelerated steps at three).
+    final n = steps.clamp(-3, 3);
+    final to = (_index + n).clamp(0, albums.length - 1);
     final feedback = ref.read(deviceFeedbackProvider);
     if (to == _index) {
       if (!_atEnd) feedback.endReached();
