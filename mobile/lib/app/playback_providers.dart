@@ -192,6 +192,9 @@ final queueControllerProvider = Provider<QueueController>((ref) {
     sizeOf: (item) => ref.read(trackFilesProvider).sizeOf(item.id),
     placesOf: (items) =>
         ref.read(trackFilesProvider).placesOf([for (final i in items) i.id]),
+    // Resume playing (owner decision 23): read from the settings file when
+    // a saved queue is restored.
+    resumePlaying: () => readResumePlaying(ref.read(settingsStoreProvider)),
     log: (message) => debugPrint('neupod: queue controller: $message'),
   );
   unawaited(controller.start());
@@ -213,15 +216,11 @@ final gaplessProvider = Provider<bool>(
   (ref) => ref.watch(playbackModesProvider).value?.gapless ?? true,
 );
 
-/// At app launch: adopts the queue Android's service kept playing, or
-/// restores the saved one, paused; and saves the place whenever the app
+/// At app launch: adopts the queue Android's service kept playing, as it
+/// is, or restores the saved one, paused, or playing again when it was
+/// playing and Resume playing is On (owner decision 23,
+/// [QueueController.resumePlaying]); and saves the place whenever the app
 /// leaves the front.
-///
-/// With Resume playing Off (owner decision 23) the app opens with nothing
-/// queued: the saved record is forgotten before launch looks for it, and
-/// the end of a scan restores nothing. A queue Android's service is still
-/// holding is adopted either way: it was never closed, so there is nothing
-/// to resume.
 final playbackLaunchProvider = FutureProvider<void>((ref) async {
   final controller = ref.watch(queueControllerProvider);
   final lifecycle = AppLifecycleListener(
@@ -229,14 +228,12 @@ final playbackLaunchProvider = FutureProvider<void>((ref) async {
     onDetach: () => unawaited(controller.saveNow()),
   );
   ref.onDispose(lifecycle.dispose);
-  final resume = await readResumePlaying(ref.read(settingsStoreProvider));
-  if (!resume) await ref.read(resumeStoreProvider).clear();
   // A scan ended: songs launch could not know about may be found now (a
   // folder's first complete scan), or a song waited for is no longer waited
   // for (decision 0017). Restore if nothing plays and a record is left.
   ref.listen(libraryScanProvider, (was, now) {
     final ended = was != null && !was.done && now != null && now.done;
-    if (ended && resume) unawaited(controller.restoreSaved());
+    if (ended) unawaited(controller.restoreSaved());
   });
   await controller.launch();
 });

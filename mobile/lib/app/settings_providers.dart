@@ -13,8 +13,8 @@ import 'package:neupod/data/db/drift_track_stats_store.dart';
 import 'package:neupod/data/settings/resume_playing_setting.dart';
 
 /// Holds Resume playing (On by default), kept in the settings file. This is
-/// the Settings row's value; the launch reads the file itself
-/// (`playbackLaunchProvider`), so a change applies from the next launch.
+/// the Settings row's value; the queue controller reads the file itself
+/// when it restores a saved queue (`queueControllerProvider`).
 class ResumePlayingNotifier extends Notifier<bool> {
   bool _changed = false;
 
