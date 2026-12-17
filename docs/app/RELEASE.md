@@ -23,10 +23,10 @@ a signature or a store console:
 The team never handles store passwords, API keys, signing keys or keystores, and never commits them. The repository is
 public.
 
-The commands for both sides are in the [neupod-release skill](../../.claude/skills/neupod-release/SKILL.md)
+The commands for both sides are in the [neupod-release skill](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/SKILL.md)
 (`scripts/app/release/`): agents run `preflight`, `build`, `verify`, `status` and `feedback`; the owner runs
 `upload` and `invite`, which refuse to run under an agent. Store secrets live in `~/.neupod-signing`, outside the
-repository ([setup](../../.claude/skills/neupod-release/reference/setup.md)).
+repository ([setup](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/reference/setup.md)).
 
 ## Owner decisions (ask; do not guess)
 
@@ -72,11 +72,11 @@ repository ([setup](../../.claude/skills/neupod-release/reference/setup.md)).
 
 ## Test builds
 
-Test builds go to TestFlight and Play's testing tracks by the [release flow](../../.claude/skills/neupod-release/SKILL.md#release-flow):
+Test builds go to TestFlight and Play's testing tracks by the [release flow](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/SKILL.md#release-flow):
 merge green, release check and tester notes, agent preflight-build-verify, owner upload, `status`, owner smoke test
 over the previous build, invite, feedback at 1, 3 and 7 days, tag `app-v<version>+<build>` and a row below. A bad
 build is expired or replaced by a higher build number; there is no rollback
-([bad build](../../.claude/skills/neupod-release/reference/flow.md#bad-build)).
+([bad build](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/reference/flow.md#bad-build)).
 
 Owner answers for test builds (2026-12-17):
 
