@@ -1462,7 +1462,12 @@ final class AudioEngine {
       return
     }
     flush()
-    let cycles = (last.sampleTime - clock.start.sampleTime) / clock.nodeCycle + 1
+    // To the nearest cycle: a cycle need not be a whole number of frames
+    // (941, 940, 941 ...), and dividing down could count one short.
+    let cycles =
+      AVAudioFramePosition(
+        (Double(last.sampleTime - clock.start.sampleTime) / Double(clock.nodeCycle)).rounded())
+      + 1
     let rendered = clock.playerFrames(cycles: cycles)
     let end = segment.startFrame + AVAudioFramePosition(segment.frameCount)
     let start = min(
@@ -1486,7 +1491,13 @@ final class AudioEngine {
               - AVAudioTime.seconds(forHostTime: last.hostTime))
               / (Double(clock.nodeCycle) / clock.start.sampleRate)).rounded(.down)), 0)
         : 0
-      let target = last.sampleTime + (late + 1) * clock.nodeCycle
+      // Two cycles on, not the next: by the time play(at:) lands, the next
+      // cycle's render has as a rule begun (the node renders silence there,
+      // stopped), and a start in the past makes the node drop that cycle's
+      // frames of the song (CI: about 470 frames skipped, hidden by as much
+      // silence; #215's final review). So one cycle of silence, nothing
+      // skipped.
+      let target = last.sampleTime + (late + 2) * clock.nodeCycle
       node.play(at: AVAudioTime(sampleTime: target, atRate: clock.start.sampleRate))
       #if DEBUG
         NSLog(

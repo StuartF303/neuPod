@@ -193,10 +193,13 @@ object PcmRecorder {
             synchronized(lock) {
                 reseekEntry?.let { entry ->
                     reseekEntry = null
-                    positionInEntryUs(presentationTimeUs)?.let {
-                        reseekLeads.add(it / 1000 - reseekPositionMs)
-                    }
-                    cutBackTo(presentationTimeUs)
+                    // One lead and one cut back per re-seek, always: a position
+                    // not worked out is Long.MIN_VALUE, which the test fails.
+                    reseekLeads.add(
+                        positionInEntryUs(presentationTimeUs)?.let { it / 1000 - reseekPositionMs }
+                            ?: Long.MIN_VALUE,
+                    )
+                    cutBacks.add(cutBackTo(presentationTimeUs))
                     val before = starts.size
                     mark()
                     if (starts.size > before) entries.add(entry)
@@ -300,29 +303,30 @@ object PcmRecorder {
 
     /**
      * Cuts the capture back to renderer time [heardUs] (what the AudioTrack played), dropping the
-     * starts after it. Lock held.
+     * starts after it, and returns the frames cut (0 when nothing was). Lock held.
      */
-    private fun cutBackTo(heardUs: Long) {
+    private fun cutBackTo(heardUs: Long): Long {
         // [heardUs]: Media3's position, where it goes on after the flush.
-        if (!running || rate == 0) return
-        val anchor = anchors.lastOrNull { it[1] <= heardUs } ?: return
+        if (!running || rate == 0) return 0
+        val anchor = anchors.lastOrNull { it[1] <= heardUs } ?: return 0
         val heardFrame = anchor[0] + ((heardUs - anchor[1]) * rate + 500_000) / 1_000_000
-        if (heardFrame < anchor[0] || heardFrame >= frames) return
+        if (heardFrame < anchor[0] || heardFrame >= frames) return 0
         val frameSize = Util.getPcmFrameSize(encoding, channels)
         try {
             out?.flush()
             file?.let {
                 it.truncate(WAV_HEADER + heardFrame * frameSize)
                 it.position(WAV_HEADER + heardFrame * frameSize)
-            } ?: return
+            } ?: return 0
         } catch (_: IOException) {
             running = false
-            return
+            return 0
         }
-        cutBacks.add(frames - heardFrame)
+        val cut = frames - heardFrame
         frames = heardFrame
         while (anchors.isNotEmpty() && anchors.last()[0] >= heardFrame) anchors.removeLast()
         while (starts.isNotEmpty() && starts.last() > heardFrame) starts.removeAt(starts.size - 1)
+        return cut
     }
 
     /**

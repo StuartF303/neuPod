@@ -111,6 +111,12 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
   interruption test. Alternatives: (b) a sample-accurate gate (a small AUAudioUnit after each player node that mutes
   at a render timestamp) with a spare node for the handover; (c) a custom `AVAudioSourceNode` renderer that pulls the
   decoded audio itself (exact by construction, a full rewrite).
+- iOS line-up window, Ogg (#215): a long Ogg song is scheduled as two ranges, and each range is a feed of its own, so
+  the second feed costs a synchronous seek and a 2 x 32768-frame decode on the main thread at each load and in
+  `prepared()`, and doubles the 4 MB of rings. It partly undoes decision 0015's off-main prepare; prepare the second
+  range off the main thread too, or let one feed serve both ranges.
+- iOS line-up window, coverage (#215): the 10 s seam is tested only with FLAC (`gapless_flac_long`). Add long Vorbis,
+  MP3 and AAC pairs to the fixture generator and the join test.
 
 ## How the team worked this phase
 

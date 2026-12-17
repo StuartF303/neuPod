@@ -38,6 +38,7 @@
 // and fails. Clear Queue must leave A untouched and stop after it.
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -48,6 +49,7 @@ import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/resume.dart';
 import 'package:neupod_audio/neupod_audio.dart';
 
+import 'support/edit_check.dart';
 import 'support/engine_driver.dart';
 import 'support/fixtures.dart';
 import 'support/lag_correlation.dart';
@@ -572,48 +574,39 @@ void main() {
         'EDIT $name: A marks $aMarks, cut backs ${cap.info.cutBacks}, '
         're-seek leads ${cap.info.reseekLeads} ms',
       );
-      // A's end against its mark: within 44 frames; no audio of A skipped
-      // or played twice anywhere. Only an in-window edit on iOS may leave a
-      // silence instead, every frame of it silent, at most _interimSilence.
+      // A's end against its mark, and its silent frames against A's own
+      // (support/edit_check.dart): within 44 frames, nothing of A skipped or
+      // played twice, and no silence; so a skip next to as much silence
+      // fails too. Only an in-window edit on iOS may leave a silence (the
+      // owner's interim limit), every frame of it accounted for.
       final late = base! - aStart;
-      var silent = 0;
-      for (var f = aStart; f < base + joinFrame && f < wav.frames; f++) {
-        if (wav.scaled(f, 0, 16).abs() <= 1 &&
-            wav.scaled(f, 1, 16).abs() <= 1) {
-          silent++;
-        }
-      }
+      final silent = silentFrames(
+        (f, c) => wav.scaled(f, c, 16).round(),
+        aStart,
+        math.min(base + joinFrame, wav.frames),
+      );
+      final sweep = p['sweep'] as Map<String, dynamic>;
+      final baselineSilent = sweepSilentFrames(
+        f0: (sweep['f0'] as num).toDouble(),
+        f1: (sweep['f1'] as num).toDouble(),
+        total: sweep['total'] as int,
+        rate: p['rate_a'] as int,
+        frames: joinFrame,
+      );
       // ignore: avoid_print
       print(
-        'EDIT $name: A ends $late frames late, $silent silent frames in A'
-        '${inWindow ? ' (in the line-up window)' : ''}',
+        'EDIT $name: A ends $late frames late, $silent silent frames in A '
+        '(A itself has $baselineSilent)'
+        '${inWindow ? ', in the line-up window' : ''}',
       );
-      if (inWindow && late > _editSlack) {
-        expect(
-          silent,
-          greaterThanOrEqualTo(late - _editSlack),
-          reason:
-              '$name: A\'s end is $late frames late and only $silent of its '
-              'frames are silent: some of A was played twice. Marks: $marks',
-        );
-        expect(
-          late,
-          lessThanOrEqualTo(_interimSilence),
-          reason:
-              '$name: a silence of $late frames, more than the interim limit '
-              '($_interimSilence). Marks: $marks',
-        );
-      } else {
-        expect(
-          late.abs(),
-          lessThanOrEqualTo(_editSlack),
-          reason:
-              '$name: A must play straight through from its mark ($aStart): '
-              'its end is $late frames off (positive: some of A played '
-              'twice, or a silence; negative: some of A skipped). '
-              'Marks: $marks',
-        );
-      }
+      final verdict = editVerdict(
+        late: late,
+        silent: silent,
+        baselineSilent: baselineSilent,
+        slack: _editSlack,
+        silenceAllowed: inWindow ? _interimSilence : 0,
+      );
+      expect(verdict, isNull, reason: '$name: $verdict. Marks: $marks');
       // A's tail is in the capture once: nothing of A played again later
       // (after B, or after it ended).
       final tail = joinFrame - first;
@@ -643,6 +636,15 @@ void main() {
       // later, never back to the start of A (a restart would be about minus
       // the edit's position, 150 ms or more). A few ms of its clock's update
       // are allowed.
+      // One lead per re-seek, as many as the cut backs: a re-seek whose
+      // position was not worked out is a failure, never an empty list.
+      expect(
+        (cap.info.reseekLeads ?? const <int>[]).length,
+        (cap.info.cutBacks ?? const <int>[]).length,
+        reason:
+            '$name: re-seek leads ${cap.info.reseekLeads}, cut backs '
+            '${cap.info.cutBacks}',
+      );
       for (final lead in cap.info.reseekLeads ?? const <int>[]) {
         expect(
           lead,

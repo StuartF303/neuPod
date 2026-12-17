@@ -360,15 +360,18 @@ class PcmCapture {
   List<int> dropouts;
 
   /// Android: how far the capture was cut back at each queue edit's
-  /// re-seek, in frames, in order: what the sink had taken but the
-  /// AudioTrack had not played (at most the AudioTrack's buffer). Null on
-  /// iOS, which has no such cut.
+  /// re-seek, in frames, in order (0 when nothing was): what the sink had
+  /// taken but the AudioTrack had not played (at most the AudioTrack's
+  /// buffer). One per re-seek, as [reseekLeads]. Null on iOS, which has no
+  /// such cut.
   List<int>? cutBacks;
 
   /// Android: at each queue edit's re-seek, where Media3 went on in the
   /// entry minus its position there when the edit was made, in ms, in
   /// order. About zero or more: a re-seek goes on from where it is; a
-  /// restart of the entry would be about minus that position. Null on iOS.
+  /// restart of the entry would be about minus that position. One per
+  /// re-seek; the most negative int when the position could not be worked
+  /// out. Null on iOS.
   List<int>? reseekLeads;
 }
 
