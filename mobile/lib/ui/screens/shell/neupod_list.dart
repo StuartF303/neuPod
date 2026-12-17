@@ -226,6 +226,34 @@ NeupodListItem bandItem({required double height, required Widget child}) =>
 /// the selection ends it at once.
 const Duration rowFlashHold = Duration(milliseconds: 1200);
 
+/// A row dropped in move mode.
+@immutable
+class NeupodMove {
+  /// The item at [from] of the list's items went to [to] (as
+  /// `list.insert(to, list.removeAt(from))` would put it).
+  const NeupodMove({
+    required this.from,
+    required this.to,
+    required this.id,
+    required this.afterId,
+  });
+
+  /// Where it was, and where it went.
+  final int from;
+  final int to;
+
+  /// The moved item's id.
+  final Object? id;
+
+  /// The id of the item now right above it, or null at the top: for Up
+  /// Next, the entry to move it after (`QueueActions.move`), where null or
+  /// the song playing means "plays next".
+  final Object? afterId;
+
+  @override
+  String toString() => 'NeupodMove($from -> $to, $id after $afterId)';
+}
+
 /// Drives a [NeupodList] from outside: the row flash and move mode.
 class NeupodListController {
   _NeupodListState? _state;
@@ -265,14 +293,15 @@ class NeupodList extends ConsumerStatefulWidget {
   /// Flash and move mode from outside.
   final NeupodListController? controller;
 
-  /// A picked-up row was dropped: the item at [from] of [items] ends up at
-  /// [to], as `list.insert(to, list.removeAt(from))` would put it. Called
-  /// only when it moved. The owner rebuilds the list with the new order.
+  /// A picked-up row was dropped ([NeupodMove]: where it went, and the id
+  /// of the row above it, the anchor `QueueActions.move(afterEntryId:)`
+  /// takes). Called only when it moved. The owner rebuilds the list with
+  /// the new order.
   ///
   /// The owner may answer later (a queue edit): the new order shows until
   /// it rebuilds the list, and comes back to the owner's own one if it has
   /// not by the frame after the answer (an ignored or failed move).
-  final FutureOr<void> Function(int from, int to)? onMove;
+  final FutureOr<void> Function(NeupodMove move)? onMove;
 
   /// The item selected first; the first selectable one if null.
   final int? initialSelection;
@@ -651,7 +680,16 @@ class _NeupodListState extends ConsumerState<NeupodList>
     // so a dropped row never sticks where the owner did not put it.
     final token = ++_settling;
     _announce('Dropped');
-    Future<void>.sync(() => onMove(from, to))
+    final drop = NeupodMove(
+      from: from,
+      to: to,
+      id: _items[to].id,
+      afterId: to > 0 ? _items[to - 1].id : null,
+    );
+    // A failed move (for a queue, an edit the engine kept refusing,
+    // `QueueEditGaveUp`) says nothing: the firmware has no message for it,
+    // and the owner's order comes back below.
+    Future<void>.sync(() => onMove(drop))
         .catchError((Object e) {
           debugPrint('neupod: move not applied: $e');
         })

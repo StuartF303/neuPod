@@ -43,7 +43,7 @@ class _NoQueue implements QueueActions {
   @override
   Future<void> playNext(List<Song> songs) async {}
   @override
-  Future<void> move(int entryId, int toIndex) async {}
+  Future<void> move(int entryId, {int? afterEntryId}) async {}
   @override
   Future<void> remove(int entryId) async {}
   @override

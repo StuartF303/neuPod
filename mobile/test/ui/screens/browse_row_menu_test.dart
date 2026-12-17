@@ -9,6 +9,8 @@
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_controller.dart'
+    show QueueEditGaveUp;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
@@ -32,7 +34,7 @@ Future<(ShellRig, FakeQueueActions)> _pump(
   WidgetBuilder home, {
   PlayerState? playing,
 }) async {
-  final actions = FakeQueueActions();
+  final actions = FakeQueueActions()..hasQueue = playing != null;
   final rig = await pumpShell(
     tester,
     home: home,
@@ -313,6 +315,39 @@ void main() {
     await _choose(tester, rig, 0);
     expect(rig.container.read(shellProvider).panel?.title, "Can't add");
     expect(_barOf(tester, first.title), RowSelection.selected);
+  });
+
+  testWidgets('an edit the engine gave up on (QueueEditGaveUp) says nothing '
+      'and does not flash', (tester) async {
+    final songs = await gateLibrary.songs();
+    final first = songs.firstWhere((s) => s.playable);
+    final (rig, actions) = await _pump(
+      tester,
+      (_) => const SongsScreen(),
+      playing: playingState(songs.lastWhere((s) => s.playable)),
+    );
+    actions.failWith = const QueueEditGaveUp();
+    await _to(tester, rig, songs.indexOf(first));
+    await _hold(tester, rig);
+    await _choose(tester, rig, 1);
+    expect(actions.calls, ['addToQueue']);
+    expect(rig.container.read(shellProvider).panel, isNull);
+    expect(_menuOpen(), isFalse);
+    expect(_barOf(tester, first.title), RowSelection.selected);
+    expect(rig.container.read(shellProvider).pages, hasLength(1));
+  });
+
+  testWidgets('after a Stop the queue is kept: Play Next joins it and Now '
+      'Playing does not open', (tester) async {
+    final songs = await gateLibrary.songs();
+    final first = songs.firstWhere((s) => s.playable);
+    final (rig, actions) = await _pump(tester, (_) => const SongsScreen());
+    actions.hasQueue = true; // stopped, nothing playing, the queue kept
+    await _to(tester, rig, songs.indexOf(first));
+    await _hold(tester, rig);
+    await _choose(tester, rig, 0);
+    expect(actions.calls, ['playNext']);
+    expect(rig.container.read(shellProvider).pages, hasLength(1));
   });
 }
 

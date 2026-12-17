@@ -42,7 +42,8 @@ Widget _list(
     builder: (context) => NeupodList(
       indexed: false,
       controller: controller,
-      onMove: (from, to) => log.calls.add('move($from, $to)'),
+      onMove: (m) =>
+          log.calls.add('move(${m.from}, ${m.to}, after ${m.afterId})'),
       items: [
         for (final r in rows)
           NeupodListItem.row(
@@ -396,7 +397,7 @@ void main() {
       await _step(tester, rig, -3);
       expect(shown(tester), ['B', 'A', 'C', 'D', 'E']);
       await _press(tester, rig, WheelButton.centre);
-      expect(log.calls, ['move(1, 0)']);
+      expect(log.calls, ['move(1, 0, after null)']);
       expect(controller.moving, isFalse);
       // This owner ignores the move: its own order comes back, with the bar
       // on the row, and move mode can start again.
@@ -426,6 +427,11 @@ void main() {
       await tester.pump();
       expect(shown(tester), ['B', 'C', 'A', 'D']);
       expect(_row(tester, 'A').selection, RowSelection.selected);
+      // The owner is told the moved row and the row now above it: the
+      // anchor `QueueActions.move(afterEntryId:)` takes.
+      final owner = tester.state<_ReorderableState>(find.byType(_Reorderable));
+      expect(owner.moves.single.id, 'A');
+      expect(owner.moves.single.afterId, 'C');
       controller.startMove(2);
       await tester.pump();
       expect(controller.moving, isTrue);
@@ -517,7 +523,8 @@ void main() {
           body: NeupodList(
             indexed: false,
             controller: controller,
-            onMove: (from, to) => log.calls.add('move($from, $to)'),
+            onMove: (m) =>
+                log.calls.add('move(${m.from}, ${m.to}, after ${m.afterId})'),
             items: [
               for (final r in const ['A', 'B', 'C'])
                 NeupodListItem.row(
@@ -540,7 +547,7 @@ void main() {
       expect(controller.moving, isTrue);
       await _step(tester, rig, 2);
       await _press(tester, rig, WheelButton.centre);
-      expect(log.calls, ['move(0, 2)']);
+      expect(log.calls, ['move(0, 2, after C)']);
     });
   });
 }
@@ -558,13 +565,15 @@ class _Reorderable extends StatefulWidget {
 
 class _ReorderableState extends State<_Reorderable> {
   List<String> rows = ['A', 'B', 'C', 'D'];
+  final List<NeupodMove> moves = [];
 
-  Future<void> _move(int from, int to) async {
+  Future<void> _move(NeupodMove m) async {
+    moves.add(m);
     await Future<void>.delayed(const Duration(milliseconds: 10));
     if (widget.fail) throw StateError('stale entry');
     setState(() {
       final next = [...rows];
-      next.insert(to, next.removeAt(from));
+      next.insert(m.to, next.removeAt(m.from));
       rows = next;
     });
   }

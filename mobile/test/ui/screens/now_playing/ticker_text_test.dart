@@ -41,6 +41,14 @@ Future<void> _pumpTicker(
   ),
 );
 
+/// [ms] of time in 16 ms frames, as the screen draws (the pause runs on a
+/// timer and the scroll on frames, so the time must pass frame by frame).
+Future<void> _frames(WidgetTester tester, int ms) async {
+  for (var left = ms; left > 0; left -= 16) {
+    await tester.pump(Duration(milliseconds: left < 16 ? left : 16));
+  }
+}
+
 /// The ticker's text offset now (0 when it is not scrolling).
 double _offset(WidgetTester tester) {
   final t = find.descendant(
@@ -112,26 +120,26 @@ void main() {
       await _pumpTicker(tester, _twenty);
       await tester.pump(); // the loop starts after the first frame
       expect(_offset(tester), 0);
-      await tester.pump(const Duration(milliseconds: 900));
+      await _frames(tester, 900);
       expect(_offset(tester), 0, reason: 'the pause');
-      await tester.pump(const Duration(milliseconds: 600));
+      await _frames(tester, 600);
       final moving = _offset(tester);
       expect(moving, lessThan(0));
       // About 70 px/s: 500 ms past the pause is about 35 px.
       expect(moving, inInclusiveRange(-45, -25));
-      await tester.pump(const Duration(milliseconds: 500));
+      await _frames(tester, 500);
       expect(_offset(tester), lessThan(moving));
       // To the end of the loop: back at the start, pausing again.
       final state = tester.state(find.byType(TickerText));
       expect(state, isNotNull);
       var guard = 0;
       while (_offset(tester) != 0 && guard++ < 200) {
-        await tester.pump(const Duration(milliseconds: 100));
+        await _frames(tester, 100);
       }
       expect(_offset(tester), 0);
-      await tester.pump(const Duration(milliseconds: 800));
+      await _frames(tester, 800);
       expect(_offset(tester), 0, reason: 'the pause before the next loop');
-      await tester.pump(const Duration(milliseconds: 500));
+      await _frames(tester, 500);
       expect(_offset(tester), lessThan(0), reason: 'and it scrolls again');
       // Two copies, three spaces apart: the end looks like the start.
       expect(find.text(_twenty), findsNWidgets(2));
@@ -139,7 +147,7 @@ void main() {
 
     testWidgets('text that fits does not move', (tester) async {
       await _pumpTicker(tester, 'Low Light');
-      await tester.pump(const Duration(seconds: 3));
+      await _frames(tester, 3000);
       expect(_offset(tester), 0);
       expect(find.text('Low Light'), findsOneWidget);
       expect(tester.hasRunningAnimations, isFalse);
@@ -149,7 +157,7 @@ void main() {
       tester,
     ) async {
       await _pumpTicker(tester, _long, reduceMotion: true);
-      await tester.pump(const Duration(seconds: 3));
+      await _frames(tester, 3000);
       final text = tester.widget<Text>(find.text(_long));
       expect(text.overflow, TextOverflow.ellipsis);
       expect(_offset(tester), 0);
@@ -173,7 +181,7 @@ void main() {
       findsNWidgets(3),
     );
     await tester.pump(); // the loops start after the first frame
-    await tester.pump(const Duration(milliseconds: 1500));
+    await _frames(tester, 1500);
     expect(_offset(tester), lessThan(0));
   });
 
@@ -217,15 +225,26 @@ void main() {
       expect(text.maxLines, 1);
     }
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 1500));
+    await _frames(tester, 1500);
     expect(_offset(tester), lessThan(0), reason: 'the focused row scrolls');
+  });
+
+  testWidgets('nothing is drawn while a ticker pauses: the screen settles', (
+    tester,
+  ) async {
+    await pumpRows(tester);
+    await tester.pump(); // the loop starts, with its pause
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    // Through a whole scroll and into the next pause, the screen settles.
+    await tester.pumpAndSettle();
+    expect(_offset(tester), 0);
   });
 
   testWidgets('under Reduce Motion the focused row keeps its ellipsis too', (
     tester,
   ) async {
     await pumpRows(tester, reduce: true);
-    await tester.pump(const Duration(seconds: 3));
+    await _frames(tester, 3000);
     expect(_offset(tester), 0);
     expect(find.text(_long), findsNWidgets(2));
     for (final t in tester.widgetList<Text>(find.text(_long))) {
@@ -237,13 +256,13 @@ void main() {
       'pause again', (tester) async {
     await _pumpTicker(tester, _twenty);
     await tester.pump(); // the loop starts
-    await tester.pump(const Duration(milliseconds: 800));
+    await _frames(tester, 800);
     // Same width in the test font (every glyph is as wide).
     await _pumpTicker(tester, 'Harbour Lights Again'.toUpperCase());
     await tester.pump(); // the new text's clock
-    await tester.pump(const Duration(milliseconds: 900));
+    await _frames(tester, 900);
     expect(_offset(tester), 0, reason: 'a full second from the new text');
-    await tester.pump(const Duration(milliseconds: 300));
+    await _frames(tester, 300);
     expect(_offset(tester), lessThan(0));
   });
 }

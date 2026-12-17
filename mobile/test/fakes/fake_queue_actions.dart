@@ -2,6 +2,7 @@
 
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/playback/queue_actions.dart';
+import 'package:neupod/domain/playback/queue_item.dart';
 
 /// Records the queue actions the row menu calls.
 class FakeQueueActions implements QueueActions {
@@ -10,6 +11,10 @@ class FakeQueueActions implements QueueActions {
 
   /// Thrown by every Play Next and Add to Queue, when set.
   Object? failWith;
+
+  /// Whether there is a queue (something playing, or a kept queue after a
+  /// Stop): [upNext] then has one entry, the song playing.
+  bool hasQueue = false;
 
   Future<void> _record(String name, List<Song> songs) async {
     calls.add(name);
@@ -25,8 +30,8 @@ class FakeQueueActions implements QueueActions {
   Future<void> addToQueue(List<Song> songs) => _record('addToQueue', songs);
 
   @override
-  Future<void> move(int entryId, int toIndex) async =>
-      calls.add('move($entryId, $toIndex)');
+  Future<void> move(int entryId, {int? afterEntryId}) async =>
+      calls.add('move($entryId, after: $afterEntryId)');
 
   @override
   Future<void> remove(int entryId) async => calls.add('remove($entryId)');
@@ -35,8 +40,19 @@ class FakeQueueActions implements QueueActions {
   Future<void> clearAfterCurrent() async => calls.add('clearAfterCurrent');
 
   @override
-  UpNext get upNext => UpNext.empty;
+  UpNext get upNext => hasQueue
+      ? UpNext(
+          (slot) => const UpNextEntry(
+            id: 1,
+            track: QueueItem(id: 'playing', uri: 'file:///playing'),
+            isCurrent: true,
+            added: false,
+          ),
+          length: 1,
+          current: 0,
+        )
+      : UpNext.empty;
 
   @override
-  Stream<UpNext> get upNextChanges => Stream.value(UpNext.empty);
+  Stream<UpNext> get upNextChanges => Stream.value(upNext);
 }

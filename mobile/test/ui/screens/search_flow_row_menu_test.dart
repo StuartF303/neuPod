@@ -46,7 +46,7 @@ void main() {
       WidgetTester tester,
       List<SearchHit> hits,
     ) async {
-      final actions = FakeQueueActions();
+      final actions = FakeQueueActions()..hasQueue = true;
       final playing = (await gateLibrary.songs()).lastWhere((s) => s.playable);
       final rig = await pumpShell(
         tester,
@@ -159,7 +159,7 @@ void main() {
   ) async {
     final albums = await gateLibrary.albums();
     final detail = (await gateLibrary.album(albums.first.id))!;
-    final actions = FakeQueueActions();
+    final actions = FakeQueueActions()..hasQueue = true;
     final rig = await pumpShell(
       tester,
       home: (_) => const CoverFlowScreen(),

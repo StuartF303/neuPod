@@ -12,10 +12,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/app/icloud_download_providers.dart';
 import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
-import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/library_view/reason_words.dart';
 import 'package:neupod/domain/playback/queue_actions.dart';
+import 'package:neupod/domain/playback/queue_controller.dart'
+    show QueueEditGaveUp;
 import 'package:neupod/ui/components/art_frame.dart';
 import 'package:neupod/ui/components/list_parts.dart';
 import 'package:neupod/ui/components/row_menu.dart';
@@ -282,17 +283,26 @@ RowMenuSpec queueRowMenu(
     Future<void> Function(QueueActions actions, List<Song> songs) action,
   ) async {
     try {
-      final idle = ref.read(playerProvider).state.current == null;
+      final actions = ref.read(queueActionsProvider);
+      // No queue at all: the songs start playing, as Select would. After a
+      // Stop the queue is kept, they join it and nothing starts (decision
+      // 22's answers), so Now Playing does not open.
+      final idle = actions.upNext.isEmpty;
       final library = await ref.read(libraryViewProvider.future);
       final list = await songs(library);
       // Unplayable songs are left out by the queue (owner decision 19); a
       // row with none to add confirms nothing.
       if (!list.any((s) => s.playable)) return false;
-      await action(ref.read(queueActionsProvider), list);
+      await action(actions, list);
       if (idle) {
         ref.read(shellProvider.notifier).open(ShellDestination.nowPlaying);
       }
       return true;
+    } on QueueEditGaveUp catch (e) {
+      // The engine kept moving on while the edit was made; nothing changed.
+      // The firmware has no message for it: no panel, and no flash.
+      debugPrint('neupod: queue action not applied: $e');
+      return false;
     } on Object catch (e) {
       debugPrint('neupod: queue action failed: $e');
       unawaited(

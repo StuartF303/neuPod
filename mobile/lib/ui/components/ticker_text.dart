@@ -31,6 +31,8 @@
 /// ellipsis.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:neupod/ui/components/neupod_screen.dart';
@@ -129,8 +131,13 @@ class _TickerTextState extends State<TickerText>
   Duration _last = Duration.zero;
   int _offset = 0;
 
+  /// The pause runs on a timer, not on frames: nothing is drawn while the
+  /// text waits, as on the device, where only a moving label invalidates.
+  Timer? _pause;
+
   @override
   void dispose() {
+    _pause?.cancel();
     _ticker?.dispose();
     super.dispose();
   }
@@ -143,6 +150,34 @@ class _TickerTextState extends State<TickerText>
     _last += Duration(milliseconds: ms);
     clock.advance(ms);
     if (clock.offset != _offset) setState(() => _offset = clock.offset);
+    if (clock.act < 0) _run(); // the scroll ended: the next pause
+  }
+
+  /// Runs [_clock]: a timer for a pause, the frame ticker for a scroll.
+  void _run() {
+    _pause?.cancel();
+    _pause = null;
+    final clock = _clock;
+    if (clock == null) {
+      if (_ticker?.isActive ?? false) _ticker!.stop();
+      return;
+    }
+    if (clock.act < 0) {
+      if (_ticker?.isActive ?? false) _ticker!.stop();
+      final wait = -clock.act;
+      _pause = Timer(Duration(milliseconds: wait), () {
+        _pause = null;
+        if (!mounted || _clock != clock) return;
+        clock.advance(wait);
+        _run();
+      });
+      return;
+    }
+    _ticker ??= createTicker(_onTick);
+    if (!_ticker!.isActive) {
+      _last = Duration.zero;
+      _ticker!.start();
+    }
   }
 
   /// Starts, keeps or stops the loop for [text], which scrolls [distance]
@@ -154,7 +189,7 @@ class _TickerTextState extends State<TickerText>
       _clock = null;
       _clockText = null;
       _offset = 0;
-      if (_ticker?.isActive ?? false) _ticker!.stop();
+      _run();
       return;
     }
     final clock = _clock;
@@ -164,11 +199,7 @@ class _TickerTextState extends State<TickerText>
     _clock = clock == null ? TickerClock(distance) : clock.retext(distance);
     _clockText = text;
     _offset = _clock!.offset;
-    _ticker ??= createTicker(_onTick);
-    if (!_ticker!.isActive) {
-      _last = Duration.zero;
-      _ticker!.start();
-    }
+    _run();
   }
 
   @override
