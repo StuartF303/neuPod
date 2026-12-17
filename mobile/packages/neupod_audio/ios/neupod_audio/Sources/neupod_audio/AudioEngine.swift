@@ -1462,30 +1462,44 @@ final class AudioEngine {
       return
     }
     flush()
-    // To the nearest cycle: a cycle need not be a whole number of frames
-    // (941, 940, 941 ...), and dividing down could count one short.
-    let cycles =
-      AVAudioFramePosition(
-        (Double(last.sampleTime - clock.start.sampleTime) / Double(clock.nodeCycle)).rounded())
-      + 1
+    // The player's time at the last render time is what the node has
+    // rendered: the cycle that starts there is not rendered yet (counting it
+    // skipped a cycle of the song on CI, about 430 frames, whichever way the
+    // node was started again; #215's final review). To the nearest cycle: a
+    // cycle need not be a whole number of frames (941, 940, 941 ...), and
+    // dividing down could count one short.
+    let cycles = AVAudioFramePosition(
+      (Double(last.sampleTime - clock.start.sampleTime) / Double(clock.nodeCycle)).rounded())
     let rendered = clock.playerFrames(cycles: cycles)
     let end = segment.startFrame + AVAudioFramePosition(segment.frameCount)
     let start = min(
       segment.startFrame + max(rendered - segment.timelineStart, 0), min(end, fresh.length))
     currentSource = fresh
     schedule(id: item.id, kind: .current, source: fresh, from: start)
-    // As soon as possible (play()), not at a node time: a node started with
-    // play(at:) a render time drops its first cycle of the song, whether the
-    // time asked is one cycle on or two (#215's final review: about 430
-    // frames skipped on CI, hidden by as much silence, until silence was
-    // counted against the song's own). play() leaves a few cycles of
-    // silence (about 33 to 44 ms on a CI simulator) and skips nothing, as a
-    // load's does (the seek test's marks are exact): the owner's interim
-    // limit for an edit inside the line-up window.
-    if playWhenReady, engine.isRunning { node.play() }
-    #if DEBUG
-      NSLog("neupod reschedule: rendered \(cycles) cycles, last render \(last.sampleTime)")
-    #endif
+    // At the next render cycle, not "as soon as possible": play() starts a
+    // few cycles later (about 1900 frames of silence on a CI simulator). The
+    // node, stopped, renders silence until then: a cycle of it (the owner's
+    // interim limit for an edit inside the line-up window).
+    if playWhenReady, engine.isRunning {
+      // A main thread slower than a cycle has missed it: by the host clock
+      // from the last render, the next cycle after now. (The output node's
+      // render time is on another timeline, CI, so it cannot say.)
+      let late =
+        last.isHostTimeValid
+        ? max(
+          AVAudioFramePosition(
+            ((AVAudioTime.seconds(forHostTime: mach_absolute_time())
+              - AVAudioTime.seconds(forHostTime: last.hostTime))
+              / (Double(clock.nodeCycle) / clock.start.sampleRate)).rounded(.down)), 0)
+        : 0
+      let target = last.sampleTime + (late + 1) * clock.nodeCycle
+      node.play(at: AVAudioTime(sampleTime: target, atRate: clock.start.sampleRate))
+      #if DEBUG
+        NSLog(
+          "neupod reschedule: rendered \(cycles) cycles, last render \(last.sampleTime), "
+            + "\(late) cycles late, play at \(target)")
+      #endif
+    }
     heldPositionMs = Int64(Double(start) * 1000 / fresh.processingFormat.sampleRate)
     if playWhenReady { setAnchor(heldPositionMs) }
     scheduleNext(offMain: true)
