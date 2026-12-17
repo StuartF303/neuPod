@@ -101,5 +101,10 @@ except Exception:
     pass
 print('valid', fused.isValid(), 'solids', len(fused.Solids()), 'volume', round(fused.Volume(), 1))
 bb = fused.BoundingBox(); print('bbox', [round(v, 2) for v in (bb.xmin, bb.ymin, bb.zmin, bb.xmax, bb.ymax, bb.zmax)])
-cq.exporters.export(cq.Workplane().add(fused), str(HERE / 'frame_from_scan.step'))
-cq.exporters.export(cq.Workplane().add(fused), str(HERE / 'frame_from_scan.stl'), tolerance=0.02)
+# Built in the old (upside-down) frame; turn it the right way round (crossbar to the front) and put it
+# in the world frame (case-centred, Z = 0 on the back shell's outer back face). The shift registers it to
+# mech/frame/parametric (median 0.18 mm between the two models, 30 Nov 2026).
+WORLD_FROM_SLABS = (-0.092, 0.256, 2.074)
+fused_w = cq.Workplane().add(fused).rotate((0, 0, 0), (0, 1, 0), 180).translate(WORLD_FROM_SLABS)
+cq.exporters.export(fused_w, str(HERE / 'frame_from_scan.step'))
+cq.exporters.export(fused_w, str(HERE / 'frame_from_scan.stl'), tolerance=0.02)
