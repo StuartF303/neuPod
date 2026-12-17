@@ -358,6 +358,21 @@ class PcmCapture {
   /// iOS: a break in the output unit's sample time between two render
   /// cycles. Android: always empty (no such signal is read there).
   List<int> dropouts;
+
+  /// Android: how far the capture was cut back at each queue edit's
+  /// re-seek, in frames, in order (0 when nothing was): what the sink had
+  /// taken but the AudioTrack had not played (at most the AudioTrack's
+  /// buffer). One per re-seek, as [reseekLeads]. Null on iOS, which has no
+  /// such cut.
+  List<int>? cutBacks;
+
+  /// Android: at each queue edit's re-seek, where Media3 went on in the
+  /// entry minus its position there when the edit was made, in ms, in
+  /// order. About zero or more: a re-seek goes on from where it is; a
+  /// restart of the entry would be about minus that position. One per
+  /// re-seek; the most negative int when the position could not be worked
+  /// out. Null on iOS.
+  List<int>? reseekLeads;
 }
 
 /// What the system media session shows (the lock screen and the
@@ -396,18 +411,45 @@ abstract class AudioHostApi {
   /// Inserts [items] before [index] (index == length appends), into the
   /// current queue (its queueId is kept). The current entry plays on; into
   /// an empty queue, the first inserted entry is loaded.
+  ///
+  /// Every queue edit (insert, remove, removeRange, move) takes a guard:
+  /// with [expectedItemId] given, the edit is applied only while the
+  /// current entry is [expectedItemId] and the round is [expectedRound]
+  /// (checked after a gapless join that has happened is taken in). An
+  /// engine that has moved on by itself (the end of a track, a repeat-all
+  /// wrap, the lock screen) since the caller last heard throws with code
+  /// `stale-queue` and changes nothing: the caller's indexes are about a
+  /// queue that is no longer there. It takes the state in and decides
+  /// again. Null applies the edit unconditionally.
   @async
-  void insert(int index, List<EngineItem> items);
+  void insert(
+    int index,
+    List<EngineItem> items,
+    String? expectedItemId,
+    int? expectedRound,
+  );
 
   /// Removes the entry at [index]. Removing the current entry loads the one
-  /// that takes its place, or ends on the new last entry.
+  /// that takes its place, or ends on the new last entry. Guarded as
+  /// [insert].
   @async
-  void remove(int index);
+  void remove(int index, String? expectedItemId, int? expectedRound);
+
+  /// Removes the entries from [start] up to, not including, [end] at once
+  /// (Clear Queue). With the current entry outside the range, it plays on
+  /// untouched; with it inside, as [remove] of it. Guarded as [insert].
+  @async
+  void removeRange(
+    int start,
+    int end,
+    String? expectedItemId,
+    int? expectedRound,
+  );
 
   /// Moves the entry at [from] so that it ends up at [to]. The current
-  /// entry plays on wherever it moves.
+  /// entry plays on wherever it moves. Guarded as [insert].
   @async
-  void move(int from, int to);
+  void move(int from, int to, String? expectedItemId, int? expectedRound);
 
   /// Empties the queue, stops, and drops the play intent. The queueId
   /// becomes null. Repeat and gapless are kept.

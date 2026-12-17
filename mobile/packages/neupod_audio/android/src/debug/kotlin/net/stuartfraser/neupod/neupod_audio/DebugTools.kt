@@ -36,6 +36,8 @@ internal object DebugTools {
 
     val entryStarted: ((String) -> Unit)? = PcmRecorder::entryStarted
 
+    val queueEdited: ((String?, Long) -> Unit)? = PcmRecorder::queueEdited
+
     /** Logs each audio decoder the player initializes, with the stream's sample type. */
     fun watchDecoders(player: ExoPlayer) = player.addAnalyticsListener(object : AnalyticsListener {
         override fun onAudioDecoderInitialized(

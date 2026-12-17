@@ -43,6 +43,19 @@
 ///   by [resumePlan] and comes back paused.
 /// - With no queue of its own (a player some other code set up), the keys
 ///   pass straight to the player.
+/// - **Queue edits** (spec owner decision 22: [playNext], [addToQueue],
+///   [move], [remove], [clearAfterCurrent]) change the session's queue by
+///   its rules (`PlayQueue`'s edits) and give the player the same edit, slot
+///   for slot ([Player.insert], [Player.removeAt], [Player.move]), so the
+///   engine's queue stays the play order and the song playing plays on: the
+///   engine's next song is the queue's look-ahead, and it joins gaplessly
+///   (the engine re-plans what follows the song playing after an edit). An
+///   edit drops the next round handed over (decision 0014), so it is
+///   planned and handed over again ([_handPlan]), and the queue is saved,
+///   with the owner's marks, for resume. With nothing playing, Play Next
+///   and Add to Queue play the songs, as Play does.
+/// - **Up Next** ([upNext], [upNextChanges]): the queue in play order, with
+///   an id for each entry that stays with it through edits and rounds.
 library;
 
 import 'dart:async';
@@ -51,6 +64,7 @@ import 'package:neupod/domain/playback/play_queue.dart' as pq;
 import 'package:neupod/domain/playback/playback_modes.dart';
 import 'package:neupod/domain/playback/player.dart';
 import 'package:neupod/domain/playback/player_state.dart';
+import 'package:neupod/domain/playback/queue_actions.dart';
 import 'package:neupod/domain/playback/queue_item.dart';
 import 'package:neupod/domain/playback/queue_session.dart';
 import 'package:neupod/domain/playback/resume.dart';
@@ -62,11 +76,16 @@ typedef TrackSize = Future<int> Function(QueueItem item);
 /// ([ResumePlaces], files as [items], null for one not known).
 typedef TrackPlaces = Future<ResumePlaces> Function(List<QueueItem> items);
 
-/// A change to the queue other than playing a new one: Play Next, Add to
-/// Queue, reorder, clear. Their semantics are open owner questions (the
-/// device has none of them yet), so none exists; see
-/// [QueueController.editQueue].
-abstract interface class QueueEdit {}
+/// A queue edit given up: the engine kept moving on by itself (four
+/// times in a row it was no longer where the edit was worked out), so
+/// nothing was changed. The screen may say so, or let the owner try again.
+final class QueueEditGaveUp implements Exception {
+  const QueueEditGaveUp();
+
+  @override
+  String toString() =>
+      'QueueEditGaveUp: the queue moved on while the edit was made';
+}
 
 /// See the library comment.
 final class QueueController {
@@ -169,6 +188,18 @@ final class QueueController {
   /// The tracks of the queue, in list order (entry order).
   List<QueueItem> _items = const [];
 
+  /// The Up Next id of each entry, as [_items] (decision 22).
+  List<int> _ids = const [];
+
+  /// The next Up Next id to give.
+  int _nextId = 0;
+
+  final _upNextOut = StreamController<UpNext>.broadcast();
+
+  /// What the last Up Next was made from: (tracks, play order, position).
+  (List<QueueItem>, List<int>, int)? _upNextOf;
+  UpNext _upNext = UpNext.empty;
+
   /// The play order the player holds: entry by player index.
   List<int> _order = const [];
 
@@ -220,6 +251,29 @@ final class QueueController {
 
   /// The session (tests read its position and modes).
   QueueSession get session => _session;
+
+  /// The queue now, in play order (decision 22's Up Next).
+  UpNext get upNext {
+    _refreshUpNext();
+    return _upNext;
+  }
+
+  /// [upNext] now, then every change of it. The changes are listened to
+  /// before the first value is taken, so none is lost in between.
+  Stream<UpNext> get upNextChanges {
+    StreamSubscription<UpNext>? changes;
+    late final StreamController<UpNext> out;
+    out = StreamController<UpNext>(
+      onListen: () {
+        changes = _upNextOut.stream.listen(out.add, onDone: out.close);
+        out.add(upNext);
+      },
+      onPause: () => changes?.pause(),
+      onResume: () => changes?.resume(),
+      onCancel: () => changes?.cancel(),
+    );
+    return out.stream;
+  }
 
   /// Loads the saved modes and starts following the player. Idempotent;
   /// every command waits for it.
@@ -323,6 +377,7 @@ final class QueueController {
     await _sub?.cancel();
     _sub = null;
     await _modesOut.close();
+    await _upNextOut.close();
   }
 
   // ---- commands ------------------------------------------------------------
@@ -435,7 +490,7 @@ final class QueueController {
         _session.setRepeat(_pqRepeat(mode));
       }
       if (_engineModesSet || hasQueue) {
-        await _sendRepeat(mode);
+        await _sendRepeat(_effectiveRepeat);
         _engineModesSet = true;
       }
       if (hasQueue) {
@@ -459,15 +514,253 @@ final class QueueController {
   /// Saves where playback is now (the app going to the background).
   Future<void> saveNow() => _command(() => _savePlace(force: true));
 
-  /// The seam for Play Next, Add to Queue, reorder and clear: BLOCKED on the
-  /// owner's questions (what each does to the play order and shuffle, the
-  /// gesture, what Clear does). Whatever they become, an edit applies to
-  /// [_items] and the session's queue (`PlayQueue`'s marked place), drives
-  /// the player with its matching edit, then re-plans the next round
-  /// (`_handPlan`) and saves the queue (`_saveQueue`), as [setShuffle] does.
-  Future<void> editQueue(QueueEdit edit) => throw UnsupportedError(
-    'Play Next, Add to Queue, reorder and clear wait for the owner',
+  // ---- queue edits (decision 22) -------------------------------------------
+
+  /// Play Next: [items], in this order, right after the song playing in the
+  /// play order in use. With no queue, plays them from the first, as
+  /// [play] does.
+  Future<void> playNext(List<QueueItem> items) =>
+      _command(() => _add(items, next: true));
+
+  /// Add to Queue: [items], in this order, at the end of the play order in
+  /// use, where they stay whatever shuffle does. With no queue, plays them
+  /// from the first, as [play] does.
+  Future<void> addToQueue(List<QueueItem> items) =>
+      _command(() => _add(items, next: false));
+
+  /// [playNext] of the songs [load] gives, worked out in turn with the
+  /// other commands: two quick Play Nexts, or Play Next then Next, keep
+  /// their order however long the songs take to load.
+  Future<void> playNextFrom(Future<List<QueueItem>> Function() load) =>
+      _command(() async => _add(await load(), next: true));
+
+  /// [addToQueue] of the songs [load] gives, as [playNextFrom].
+  Future<void> addToQueueFrom(Future<List<QueueItem>> Function() load) =>
+      _command(() async => _add(await load(), next: false));
+
+  /// Moves the entry with Up Next id [entryId] to just after the entry
+  /// [afterEntryId]; right after the song playing when that is null, is the
+  /// song playing, or has already played (the engine moved on while the
+  /// owner was moving it: the intent was to play it soon, not to lose it
+  /// among the songs played). The owner's from then on. Nothing for an id
+  /// not in the queue.
+  Future<void> move(int entryId, {int? afterEntryId}) => _command(
+    () => _guarded(() async {
+      if (!hasQueue) return true;
+      final q = _session.queue;
+      final from = _slotOfId(entryId);
+      if (from == null) return true;
+      final pos = q.position;
+      final after = afterEntryId == null ? null : _slotOfId(afterEntryId);
+      final anchor = after == null || after < pos ? pos : after;
+      if (anchor == from) return true;
+      // The slot it ends up at once taken out: after the anchor.
+      final to = from < anchor ? anchor : anchor + 1;
+      if (to == from) return true;
+      if (!await player.move(from, to, guard: _guard)) return false;
+      q.moveSlot(from, to);
+      _order = _playOrder();
+      await _edited();
+      return true;
+    }),
   );
+
+  /// Removes the entry with Up Next id [entryId]. The song playing moves on
+  /// as Next does (the firmware's skip; owner, 16 December 2026): the song
+  /// after it starts playing, even from pause; under repeat all on the last
+  /// song, a new round; on the last song otherwise, the end of the queue.
+  Future<void> remove(int entryId) => _command(
+    () => _guarded(() async {
+      if (!hasQueue) return true;
+      final q = _session.queue;
+      final slot = _slotOfId(entryId);
+      if (slot == null) return true;
+      final entry = q.entryAt(slot)!;
+      final current = slot == q.position;
+      if (!current || q.hasNext) {
+        // The player lands where the queue does: on the song that took the
+        // removed one's slot, if it was playing (decision 0014's remove).
+        if (!await player.removeAt(slot, guard: _guard)) return false;
+        _session.remove(slot);
+        _dropItems({entry});
+        _order = _playOrder();
+        if (current && !player.state.playWhenReady) await player.play();
+        // A new song from its start, as Next saves it: the player's position
+        // may still be the removed song's.
+        await _edited(position: current ? Duration.zero : null);
+        return true;
+      }
+      // The song playing is the last one: as Next on it.
+      final step = _session.remove(slot);
+      if (step is EndOfQueue) {
+        await _endOfQueue();
+        return true;
+      }
+      // Repeat all: a new round from its start, given whole (a remove
+      // first would leave the engine ended on the song before).
+      _dropItems({entry});
+      await _setPlayerQueue();
+      await _saveQueue();
+      if (!player.state.playWhenReady) await player.play();
+      await _savePlace(force: true, position: Duration.zero);
+      await _handPlan();
+      return true;
+    }),
+  );
+
+  /// Clear Queue: keeps the song playing and removes every entry after it,
+  /// at once, without touching the song playing; playback stops when that
+  /// song ends, whatever repeat says (owner, 16 December 2026). The engine
+  /// is given repeat off until then ([_effectiveRepeat]).
+  Future<void> clearAfterCurrent() => _command(
+    () => _guarded(() async {
+      if (!hasQueue) return true;
+      final q = _session.queue;
+      final pos = q.position;
+      final length = q.length;
+      // Repeat off first: the song may end before the saves below are
+      // done, and the engine must not repeat or wrap it (#215's re-review).
+      // If the edit is refused, the sync after the command gives the saved
+      // mode back.
+      if (_engineModesSet) await _sendRepeat(RepeatMode.off);
+      // Guarded even with nothing after the song (an empty range): an
+      // engine that has just wrapped is not on the song the owner cleared.
+      if (!await player.removeRange(pos + 1, length, guard: _guard)) {
+        return false;
+      }
+      _dropItems(q.clearAfterCurrent().toSet());
+      _order = _playOrder();
+      await _edited();
+      return true;
+    }),
+  );
+
+  Future<void> _add(List<QueueItem> items, {required bool next}) async {
+    if (items.isEmpty) return;
+    await _guarded(() async {
+      if (!hasQueue) {
+        await _newQueue(items);
+        return true;
+      }
+      final q = _session.queue;
+      final slot = next ? q.position + 1 : q.length;
+      if (!await player.insert(slot, items, guard: _guard)) return false;
+      q.insertAt(slot, items.length, last: !next);
+      _items = List.unmodifiable([..._items, ...items]);
+      _ids = List.unmodifiable([..._ids, for (final _ in items) _nextId++]);
+      _order = _playOrder();
+      await _edited();
+      return true;
+    });
+  }
+
+  /// Where the edits expect the engine to be: at the queue's position (the
+  /// player's index) in the round last followed.
+  QueueGuard get _guard => QueueGuard(_session.queue.position, _round);
+
+  /// Runs [edit] (with a queue) until the engine takes it: an edit the
+  /// engine refuses has seen it move on by itself (an advance or a wrap
+  /// not followed yet), so what it did is taken in ([_follow]) and the edit
+  /// is worked out again on the queue as it now is. [edit] changes the
+  /// queue only once the player has taken its part, and answers false when
+  /// the player refused it. Given up, and logged, after [_editAttempts].
+  ///
+  /// Throws [QueueEditGaveUp] when given up, so the caller (the screen that
+  /// asked) knows the edit was not made.
+  Future<void> _guarded(Future<bool> Function() edit) async {
+    for (var attempt = 0; attempt < _editAttempts; attempt++) {
+      if (attempt > 0) await _follow();
+      if (!hasQueue && attempt > 0) return;
+      if (await edit()) return;
+    }
+    _log('a queue edit was given up: the engine kept moving on');
+    throw const QueueEditGaveUp();
+  }
+
+  static const _editAttempts = 4;
+
+  /// After an edit: the queue saved (the engine's queue id, the marks),
+  /// the place (the song's entry number may have changed), and the next
+  /// round handed over again (the edit dropped it).
+  Future<void> _edited({Duration? position}) async {
+    await _saveQueue();
+    await _savePlace(force: true, position: position);
+    await _handPlan();
+  }
+
+  /// The slot of the entry with Up Next id [id].
+  int? _slotOfId(int id) {
+    final entry = _ids.indexOf(id);
+    if (entry < 0) return null;
+    return _session.queue.slotOf(entry);
+  }
+
+  /// Drops [entries]' tracks and ids, as the queue renumbered them.
+  void _dropItems(Set<int> entries) {
+    _items = List.unmodifiable([
+      for (final (e, item) in _items.indexed)
+        if (!entries.contains(e)) item,
+    ]);
+    _ids = List.unmodifiable([
+      for (final (e, id) in _ids.indexed)
+        if (!entries.contains(e)) id,
+    ]);
+  }
+
+  /// The session queue's play order, entry by slot.
+  List<int> _playOrder() {
+    final q = _session.queue;
+    return List.unmodifiable([
+      for (var s = 0; s < q.length; s++) q.entryAt(s)!,
+    ]);
+  }
+
+  /// The tracks of a new queue, with new Up Next ids.
+  void _setItems(List<QueueItem> items) {
+    _items = List.unmodifiable(items);
+    _ids = List.unmodifiable([for (final _ in items) _nextId++]);
+  }
+
+  /// Makes [_upNext] what the queue is now, when that has changed.
+  void _refreshUpNext() {
+    final q = _session.queue;
+    final pos = q.position;
+    final was = _upNextOf;
+    if (was != null &&
+        identical(was.$1, _items) &&
+        identical(was.$2, _order) &&
+        was.$3 == pos) {
+      return;
+    }
+    _upNextOf = (_items, _order, pos);
+    if (!hasQueue || _order.length != q.length) {
+      _upNext = UpNext.empty;
+      return;
+    }
+    final items = _items, ids = _ids, order = _order;
+    final added = List<bool>.unmodifiable([
+      for (var e = 0; e < items.length; e++) q.isAdded(e),
+    ]);
+    _upNext = UpNext(
+      (slot) => UpNextEntry(
+        id: ids[order[slot]],
+        track: items[order[slot]],
+        isCurrent: slot == pos,
+        added: added[order[slot]],
+      ),
+      length: order.length,
+      current: pos,
+    );
+  }
+
+  /// Sends Up Next when it changed.
+  void _publishUpNext() {
+    final before = _upNext;
+    _refreshUpNext();
+    if (!identical(before, _upNext) && !_upNextOut.isClosed) {
+      _upNextOut.add(_upNext);
+    }
+  }
 
   // ---- following the player -----------------------------------------------
 
@@ -565,7 +858,27 @@ final class QueueController {
   /// Gives the engine repeat [mode], noting when ([_followRepeat]).
   Future<void> _sendRepeat(RepeatMode mode) async {
     _repeatSentAt = nowMs();
+    _repeatSent = mode;
     await player.setRepeatMode(mode);
+  }
+
+  /// The repeat last given to the engine.
+  RepeatMode? _repeatSent;
+
+  /// The repeat the engine is to apply: the saved mode, except off while a
+  /// Clear Queue's song plays out (`stopsAfterCurrent`; owner, 16 December
+  /// 2026): the engine applies repeat by itself, so it must not repeat or
+  /// wrap. The saved mode is not changed.
+  RepeatMode get _effectiveRepeat =>
+      _session.queue.stopsAfterCurrent ? RepeatMode.off : _modes.repeat;
+
+  /// Gives the engine [_effectiveRepeat] when it has another: after every
+  /// command and every move followed (a Clear Queue, a song added after
+  /// it, Previous off its song, the end of the queue).
+  Future<void> _syncEngineRepeat() async {
+    if (!_engineModesSet || _disposed) return;
+    final want = _effectiveRepeat;
+    if (_repeatSent != want) await _sendRepeat(want);
   }
 
   void _stopTick() {
@@ -579,7 +892,7 @@ final class QueueController {
   /// report is one of ours still in flight, ignored.
   Future<void> _followRepeat(PlayerState s) async {
     final engine = s.repeatMode;
-    if (!_engineModesSet || engine == _modes.repeat) return;
+    if (!_engineModesSet || engine == _effectiveRepeat) return;
     final sent = _repeatSentAt;
     if (sent != null && nowMs() - sent < repeatSettle) {
       // Look again once the window has passed, so an engine change made
@@ -595,6 +908,10 @@ final class QueueController {
     }
     _setModes(_modes.copyWith(repeat: engine));
     _session.setRepeat(_pqRepeat(engine));
+    // While a Clear Queue's song plays out the engine stays off; the change
+    // is kept as the saved mode for afterwards.
+    _repeatSent = engine;
+    await _syncEngineRepeat();
     await _handPlan();
     await _saveQueue();
   }
@@ -606,11 +923,18 @@ final class QueueController {
     if (index == q.position + 1) {
       _session.gaplessAdvanced(_order[index]);
     } else {
-      while (q.position > index) {
+      // Step by step, as the device would; a step that does not move (the
+      // queue says it ends there) stops it rather than looping for ever.
+      while (q.position > index && !q.isEmpty) {
+        final at = q.position;
         _session.previous(Duration.zero);
+        if (q.position == at) break;
       }
-      while (q.position < index) {
+      while (q.position < index && !q.isEmpty) {
+        final at = q.position;
+        if (q.stopsAfterCurrent) break;
         _session.next();
+        if (q.position == at) break;
       }
     }
   }
@@ -674,7 +998,7 @@ final class QueueController {
       shuffleSongs: shuffleSongs,
     );
     if (step == null) return;
-    _items = List.unmodifiable(items);
+    _setItems(items);
     await _setPlayerQueue();
     // The record next, naming the engine's new queue: nothing below needs
     // to come first, and a death before it would leave the old queue's id.
@@ -743,7 +1067,7 @@ final class QueueController {
   Future<void> _syncEngineModes() async {
     if (_engineModesSet) return;
     _engineModesSet = true;
-    await _sendRepeat(_modes.repeat);
+    await _sendRepeat(_effectiveRepeat);
     await player.setGapless(_modes.gapless);
   }
 
@@ -752,7 +1076,9 @@ final class QueueController {
   Future<void> _handPlan() async {
     final q = _session.queue;
     if (q.isEmpty) return;
-    if (q.repeat != pq.RepeatMode.all || q.shuffle == pq.ShuffleMode.off) {
+    if (q.repeat != pq.RepeatMode.all ||
+        q.shuffle == pq.ShuffleMode.off ||
+        q.stopsAfterCurrent) {
       _plan = null;
       _planOrder = null;
       if (_handed) {
@@ -802,6 +1128,7 @@ final class QueueController {
     _stopTick();
     _session.queue.clear();
     _items = const [];
+    _ids = const [];
     _order = const [];
     _round = 0;
     _plan = null;
@@ -927,7 +1254,7 @@ final class QueueController {
         for (var slot = 0; slot < copy.length; slot++) {
           items[copy.entryAt(slot)!] = queue[slot];
         }
-        _items = List.unmodifiable(items.cast<QueueItem>());
+        _setItems(items.cast<QueueItem>());
         _generation = saved.generation;
         restored = true;
       }
@@ -944,7 +1271,7 @@ final class QueueController {
           order: List<int>.generate(queue.length, (i) => i),
         ),
       );
-      _items = List.unmodifiable(queue);
+      _setItems(queue);
       _generation++;
     }
     _order = List.unmodifiable([
@@ -952,20 +1279,12 @@ final class QueueController {
         _session.queue.entryAt(slot)!,
     ]);
     _round = s.round;
-    await _sendRepeat(_modes.repeat);
+    await _sendRepeat(_effectiveRepeat);
     await player.setGapless(_modes.gapless);
     _engineModesSet = true;
     await _saveQueue();
     await _savePlace(force: true);
     await _handPlan();
-  }
-
-  static int _slotOfEntry(pq.PlayQueue q, int entry) {
-    if (!q.isRange && q.shuffle == pq.ShuffleMode.off) return entry;
-    for (var s = 0; s < q.length; s++) {
-      if (q.entryAt(s) == entry) return s;
-    }
-    return 0;
   }
 
   /// Reads the record and looks its songs up in the library, outside the
@@ -1010,8 +1329,22 @@ final class QueueController {
     var restored = false;
     if (everyone && q.import(state)) {
       // The same queue: its order and modes as they were, at the song.
-      final slot = _slotOfEntry(q, plan.entry);
+      final slot = q.slotOf(plan.entry) ?? 0;
       restored = q.import(state.at(slot)) && q.current == plan.entry;
+    } else if (state.edited && q.import(state)) {
+      // An edited queue some of whose songs have gone (decision 22): the
+      // rest as it was, in its order with the owner's marks, rather than a
+      // new queue of the list, which would lose the edits.
+      q.dropEntries({
+        for (final (e, t) in now.indexed)
+          if (t == null) e,
+      });
+      final slot = q.slotOf(plan.entry);
+      restored =
+          slot != null &&
+          q.length == left.length &&
+          q.moveTo(slot) &&
+          q.current == plan.entry;
     }
     if (!restored) {
       // Songs have gone: a new queue of those left, with the saved modes
@@ -1037,7 +1370,7 @@ final class QueueController {
             );
       if (step == null) return;
     }
-    _items = List.unmodifiable(left);
+    _setItems(left);
     try {
       await _setPlayerQueue(position: plan.position);
     } on Object {
@@ -1083,7 +1416,20 @@ final class QueueController {
   Future<void> _serial(Future<void> Function() action) {
     final next = _chain.then((_) async {
       if (_disposed) return;
-      await action();
+      try {
+        await action();
+      } finally {
+        // Also after an action that threw (an edit given up, a platform
+        // error): the engine gets the repeat it is to apply (a Clear Queue
+        // sends off first, and is then refused). A failure here does not
+        // hide the action's own.
+        try {
+          await _syncEngineRepeat();
+        } on Object catch (e) {
+          _log('repeat not given to the engine: $e');
+        }
+        if (!_disposed) _publishUpNext();
+      }
     });
     // One failure does not stop the commands after it.
     _chain = next.catchError((Object _) {});

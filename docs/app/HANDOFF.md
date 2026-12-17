@@ -94,6 +94,32 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 - iOS: right after a resume, before the first render, the reported position reads about 22 ms behind the pause point
   (CI: 213 then 191 ms). Harmless today; the remote-commands test waits for the position to move on (#210).
 - iOS damaged ALAC: damage after the first 8 packets is not caught at open (decision 0016).
+- iOS queue edits (#215; owner's interim, 2026-12-17): the engine lines up the next song only in the current song's
+  last 10 s (the song is scheduled in two parts, and the first part's playback opens the window), so an edit before
+  that changes what gets lined up and never touches the song playing. An edit inside the window must reschedule the
+  song playing (`AudioEngine.rescheduleCurrent`: an AVAudioPlayerNode cannot withdraw a scheduled segment or stop at a
+  future time). The song goes on from the frame the node has rendered (the player's time at its last render time; the
+  cycle starting there is not rendered yet, and counting it skipped a cycle of the song, about 430 frames on CI, hidden
+  by as much silence until the join test counted silent frames against the song's own, `support/edit_check.dart`),
+  restarted with `play(at:)` the next render cycle: a cycle or so of silence, more when the main thread is late. The
+  join test allows that silence only in the window, only on iOS (`_interimSilence`, 2048 frames). Also known there:
+  for Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously after the stop; the cycle length comes from
+  one observed gap (checked against `ioBufferDuration`); each such edit waits on the main thread for up to 150 ms; no
+  Vorbis edit case is measured.
+  **Follow-up: design (a), two alternating player nodes.** Each song goes on the idle node, started with `play(at:)` at
+  the sample time the current one ends; an edit stops and refills only the idle node, which has not started, so the
+  song playing is never touched and there is no window. Probe first, in one CI run: that two player nodes share one
+  render timeline and join sample-exactly with `play(at:)` (the output node's render time is on another timeline, 36k
+  to 57k frames off on CI). Then move the debug capture's tap to a submixer and recheck every gapless, prepare and
+  interruption test. Alternatives: (b) a sample-accurate gate (a small AUAudioUnit after each player node that mutes
+  at a render timestamp) with a spare node for the handover; (c) a custom `AVAudioSourceNode` renderer that pulls the
+  decoded audio itself (exact by construction, a full rewrite).
+- iOS line-up window, Ogg (#215): a long Ogg song is scheduled as two ranges, and each range is a feed of its own, so
+  the second feed costs a synchronous seek and a 2 x 32768-frame decode on the main thread at each load and in
+  `prepared()`, and doubles the 4 MB of rings. It partly undoes decision 0015's off-main prepare; prepare the second
+  range off the main thread too, or let one feed serve both ranges.
+- iOS line-up window, coverage (#215): the 10 s seam is tested only with FLAC (`gapless_flac_long`). Add long Vorbis,
+  MP3 and AAC pairs to the fixture generator and the join test.
 
 ## How the team worked this phase
 

@@ -124,6 +124,7 @@ void main() {
     final insert = recordHostCalls('insert');
     final remove = recordHostCalls('remove');
     final move = recordHostCalls('move');
+    final range = recordHostCalls('removeRange');
     final clear = recordHostCalls('clear');
     final repeat = recordHostCalls('setRepeatMode');
     final round = recordHostCalls('setNextRound');
@@ -133,7 +134,8 @@ void main() {
       EngineItem(id: 'q:5', uri: 'file:///b', trackId: 't'),
     ]);
     await audio.remove(2);
-    await audio.move(0, 3);
+    await audio.move(0, 3, expectedItemId: 'q:1', expectedRound: 4);
+    await audio.removeRange(1, 3, expectedItemId: 'q:0', expectedRound: 0);
     await audio.clear();
     await audio.setRepeatMode(EngineRepeatMode.one);
     await audio.setNextRound(0, ['q:1', 'q:0']);
@@ -145,8 +147,10 @@ void main() {
     final item = (inserted[1]! as List<Object?>).cast<EngineItem>().single;
     expect(item.id, 'q:5');
     expect(item.trackId, 't');
-    expect(remove.single, [2]);
-    expect(move.single, [0, 3]);
+    expect(inserted.sublist(2), [null, null], reason: 'no guard');
+    expect(remove.single, [2, null, null]);
+    expect(move.single, [0, 3, 'q:1', 4]);
+    expect(range.single, [1, 3, 'q:0', 0]);
     expect(clear, hasLength(1));
     expect(repeat.single, [EngineRepeatMode.one]);
     expect(round, [

@@ -67,6 +67,7 @@ class PlaybackService : MediaSessionService() {
         val neupod = NeupodPlayer(player, EndedQueueMarker(getSharedPreferences(EndedQueueMarker.PREFS, MODE_PRIVATE)))
         // Debug builds only: the PCM capture's marks (DebugTools, src/debug).
         neupod.startListener = DebugTools.entryStarted
+        neupod.editListener = DebugTools.queueEdited
         // Debug builds only: log each audio decoder chosen (Mp3GaplessExtractor assumes the MP3 one
         // removes its own decoder delay, as c2.android and OMX.google do).
         DebugTools.watchDecoders(player)
