@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -81,6 +82,28 @@ class FakeApi extends NeupodStorageApi {
   @override
   Future<bool> isExcludedFromBackup(String path) async =>
       throw PlatformException(code: 'unsupported', message: 'iOS only');
+
+  /// What [pickFile] answers (null: cancelled).
+  PickedFile? picked;
+  bool exportAnswer = true;
+  PlatformException? failExport;
+
+  @override
+  Future<PickedFile?> pickFile(int maxBytes) async {
+    calls.add('pickFile $maxBytes');
+    return picked;
+  }
+
+  @override
+  Future<bool> exportFile(String name, Uint8List bytes) async {
+    calls.add('exportFile $name ${bytes.length}');
+    if (failExport != null) throw failExport!;
+    return exportAnswer;
+  }
+
+  @override
+  Future<PickedFile> debugReadFile(String uri, int maxBytes) async =>
+      throw PlatformException(code: 'unsupported', message: 'release build');
 }
 
 StorageEntry entry(int i, {String? uri, EntryState state = EntryState.local}) =>
@@ -387,6 +410,149 @@ void main() {
           isA<StorageException>().having((e) => e.code, 'code', 'unsupported'),
         ),
       );
+    });
+  });
+
+  group('playlist files', () {
+    test('pickFile passes the limit and returns what was read', () async {
+      final api = FakeApi(const [])
+        ..picked = PickedFile(
+          name: 'Night drive.m3u8',
+          bytes: Uint8List.fromList([1, 2, 3]),
+          cut: false,
+          rootId: 'documents',
+          relPath: 'Playlists/Night drive.m3u8',
+        );
+      final f = await NeupodStorage(api: api).pickFile(maxBytes: 262144);
+      expect(api.calls, ['pickFile 262144']);
+      expect(f!.name, 'Night drive.m3u8');
+      expect(f.bytes, [1, 2, 3]);
+      expect(f.rootId, 'documents');
+      expect(f.relPath, 'Playlists/Night drive.m3u8');
+    });
+
+    test('pickFile cancelled is null', () async {
+      final api = FakeApi(const []);
+      expect(await NeupodStorage(api: api).pickFile(maxBytes: 1), isNull);
+    });
+
+    test(
+      'exportFile: saved, cancelled, and errors as StorageException',
+      () async {
+        final api = FakeApi(const []);
+        final storage = NeupodStorage(api: api);
+        final bytes = Uint8List.fromList([1, 2]);
+        expect(await storage.exportFile('a.m3u8', bytes), isTrue);
+        api.exportAnswer = false;
+        expect(await storage.exportFile('a.m3u8', bytes), isFalse);
+        api.failExport = PlatformException(code: 'busy');
+        await expectLater(
+          storage.exportFile('a.m3u8', bytes),
+          throwsA(
+            isA<StorageException>().having((e) => e.code, 'code', 'busy'),
+          ),
+        );
+        expect(api.calls.first, 'exportFile a.m3u8 2');
+      },
+    );
+
+    test(
+      'debugReadFile refused in a release build is a StorageException',
+      () async {
+        await expectLater(
+          NeupodStorage(api: FakeApi(const []))
+              .debugReadFile('file:///x', maxBytes: 1),
+          throwsA(
+            isA<StorageException>().having(
+              (e) => e.code,
+              'code',
+              'unsupported',
+            ),
+          ),
+        );
+      },
+    );
+  });
+
+  // The contract as the platform sides speak it: the channel names and the
+  // codec the generated Kotlin and Swift use, with a mock platform answering.
+  group('playlist files over the channel', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const prefix = 'dev.flutter.pigeon.neupod_storage.NeupodStorageApi';
+    const codec = NeupodStorageApi.pigeonChannelCodec;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    void answer(String method, Object? Function(List<Object?> args) reply) {
+      messenger.setMockMessageHandler('$prefix.$method', (data) async {
+        final args = codec.decodeMessage(data) as List<Object?>? ?? const [];
+        return codec.encodeMessage(<Object?>[reply(args)]);
+      });
+    }
+
+    tearDown(() {
+      for (final m in ['pickFile', 'exportFile', 'debugReadFile']) {
+        messenger.setMockMessageHandler('$prefix.$m', null);
+      }
+    });
+
+    test('pickFile: the limit goes over, the file comes back', () async {
+      Object? sent;
+      answer('pickFile', (args) {
+        sent = args.single;
+        return PickedFile(
+          name: 'x.m3u',
+          bytes: Uint8List.fromList(utf8.encode('/a.flac\n')),
+          cut: true,
+          rootId: null,
+          relPath: null,
+        );
+      });
+      final f = await NeupodStorage().pickFile(maxBytes: 7);
+      expect(sent, 7);
+      expect(utf8.decode(f!.bytes), '/a.flac\n');
+      expect(f.cut, isTrue);
+      expect(f.rootId, isNull);
+    });
+
+    test('pickFile: a cancel comes back as null', () async {
+      answer('pickFile', (_) => null);
+      expect(await NeupodStorage().pickFile(maxBytes: 7), isNull);
+    });
+
+    test('exportFile: the name and the bytes go over', () async {
+      List<Object?>? sent;
+      answer('exportFile', (args) {
+        sent = args;
+        return false;
+      });
+      final saved = await NeupodStorage().exportFile(
+        'Mix.m3u8',
+        Uint8List.fromList([35, 69]),
+      );
+      expect(saved, isFalse);
+      expect(sent![0], 'Mix.m3u8');
+      expect(sent![1], [35, 69]);
+    });
+
+    test('debugReadFile: the URI and the limit go over', () async {
+      List<Object?>? sent;
+      answer('debugReadFile', (args) {
+        sent = args;
+        return PickedFile(
+          name: 'p.m3u8',
+          bytes: Uint8List(0),
+          cut: false,
+          rootId: 'r',
+          relPath: 'p.m3u8',
+        );
+      });
+      final f = await NeupodStorage().debugReadFile(
+        'file:///p.m3u8',
+        maxBytes: 9,
+      );
+      expect(sent, ['file:///p.m3u8', 9]);
+      expect(f.relPath, 'p.m3u8');
     });
   });
 }

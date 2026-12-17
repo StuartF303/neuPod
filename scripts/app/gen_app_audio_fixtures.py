@@ -277,11 +277,13 @@ def pick_join(rate, ch0_total_frames, near):
     return best[1]
 
 
-def pair_sweep(name, kind, fmt, rate, secs):
-    """Gapless pair: one sweep over 2 * secs, cut at a zero crossing near the middle; B carries on at the next index."""
+def pair_sweep(name, kind, fmt, rate, secs, b_secs=None):
+    """Gapless pair: one sweep over secs + b_secs (b_secs defaults to secs), cut at a zero crossing near secs; B
+    carries on at the next index."""
     bits, ch = 16, 2
-    total = round(rate * secs) * 2
-    join = pick_join(rate, total, total // 2)
+    a_frames = round(rate * secs)
+    total = a_frames + round(rate * (secs if b_secs is None else b_secs))
+    join = pick_join(rate, total, a_frames)
     A = make_chirp(rate, bits, ch, total, 0, join)
     B = make_chirp(rate, bits, ch, total, join, total - join)
     full = A + B
@@ -368,6 +370,9 @@ def main():
     pair_sweep("gapless_mp3", "mp3", "MP3", 44100, 0.75)
     pair_sweep("gapless_aac", "aac", "AAC", 44100, 0.75)
     pair_sweep("gapless_vorbis", "vorbis", "Ogg Vorbis", 44100, 0.75)
+    # A long A (12.5 s), so a queue edit can come before the iOS engine lines up B in A's last 10 s (owner,
+    # 2026-12-17); B is short, to keep the capture small.
+    pair_sweep("gapless_flac_long", "flac", "FLAC", 44100, 12.5, b_secs=1.0)
     pair_mismatch("mismatch_flac", "flac", "FLAC", 44100, 48000, 0.5, 441.0)
     MANIFEST["tools"] = {
         "flac": tool_version("flac", "--version"), "lame": tool_version("lame", "--version"),

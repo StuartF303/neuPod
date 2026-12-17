@@ -54,9 +54,29 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 
 ## Open follow-ups
 
-- The CI emulator gives the app a 16 MiB heap despite `heapsize` 512m; the cause is unverified. It hit again on main
-  after #213 (2026-12-08, run 48186409271: `output_rate_test.dart` out of memory; the rerun passed). #213 changed no
-  Android code.
+- Android, repeat one on a short file: Media3 queues up to 100 copies of it ahead (local playback reads 50 s ahead,
+  `MediaPeriodQueue.MAXIMUM_BUFFER_AHEAD_PERIODS`), and each copy holds about 200 KiB of Java heap, of which only its
+  64 KiB sample allocation counts against `TARGET_BUFFER_BYTES`. Heap dumps of `output_rate_test.dart` (1 s and 0.5 s
+  FLAC fixtures on repeat one, CI run 49851407971, taken after a GC) held 14, 29 and then 41 queued periods at 4.9,
+  7.9 and 10.2 MiB of app heap. Each period had one 64 KiB `Allocation`, a 64 KiB `DefaultExtractorInput.peekBuffer`,
+  a 32 KiB `FlacExtractor` buffer and about 28 KiB of `SampleQueue` arrays, plus its own `Loader` thread (65 threads in
+  the process). At the 4 MiB target that is about 64 copies and about 12 MiB, three times the intended read-ahead.
+  This is what filled the CI emulator's 16 MiB heap (below). On a phone a 2 s track on repeat one would, by the same
+  rules, queue some 16 to 25 copies: several MiB beyond the target and as many loader threads (estimated, not
+  measured). Not fixed: it is engine behaviour (the load control or the period queue) and wants its own change and
+  review. Measure it on the Pixel first.
+- The CI emulator's 16 MiB Java heap (`output_rate_test.dart` out of memory on main after #213, run 48186409271, and on
+  #218, run 49813933509) was a boot race in the API 29 image, now fixed in CI. The image sets `dalvik.vm.heapsize`
+  only in `init.ranchu.rc`'s `on boot` rules, about 0.3 s after init starts the zygote, and sets no growth limit. A
+  zygote that reads before then gives every app the runtime's default `-Xmx16m`. The app's own `Runtime.maxMemory()`
+  was 16 MiB in every file of run 49846481312 and 512 MiB in run 49849634676, while `getprop` said 512m both times.
+  The android-integration job now sets a phone's values (growth limit 256m, max 512m) and restarts the framework
+  before the tests (`NEUPOD_EMULATOR_PHONE_HEAP=1`, `phone_heap` in `tool/android_integration_tests.sh`). The script
+  prints each file's limit and peak heap use and fails a file whose app reports under 256 MiB. Peak use is up to 24
+  MiB (`playback_rules_test.dart`), so 16 MiB was never enough.
+- `alac_flac_test.dart`, "ALAC 16-bit 44.1 kHz plays to its end", the first file of the Android run, sometimes
+  measures 0.76 to 0.79 s from playing to ended against at least 0.85 s (runs 46755182681 and 49849634676; the
+  heap was 512 MiB in the second, so not the heap). Not investigated.
 - `folder_access_test.dart`, "iOS: an iCloud placeholder is listed not downloaded and never read", fails on the local
   simulator (iPhone 18 Pro, iOS 27.2, `flutter test -d`): 6 of 6 on main's storage plugin and 6 of 6 on #213's,
   each a timeout at line 284 waiting for the queue `here, away, again` to end at index 2. The listing and scan checks
@@ -65,7 +85,6 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
   simulator's audio output is the suspect. CI's XCTest route passes it. Find why the engine ends the queue when the
   audio session fails to attach, and check on a phone that a not-downloaded song in an album is skipped (2026-12-08).
 - iOS rescan: a picked iCloud Drive folder still asks every file for its download status (#213 fixed local folders).
-- `tool/android_integration_tests.sh` logs `getprop` heap values; log the app's own `Runtime.maxMemory()` instead.
 - No test times a cold first gapless Ogg join on iOS.
 - A debug comment in `PlaybackService.kt` about `Mp3GaplessExtractor` is slightly stale since #203.
 - `DirectTrim` keeps one transient copy per lossy hi-res buffer (garbage, not retained; #207).
@@ -75,6 +94,32 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 - iOS: right after a resume, before the first render, the reported position reads about 22 ms behind the pause point
   (CI: 213 then 191 ms). Harmless today; the remote-commands test waits for the position to move on (#210).
 - iOS damaged ALAC: damage after the first 8 packets is not caught at open (decision 0016).
+- iOS queue edits (#215; owner's interim, 2026-12-17): the engine lines up the next song only in the current song's
+  last 10 s (the song is scheduled in two parts, and the first part's playback opens the window), so an edit before
+  that changes what gets lined up and never touches the song playing. An edit inside the window must reschedule the
+  song playing (`AudioEngine.rescheduleCurrent`: an AVAudioPlayerNode cannot withdraw a scheduled segment or stop at a
+  future time). The song goes on from the frame the node has rendered (the player's time at its last render time; the
+  cycle starting there is not rendered yet, and counting it skipped a cycle of the song, about 430 frames on CI, hidden
+  by as much silence until the join test counted silent frames against the song's own, `support/edit_check.dart`),
+  restarted with `play(at:)` the next render cycle: a cycle or so of silence, more when the main thread is late. The
+  join test allows that silence only in the window, only on iOS (`_interimSilence`, 2048 frames). Also known there:
+  for Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously after the stop; the cycle length comes from
+  one observed gap (checked against `ioBufferDuration`); each such edit waits on the main thread for up to 150 ms; no
+  Vorbis edit case is measured.
+  **Follow-up: design (a), two alternating player nodes.** Each song goes on the idle node, started with `play(at:)` at
+  the sample time the current one ends; an edit stops and refills only the idle node, which has not started, so the
+  song playing is never touched and there is no window. Probe first, in one CI run: that two player nodes share one
+  render timeline and join sample-exactly with `play(at:)` (the output node's render time is on another timeline, 36k
+  to 57k frames off on CI). Then move the debug capture's tap to a submixer and recheck every gapless, prepare and
+  interruption test. Alternatives: (b) a sample-accurate gate (a small AUAudioUnit after each player node that mutes
+  at a render timestamp) with a spare node for the handover; (c) a custom `AVAudioSourceNode` renderer that pulls the
+  decoded audio itself (exact by construction, a full rewrite).
+- iOS line-up window, Ogg (#215): a long Ogg song is scheduled as two ranges, and each range is a feed of its own, so
+  the second feed costs a synchronous seek and a 2 x 32768-frame decode on the main thread at each load and in
+  `prepared()`, and doubles the 4 MB of rings. It partly undoes decision 0015's off-main prepare; prepare the second
+  range off the main thread too, or let one feed serve both ranges.
+- iOS line-up window, coverage (#215): the 10 s seam is tested only with FLAC (`gapless_flac_long`). Add long Vorbis,
+  MP3 and AAC pairs to the fixture generator and the join test.
 
 ## How the team worked this phase
 

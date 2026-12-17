@@ -137,11 +137,21 @@ Status: specification, 21 November 2026. Nothing is built. The working instructi
       them.
     - **Stop keeps the queue** (unlike the device, which clears it): the queue, Up Next and the position stay, and
       Play or reopening the app resumes (decision 0014).
+    - **Answers (owner, 16 December 2026):**
+      - **Clear Queue under Repeat One or Repeat All:** the current song finishes, then playback stops. Repeat has
+        nothing left to repeat.
+      - **Removing the song playing while paused:** the next song starts playing, as Next does on the device.
+      - **After Stop** (the queue kept, nothing playing): Play Next and Add to Queue add to the kept queue (Play Next
+        after the stopped song, Add to Queue at the end), and nothing starts.
+      - **Add to Queue songs stay last** whatever Shuffle does: if turning Shuffle off brings played songs back, the
+        added song is still at the end of the queue. Play Next songs keep their place relative to the song playing.
+    - **iOS interim (owner, 2026-12-17):** the next song is lined up in the current song's last ~10 s; a queue edit
+      inside that window may leave up to about 20 ms of silence until the two-player-node engine lands.
 23. **Settings: skip-back and Resume playing (owner, 16 December 2026).**
     - **No skip-back setting.** The spec's Settings list named one, but the device has none: Previous restarts the
       song after three seconds, otherwise goes to the previous song, always. The app keeps that fixed rule.
-    - **Resume playing**, as on the device: a switch in Settings, default On. On, reopening the app restores the
-      queue, the song and the position, as it does today. Off, the app opens with nothing queued.
+    - **Resume playing**, as on the device (firmware `player_resume_autoplay`): the queue, song and position always
+      come back; On carries on playing if it was playing, Off comes back paused. Default On.
 
 Everything else in this document is the designer's proposal until the owner confirms it. Proposals that most need a
 decision are collected under [Open questions](#open-questions).

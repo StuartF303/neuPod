@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
+import android.util.Log;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 import dev.flutter.plugins.integration_test.FlutterTestRunner;
@@ -27,6 +28,9 @@ import org.junit.runner.RunWith;
 // integration_test/media_store_test.dart only), the rule first grants the app the permission that reads the shared
 // music collection and puts a short WAV in MediaStore under Music/neuPodIT/. That is the test's fixture, written by the
 // test harness; the app itself only reads (test/read_only_guard_test.dart).
+//
+// Every run logs the app's Java heap limit and its peak use under the tag NeupodHeap (startHeapLog); the script prints
+// those lines for each file.
 @RunWith(FlutterTestRunner.class)
 public class MainActivityTest {
   @Rule
@@ -40,10 +44,45 @@ public class MainActivityTest {
 
     @Override
     protected void beforeActivityLaunched() {
+      startHeapLog();
       if ("true".equals(InstrumentationRegistry.getArguments().getString("neupodSeedMediaStore"))) {
         seedMediaStore();
       }
     }
+  }
+
+  static final String HEAP_TAG = "NeupodHeap";
+
+  static String mib(long bytes) {
+    return String.format(java.util.Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
+  }
+
+  /**
+   * Logs the app's own Java heap limit (Runtime.maxMemory(): the growth limit the zygote gave this process, which is
+   * what an OutOfMemoryError is measured against; the dalvik.vm.* properties can say otherwise, see
+   * tool/android_integration_tests.sh) and then each new peak of the heap in use, in steps of 1 MiB, for the run's log.
+   */
+  static void startHeapLog() {
+    Runtime rt = Runtime.getRuntime();
+    Log.i(HEAP_TAG, "maxMemory " + mib(rt.maxMemory()) + " (" + rt.maxMemory() + " bytes); used "
+        + mib(rt.totalMemory() - rt.freeMemory()));
+    Thread t = new Thread(() -> {
+      long logged = 0;
+      while (true) {
+        long used = rt.totalMemory() - rt.freeMemory();
+        if (used >= logged + (1 << 20)) {
+          logged = used;
+          Log.i(HEAP_TAG, "peak used " + mib(used) + " of " + mib(rt.maxMemory()));
+        }
+        try {
+          Thread.sleep(50);
+        } catch (InterruptedException e) {
+          return;
+        }
+      }
+    }, "neupod-heap-log");
+    t.setDaemon(true);
+    t.start();
   }
 
   static final String SEED_DIR = "Music/neuPodIT/";

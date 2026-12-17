@@ -39,6 +39,9 @@ The contract PR, and on iOS the engine package (items 1 to 7, 9 and 10 below).
 | | Android | iOS |
 | --- | --- | --- |
 | `insert`, `remove`, `move`, `clear` | Media3 (as before); each drops the next round | `AudioEngine` (as before); each drops the next round |
+| `removeRange` (#215, Clear Queue) | `removeMediaItems`: the current entry, outside the range, plays on untouched | `items.removeSubrange`; what follows the current entry is scheduled again (below) |
+| edit guard (#215: `expectedItemId`, `expectedRound`) | refused with `stale-queue` unless the current media item and the round are the expected ones | the same, after `settle()` takes in a gapless join that has happened |
+| an edit that changes the next entry | Media3 re-seeks the current entry to where it is when the renderer was already reading the next one; otherwise nothing touches it | the pre-scheduled next segment cannot be withdrawn: the current track is scheduled again from the frame the node has rendered (`rescheduleCurrent`: one render cycle's wait to read it exactly), not from a position in ms |
 | `getQueue` | from the controller's items; `trackId` rides in the metadata extras | from the engine |
 | `EngineItem.trackId` | kept in the item's metadata extras | kept with the item |
 | `setRepeatMode` | stored in the plugin and reported in events, **not applied** | applied: repeat one and repeat all (items 1 and 2 below) |

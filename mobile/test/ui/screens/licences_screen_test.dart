@@ -57,10 +57,10 @@ void _navigation(StyleFamily family) {
       rig.step(2); // Settings
       await settle(tester);
       await _press(tester, rig, WheelButton.centre);
-      expect(_rowText('Licences'), findsOneWidget);
+      expect(_rowText('About'), findsOneWidget);
       expect(_rowText('Style'), findsOneWidget);
 
-      rig.step(4); // Style, Mode, Custom look, Library, Licences: the last row
+      rig.step(12); // Licences: Settings' last row, the 13th
       await settle(tester);
       await _press(tester, rig, WheelButton.centre);
       expect(find.byType(LicencesScreen), findsOneWidget);

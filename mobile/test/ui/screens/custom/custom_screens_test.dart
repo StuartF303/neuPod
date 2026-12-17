@@ -93,7 +93,7 @@ void main() {
   group('Settings', () {
     testWidgets('Mode cycles Light, Dark, Auto, Custom', (tester) async {
       final rig = await _pump(tester, (_) => const SettingsScreen());
-      rig.step(1); // Mode
+      rig.step(2); // About, Style, Mode
       final seen = <ModeSetting>[rig.container.read(styleChoiceProvider).mode];
       for (var i = 0; i < 4; i++) {
         rig.press(WheelButton.centre);
@@ -113,12 +113,11 @@ void main() {
       tester,
     ) async {
       await _pump(tester, (_) => const SettingsScreen());
-      expect(_titles(tester), [
+      expect(_titles(tester).take(4), [
+        'About',
         'Style',
         'Mode',
         'Custom look',
-        'Library',
-        'Licences',
       ]);
       final row = tester
           .widgetList<NeupodRow>(find.byType(NeupodRow))
@@ -129,7 +128,7 @@ void main() {
 
     testWidgets('Select on the row opens the list of looks', (tester) async {
       final rig = await _pump(tester, (_) => const SettingsScreen());
-      rig.step(2);
+      rig.step(3); // About, Style, Mode, Custom look
       rig.press(WheelButton.centre);
       await settle(tester);
       expect(find.byType(LooksScreen), findsOneWidget);

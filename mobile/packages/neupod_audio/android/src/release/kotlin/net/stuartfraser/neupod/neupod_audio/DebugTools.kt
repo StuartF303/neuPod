@@ -24,6 +24,8 @@ internal object DebugTools {
 
     val entryStarted: ((String) -> Unit)? = null
 
+    val queueEdited: ((String?, Long) -> Unit)? = null
+
     @Suppress("UNUSED_PARAMETER")
     fun watchDecoders(player: ExoPlayer) = Unit
 
