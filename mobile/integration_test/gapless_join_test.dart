@@ -51,6 +51,7 @@ import 'package:neupod_audio/neupod_audio.dart';
 import 'support/engine_driver.dart';
 import 'support/fixtures.dart';
 import 'support/lag_correlation.dart';
+import 'support/wav.dart';
 
 const _pairs = [
   'gapless_flac',
@@ -271,6 +272,132 @@ void main() {
       await log.close();
     }
   });
+
+  // iOS lines up what follows a long song only in its last 10 s (owner,
+  // 2026-12-17): the join must stay exact when the window comes after a
+  // seek, and under repeat one (the same song lined up again).
+  group('the iOS line-up window keeps long songs gapless', () {
+    bool sameAt(WavPcm wav, Map<String, dynamic> window, int at, int span) {
+      final ch = [
+        (window['ch0'] as List).cast<int>(),
+        (window['ch1'] as List).cast<int>(),
+      ];
+      for (var i = 0; i < span; i++) {
+        for (var c = 0; c < 2; c++) {
+          if (wav.scaled(at + i, c, 16) != ch[c][i]) return false;
+        }
+      }
+      return true;
+    }
+
+    testWidgets('after a seek into A, B still joins exactly', (tester) async {
+      final p = pair('gapless_flac_long');
+      final window = p['join_window'] as Map<String, dynamic>;
+      final joinFrame = p['join_frame'] as int;
+      final first = window['first_frame'] as int;
+      const q = 'window-seek';
+      const seekMs = 1000;
+      final seekFrame = (p['rate_a'] as int) * seekMs ~/ 1000;
+      final cap = await driver.undisturbed('window_seek', () async {
+        return driver.capture('window_seek', () async {
+          await audio.setRepeatMode(EngineRepeatMode.off);
+          await audio.setQueue(q, [
+            EngineItem(id: '$q:a', uri: await fixtures.uri(p['a'] as String)),
+            EngineItem(id: '$q:b', uri: await fixtures.uri(p['b'] as String)),
+          ]);
+          await audio.play();
+          await driver.reaches(q, (e) => e.isPlaying, reason: 'A playing');
+          await audio.seekTo(seekMs);
+          await driver.reaches(
+            q,
+            (e) => e.index == 1 && e.status == EngineStatus.ended,
+            reason: 'B played out',
+          );
+        }, max: const Duration(seconds: 30));
+      });
+      final wav = cap.wav;
+      final marks = cap.info.marks.map((m) => '${m.itemId}@${m.frame}');
+      final seekMark = cap.info.marks.lastWhere((m) => m.itemId == '$q:a');
+      final markB = cap.markOf('$q:b');
+      // ignore: avoid_print
+      print('WINDOW seek: marks $marks');
+      expect(markB, isNotNull, reason: 'no mark for B: $marks');
+      expect(
+        markB! - seekMark.frame,
+        joinFrame - seekFrame,
+        reason: 'B must start where A ends after the seek. Marks: $marks',
+      );
+      expect(
+        sameAt(wav, window, markB - (joinFrame - first), 256),
+        isTrue,
+        reason: 'the join window must be the source, at B\'s mark',
+      );
+    });
+
+    testWidgets('repeat one: A is lined up again and restarts exactly', (
+      tester,
+    ) async {
+      final p = pair('gapless_flac_long');
+      final window = p['join_window'] as Map<String, dynamic>;
+      final joinFrame = p['join_frame'] as int;
+      final first = window['first_frame'] as int;
+      const q = 'window-repeat';
+      final cap = await driver.undisturbed('window_repeat', () async {
+        return driver.capture('window_repeat', () async {
+          await audio.setRepeatMode(EngineRepeatMode.one);
+          await audio.setQueue(q, [
+            EngineItem(id: '$q:a', uri: await fixtures.uri(p['a'] as String)),
+          ]);
+          await audio.play();
+          final started = await driver.reaches(
+            q,
+            (e) => e.isPlaying,
+            reason: 'A playing',
+          );
+          await driver.reaches(
+            q,
+            (e) => e.startCount > started.startCount,
+            reason: 'A restarted by repeat one',
+          );
+          // A second into the second play, then stop.
+          await Future<void>.delayed(const Duration(seconds: 1));
+          await audio.setRepeatMode(EngineRepeatMode.off);
+          await audio.clear();
+        }, max: const Duration(seconds: 30));
+      });
+      final wav = cap.wav;
+      final marks = cap.info.marks.map((m) => '${m.itemId}@${m.frame}');
+      final aMarks = [
+        for (final m in cap.info.marks)
+          if (m.itemId == '$q:a') m.frame,
+      ];
+      // ignore: avoid_print
+      print('WINDOW repeat one: marks $marks');
+      expect(aMarks.length, greaterThanOrEqualTo(2), reason: '$marks');
+      final again = aMarks[1];
+      expect(
+        again - aMarks[0],
+        joinFrame,
+        reason: 'A must start again where its length ends. Marks: $marks',
+      );
+      // A's last frames just before the restart, then A's first frames
+      // again, sample for sample: no gap, nothing dropped or added.
+      expect(
+        sameAt(wav, window, again - (joinFrame - first), joinFrame - first),
+        isTrue,
+        reason: 'A\'s tail must end right at the restart',
+      );
+      for (var i = 0; i < 4096; i++) {
+        for (var c = 0; c < 2; c++) {
+          expect(
+            wav.scaled(again + i, c, 16),
+            wav.scaled(aMarks[0] + i, c, 16),
+            reason: 'frame $i of the second A differs from the first',
+          );
+        }
+      }
+    });
+  }, skip: !Platform.isIOS);
 
   group('queue edits while A plays keep the join', () {
     // On the file's one plugin instance (a new one would take the engine's
