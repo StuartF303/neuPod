@@ -1,11 +1,15 @@
 name: app
 
 # The neuPod phone app (mobile/, docs/app/README.md "How it is tested"): Android builds and tests on Linux, iOS on a
-# GitHub-hosted Mac. No secrets and no signing: debug builds only, iOS with --no-codesign.
+# GitHub-hosted Mac. No secrets and no signing: debug builds only, iOS with --no-codesign. The release-check jobs
+# (run by hand, and on app-v* tags) make release builds the same way, unsigned or debug-signed, to check them; store
+# uploads are the owner's, from his Mac (.claude/skills/neupod-release).
 
 on:
   push:
     branches: [main]
+    # A test release's tag (docs/app/RELEASE.md, "Release flow"): the full suite plus the release-check jobs.
+    tags: ["app-v*"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -18,7 +22,7 @@ on:
         type: string
         default: ""
       release_check:
-        description: "Also run the release check: fails while a Custom mode board picture is still a placeholder (run before a store build)"
+        description: "Also run the release-check jobs: release builds of both platforms (no signing), the bundle checks, the board-picture check and draft tester notes (run before a test release)"
         type: boolean
         default: false
 
@@ -141,12 +145,13 @@ jobs:
       - run: flutter analyze
       # Includes the scale test at 2,000 tracks (test/scale, docs/app/decisions/0013-scale-test.md).
       - run: flutter test
-      # Custom mode's board pictures are placeholders until the owner supplies real ones; a store build must not
-      # carry one. Off by default, so every PR stays green; the owner runs it (or `dart run
-      # tool/check_release_boards.dart`) before submitting.
-      - name: Release check, no placeholder board picture
-        if: github.event_name == 'workflow_dispatch' && inputs.release_check
-        run: dart run tool/check_release_boards.dart
+      # The release scripts (scripts/app/release): their offline self-test (no store, no network, made-up data)
+      # and shellcheck. The board-picture check moved to the release-check-android job.
+      - name: Release scripts self-test
+        working-directory: .
+        run: |
+          shellcheck -S warning -x scripts/app/release/_lib.sh scripts/app/release/{preflight,build,verify,upload,status,invite,feedback,notes} scripts/app/release/test/run.sh
+          bash scripts/app/release/test/run.sh
       - name: Scale test at the requested size
         if: github.event_name == 'workflow_dispatch' && inputs.scale_tracks != ''
         env:
@@ -623,6 +628,135 @@ jobs:
           path: mobile/test/**/goldens/*.png
           if-no-files-found: error
           retention-days: 14
+
+  # Release check (.claude/skills/neupod-release, docs/app/RELEASE.md "Release flow" step 2). Run by hand with
+  # release_check, and on an app-v* tag. The same release builds a test release uses, with no secrets: Android is
+  # signed with the debug key (no key.properties here) and iOS is not signed, so neither can be uploaded; the
+  # owner's own build on his Mac is. They check the built files with scripts/app/release/verify --unsigned: identity,
+  # version, no INTERNET permission, only the expected permissions, not a debug build, privacy manifests.
+  # Not in app-gate: they are skipped on every PR, and app-gate fails a skipped job when the app changed.
+  release-check-android:
+    needs: changes
+    if: >-
+      needs.changes.outputs.app == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.release_check) || startsWith(github.ref, 'refs/tags/app-v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the tester notes read the commits since the last app tag
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
+      # bundletool reads the bundle's own manifest (Apache-2.0, Google's release jar, pinned by hash).
+      - name: bundletool
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/bundletool.jar" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$RUNNER_TEMP/bundletool.jar" > "$RUNNER_TEMP/bin/bundletool"
+          chmod +x "$RUNNER_TEMP/bin/bundletool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Version and build number
+        id: v
+        working-directory: .
+        run: |
+          echo "name=$(bash -c 'source scripts/app/release/_lib.sh; version_name')" >> "$GITHUB_OUTPUT"
+          echo "number=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Release app bundle (debug-signed here; never uploaded)
+        run: flutter build appbundle --release --build-name "${{ steps.v.outputs.name }}" --build-number "${{ steps.v.outputs.number }}"
+      - name: Check the bundle
+        working-directory: .
+        env:
+          NEUPOD_EXPECT_BUILD: ${{ steps.v.outputs.number }}
+        run: scripts/app/release/verify android --unsigned --file mobile/build/app/outputs/bundle/release/app-release.aab
+      # Placeholder board pictures are allowed in test builds (owner, 2026-12-17) and never in a store release: a
+      # warning here, a failure in `scripts/app/release/build --production`.
+      - name: Board pictures
+        run: |
+          if dart run tool/check_release_boards.dart; then
+            echo "Board pictures: real" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::placeholder board pictures: fine for a test build, never for a store release"
+            echo "Board pictures: **placeholders** (test builds only)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Draft tester notes
+        working-directory: .
+        run: |
+          scripts/app/release/notes --out "$RUNNER_TEMP/tester-notes.txt"
+          { echo '### Draft tester notes (agree the wording before an upload)'; echo '```'; cat "$RUNNER_TEMP/tester-notes.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tester-notes
+          path: ${{ runner.temp }}/tester-notes.txt
+          retention-days: 30
+
+  release-check-ios:
+    needs: changes
+    if: >-
+      needs.changes.outputs.app == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.release_check) || startsWith(github.ref, 'refs/tags/app-v'))
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get
+      - name: sqlite3 version
+        id: sqlite3
+        run: echo "version=$(awk '/^  sqlite3:$/ { f = 1 } f && /^    version:/ { gsub(/"/, "", $2); print $2; exit }' pubspec.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/neupod-sqlite3
+          key: sqlite3-prebuilt-${{ runner.os }}-${{ steps.sqlite3.outputs.version }}
+      - name: Prebuilt SQLite for the build hook
+        run: bash tool/ci_sqlite_prebuilt.sh "$HOME/.cache/neupod-sqlite3" '${{ runner.os == 'macOS' && 'ios|ios_sim|macos' || 'android|linux' }}'
+      - name: Version and build number
+        id: v
+        working-directory: .
+        run: |
+          echo "name=$(bash -c 'source scripts/app/release/_lib.sh; version_name')" >> "$GITHUB_OUTPUT"
+          echo "number=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Release archive, not signed
+        run: flutter build ipa --release --no-codesign --build-name "${{ steps.v.outputs.name }}" --build-number "${{ steps.v.outputs.number }}"
+      - name: Check the archive
+        working-directory: .
+        env:
+          NEUPOD_EXPECT_BUILD: ${{ steps.v.outputs.number }}
+        run: scripts/app/release/verify ios --unsigned --file mobile/build/ios/archive/Runner.xcarchive
 
   # The one check to require in branch protection. Passes when every app job succeeded, or when they were all skipped
   # because the change did not touch the app. Fails on any failure or cancellation, and on a skip when the app changed.

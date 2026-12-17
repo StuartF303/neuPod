@@ -1,0 +1,42 @@
+Subject: Try neuPod on your iPhone (TestFlight test, {{VERSION}})
+
+Hi {{FIRST_NAME}},
+
+Thank you for helping test neuPod. It is a music player for the music files you already have: you choose a
+folder on your iPhone or in Files, it builds your library, and you play it with a click wheel. It makes no
+network connection and collects nothing about you. It is open source: https://github.com/StuartF303/neuPod
+
+How to join
+1. Install Apple's free TestFlight app from the App Store.
+2. Open the invitation email from TestFlight (or the link below) on your iPhone and tap "Accept", then
+   "Install". {{JOIN_LINK}}
+3. Use the Apple ID this message was sent to{{ACCOUNT_NOTE}}. If TestFlight says the invitation is for
+   another account, tell me which Apple ID you use and I will invite that one.
+
+What to try
+- Choose a folder with some music and let the library build.
+- Play an album; lock the phone and use the lock-screen controls; plug in or connect headphones.
+- Close the app completely, open it again, and check it carries on where you were.
+- Anything that looks wrong, is slow, or confuses you.
+
+How to send feedback
+- In TestFlight: take a screenshot while using neuPod, tap Share Beta Feedback, add a note.
+- Or open TestFlight > neuPod > Send Beta Feedback.
+- Or email {{FEEDBACK_EMAIL}}. Please don't send music files; the song and artist name is enough.
+- If neuPod crashes, TestFlight asks whether to send a report: please say yes and add a line about what you
+  were doing.
+
+Important: don't delete neuPod to install a new test version. Update it from TestFlight instead. Deleting the
+app can erase its library and settings (your music files themselves are never touched).
+
+If TestFlight says the build has been removed or expired
+1. Open TestFlight from its own icon (not from an old email or link).
+2. Pull down on the list to refresh. A newer build may be waiting: tap Update.
+3. Check you are signed in with the invited Apple ID (TestFlight > your account).
+4. Still nothing? Email {{FEEDBACK_EMAIL}} and I will check.
+Test builds stop opening 90 days after they are uploaded; I will send a new one before that.
+
+How to leave
+Open TestFlight > neuPod > Stop Testing, then delete the app. Or just ask me to remove you.
+
+Thank you!

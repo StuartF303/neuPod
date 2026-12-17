@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# The owner's upload of a verified test build to TestFlight or a Play testing track. Never production.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/upload ios|android [--build N] [--track internal|closed] [--draft] [--dry-run] [--validate]
+
+The owner runs this, in Terminal. Uploads one verified build of ~/neupod-release (the newest, or --build N):
+  ios      to TestFlight with fastlane pilot. No external distribution and no Beta App Review submission;
+           the internal group gets it if it has automatic distribution on (reference/setup.md).
+  android  to a Play testing track with fastlane supply: --track internal (default) or closed (Play's "alpha").
+           --draft makes a draft release (needed until the app is fully set up in Play Console).
+Shows exactly what goes where and asks you to type the version to confirm. Refuses: production or open
+tracks, App Store submission, a build that failed verify or changed since, a dirty or debug-signed build, and a
+build number at or below one already uploaded.
+
+  --dry-run   show the command and stop (nothing contacts the stores)
+  --validate  android: Play checks the bundle without publishing anything (supply validate_only)
+
+After an upload, trust `status`, not the exit code. If the log says UPLOAD SUCCEEDED, never upload again:
+Apple can take 5 minutes or more to list a build. Agents never run this (it refuses when CLAUDECODE is set).
+EOF
+}
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+case "$1" in -h|--help) usage; exit 0 ;; ios|android) PLATFORM=$1 ;;
+  *) die "upload ios or upload android only: production and App Store submission are done in the consoles, by hand" ;; esac
+shift
+NUMBER=""; TRACK=internal; DRAFT=0; DRY=0; VALIDATE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build) NUMBER=${2:?}; shift ;;
+    --track) TRACK=${2:?}; shift ;;
+    --draft) DRAFT=1 ;;
+    --dry-run) DRY=1 ;;
+    --validate) VALIDATE=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+  shift
+done
+case "$TRACK" in
+  internal) PLAY_TRACK=internal ;;
+  closed|alpha) PLAY_TRACK=alpha; TRACK=closed ;;
+  *) die "track '$TRACK' refused: test builds go to internal or closed only (production and open testing are the owner's, in Play Console)" ;;
+esac
+[ "$DRY" = 1 ] || refuse_agent "upload"
+
+OUT=$(find_build_dir "$NUMBER")
+VERSION=$(info_get "$OUT" version)
+NUMBER=$(info_get "$OUT" build_number)
+FILE="$OUT/$(info_get "$OUT" "${PLATFORM}_file")"
+[ -n "$(info_get "$OUT" "${PLATFORM}_file")" ] || die "no $PLATFORM file in $OUT: build it first"
+[ "$(info_get "$OUT" dirty)" = 0 ] || die "built from a changed tree or a branch: rebuild from a clean main"
+if [ "$PLATFORM" = android ]; then
+  [ "$(info_get "$OUT" android_signing)" = release ] || die "signed with the debug key: never uploaded"
+else
+  [ "$(info_get "$OUT" ios_signing)" = distribution ] || die "not a signed IPA (an unsigned check build?)"
+fi
+[ -f "$FILE" ] || die "missing $FILE"
+SHA=$(sha256 "$FILE")
+[ "$SHA" = "$(info_get "$OUT" "${PLATFORM}_sha256")" ] || die "the file changed since it was built"
+[ -f "$OUT/verify-$PLATFORM.ok" ] && [ "$(cat "$OUT/verify-$PLATFORM.ok")" = "$SHA" ] \
+  || die "this file has not passed verify: scripts/app/release/verify $PLATFORM --build $NUMBER"
+HI=$(highest_uploaded "$PLATFORM")
+[ "$NUMBER" -gt "$HI" ] || die "build $NUMBER is not above the highest $PLATFORM upload ($HI): numbers can't be reused or lowered"
+NOTES="$OUT/$(info_get "$OUT" notes)"
+
+if [ "$PLATFORM" = ios ]; then
+  [ -f "$ASC_API_KEY_JSON" ] || die "no App Store Connect key ($ASC_API_KEY_JSON)"
+  DEST="TestFlight, app $APP_ID; internal testing only (no external groups, no review submission)"
+  CMD=(bundle exec fastlane pilot upload --ipa "$FILE" --api_key_path "$ASC_API_KEY_JSON"
+       --skip_waiting_for_build_processing true --skip_submission true --distribute_external false)
+else
+  [ -f "$PLAY_JSON_KEY" ] || die "no Play service account key ($PLAY_JSON_KEY)"
+  STATUS=completed; [ "$DRAFT" = 1 ] && STATUS=draft
+  DEST="Google Play, $APP_ID, $TRACK track ($PLAY_TRACK), release status $STATUS"
+  META=$(mktemp -d)
+  trap 'rm -rf "$META"' EXIT
+  LANG_CODE=${PLAY_NOTES_LANGUAGE:-en-GB}
+  mkdir -p "$META/$LANG_CODE/changelogs"
+  if [ -f "$NOTES" ]; then cut -c1-500 < <(tr '\n' ' ' < "$NOTES") > "$META/$LANG_CODE/changelogs/$NUMBER.txt"; fi
+  CMD=(bundle exec fastlane supply --aab "$FILE" --package_name "$APP_ID" --json_key "$PLAY_JSON_KEY"
+       --track "$PLAY_TRACK" --release_status "$STATUS" --metadata_path "$META"
+       --skip_upload_metadata true --skip_upload_images true --skip_upload_screenshots true --skip_upload_apk true)
+  [ "$VALIDATE" = 1 ] && CMD+=(--validate_only true)
+fi
+
+head1 "Upload"
+info "file:        $FILE"
+info "sha256:      ${SHA:0:16}... (verified)"
+info "app:         $APP_ID"
+info "version:     $VERSION  build $NUMBER  (commit $(info_get "$OUT" commit | cut -c1-10))"
+info "boards:      $(info_get "$OUT" boards)"
+info "destination: $DEST"
+[ "$VALIDATE" = 1 ] && info "mode:        validate only (Play checks it; nothing is published)"
+info "notes:       $NOTES"
+info "command:     ${CMD[*]}"
+if [ "$DRY" = 1 ]; then head1 "Dry run: nothing sent"; exit 0; fi
+printf '\nType the version and build to confirm (%s+%s): ' "$VERSION" "$NUMBER"
+read -r answer
+[ "$answer" = "$VERSION+$NUMBER" ] || die "not confirmed; nothing sent"
+
+mkdir -p "$SIGNING_DIR/logs"
+LOG="$SIGNING_DIR/logs/upload-$PLATFORM-$VERSION-$NUMBER-$(date +%Y%m%d-%H%M%S).log"
+set +e
+(cd "$REL_DIR" && "${CMD[@]}") 2>&1 | tee "$LOG"
+rc=${PIPESTATUS[0]}
+set -e
+chmod 600 "$LOG"
+succeeded=0
+grep -qE 'UPLOAD SUCCEEDED|Successfully uploaded|Successfully finished the upload' "$LOG" && succeeded=1
+[ "$VALIDATE" = 1 ] && { head1 "Validate finished (exit $rc)"; exit "$rc"; }
+result=$([ "$succeeded" = 1 ] && echo succeeded-in-log || echo "exit-$rc")
+echo "$PLATFORM,$VERSION,$NUMBER,$(date -u +%Y-%m-%dT%H:%M:%SZ),$result,$TRACK" >> "$LEDGER"
+chmod 600 "$LEDGER"
+head1 "After the upload"
+if [ "$succeeded" = 1 ]; then
+  info "The log says the upload succeeded. Do NOT upload again, whatever the exit code ($rc) says."
+else
+  info "No success line in the log (exit $rc). Before retrying, check status: the build may be there anyway."
+fi
+info "Check with: scripts/app/release/status (Apple can take 5 minutes or more to list a build)."
+info "Log: $LOG"
+info "Build $NUMBER is now recorded as used for $PLATFORM; the next build needs a higher number."

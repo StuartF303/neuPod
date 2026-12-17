@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Checks everything a test release needs, and prints what is missing. Prints no secret values.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/preflight [--offline] [--allow-branch]
+
+Checks, in order: a clean checkout of main at origin/main; CI green for that commit; the tools; the secrets in
+~/.neupod-signing (present and private, values never printed); disk space; Apple and Google reachable from Ruby
+as well as curl; the App Store Connect key, app record and agreements; the Play service account; the signing
+certificate and upload key. Exits 1 if anything fails; warnings don't fail.
+
+  --offline       skip the network checks (store APIs, reachability, CI status)
+  --allow-branch  don't require main (for testing these scripts on a branch)
+
+Safe for agents to run.
+EOF
+}
+OFFLINE=0; ALLOW_BRANCH=0
+for a in "$@"; do
+  case "$a" in
+    -h|--help) usage; exit 0 ;;
+    --offline) OFFLINE=1 ;;
+    --allow-branch) ALLOW_BRANCH=1 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+head1 "Repository"
+cd "$REPO" || exit 1
+branch=$(git rev-parse --abbrev-ref HEAD)
+sha=$(git rev-parse HEAD)
+if [ "$branch" = main ]; then ok "on main"
+elif [ "$ALLOW_BRANCH" = 1 ]; then warn "on $branch, not main (--allow-branch)"
+else bad "on $branch: a test release is built from main"; fi
+if [ -z "$(git status --porcelain)" ]; then ok "working tree clean"; else bad "working tree has changes (git status)"; fi
+if [ "$OFFLINE" = 0 ]; then
+  git fetch -q origin main 2>/dev/null || warn "git fetch failed"
+  if [ "$sha" = "$(git rev-parse origin/main 2>/dev/null)" ]; then ok "HEAD is origin/main (${sha:0:10})"
+  elif [ "$ALLOW_BRANCH" = 1 ]; then warn "HEAD ${sha:0:10} is not origin/main"
+  else bad "HEAD ${sha:0:10} is not origin/main: pull first"; fi
+
+  head1 "CI"
+  if command -v gh >/dev/null; then
+    run=$(gh run list --workflow app.yml --commit "$sha" --limit 1 --json databaseId,status,conclusion \
+      --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null || true)
+    if [ -z "$run" ]; then bad "no app workflow run for ${sha:0:10}"
+    else
+      set -- $run
+      if [ "$2" != completed ]; then bad "app workflow run $1 is $2: wait for it"
+      elif [ "$3" = success ]; then ok "app workflow run $1 green for ${sha:0:10}"
+      else
+        bad "app workflow run $1: $3"
+        gh run view "$1" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "        \(.name): \(.conclusion)"' 2>/dev/null || true
+        info "Jobs 'cancelled' with no steps were never given a runner: gh run rerun $1 --failed (not a test failure)."
+      fi
+    fi
+  else bad "gh not installed"; fi
+fi
+
+head1 "Tools"
+want_flutter=$(awk -F'"' '/FLUTTER_VERSION:/ { print $2; exit }' "$REPO/.github/workflows/app.yml")
+if command -v flutter >/dev/null; then
+  have=$(flutter --version --machine 2>/dev/null | ruby -rjson -e 'puts JSON.parse(STDIN.read)["frameworkVersion"]' 2>/dev/null || echo "?")
+  [ "$have" = "$want_flutter" ] && ok "flutter $have (as CI)" || warn "flutter $have; CI uses $want_flutter"
+else bad "flutter not found"; fi
+for t in xcodebuild java keytool bundletool ruby bundle gh git curl; do
+  command -v "$t" >/dev/null && ok "$t" || bad "$t not found$([ "$t" = bundletool ] && echo ': brew install bundletool')"
+done
+if command -v bundle >/dev/null; then
+  fl=$(cd "$REL_DIR" && bundle exec fastlane --version 2>/dev/null | awk '/^fastlane [0-9]/ { print $2; exit }' || true)
+  if [ -z "$fl" ]; then bad "fastlane not installed for scripts/app/release: (cd scripts/app/release && bundle install)"
+  elif [ "$(printf '%s\n2.243.0\n' "$fl" | sort -V | head -1)" = 2.243.0 ]; then ok "fastlane $fl (Gemfile.lock)"
+  else bad "fastlane $fl: need 2.243.0 or later (2.236.1 reported a good TestFlight upload as failed)"; fi
+fi
+
+head1 "Secrets in $SIGNING_DIR (values not shown)"
+perm() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+if [ -d "$SIGNING_DIR" ]; then
+  [ "$(perm "$SIGNING_DIR")" = 700 ] && ok "folder is mode 700" || bad "folder is mode $(perm "$SIGNING_DIR"): chmod 700 $SIGNING_DIR"
+  loose=$(find "$SIGNING_DIR" -type f ! -perm 600 2>/dev/null | wc -l | tr -d ' ')
+  [ "$loose" = 0 ] && ok "every file is mode 600" || bad "$loose file(s) not mode 600: find $SIGNING_DIR -type f -exec chmod 600 {} +"
+else
+  bad "no $SIGNING_DIR: see the skill's reference/setup.md"
+fi
+file_check() { # label path required
+  if [ -f "$2" ]; then ok "$1"; elif [ "$3" = required ]; then bad "$1 missing ($(basename "$2"))"; else warn "$1 missing ($(basename "$2"))"; fi
+}
+file_check "release.env" "$RELEASE_ENV" required
+file_check "App Store Connect API key (fastlane JSON)" "$ASC_API_KEY_JSON" required
+file_check "Play service account key" "$PLAY_JSON_KEY" required
+file_check "Android key.properties" "$ANDROID_KEY_PROPERTIES" required
+file_check "testers.csv" "$TESTERS_CSV" optional
+for k in APPLE_TEAM_ID ASC_INTERNAL_GROUP PLAY_UPLOAD_CERT_SHA256 FEEDBACK_EMAIL; do
+  [ -n "${!k:-}" ] && ok "$k set" || bad "$k not set in release.env"
+done
+for k in PLAY_INTERNAL_OPTIN_URL PLAY_CLOSED_OPTIN_URL; do
+  [ -n "${!k:-}" ] && ok "$k set" || warn "$k not set (it appears in Play Console once a release is published)"
+done
+case "${FEEDBACK_EMAIL:-}" in
+  *@gmail.com|*@icloud.com|*@me.com) warn "FEEDBACK_EMAIL looks like a personal mailbox; testers will see it (RELEASE.md R-7)" ;;
+esac
+if [ -f "$ANDROID_KEY_PROPERTIES" ]; then
+  store=$(awk -F= '$1 == "storeFile" { sub(/^[^=]*=/, ""); print }' "$ANDROID_KEY_PROPERTIES")
+  # shellcheck disable=SC2088 # a literal ~/ prefix, expanded by hand
+  case "$store" in "~/"*) store="$HOME/${store#\~/}" ;; esac
+  if [ -z "$store" ]; then bad "key.properties has no storeFile"
+  elif [ ! -f "$store" ]; then bad "the keystore named in key.properties does not exist"
+  else
+    case "$store" in "$REPO"/*) bad "the keystore is inside the repository: move it to $SIGNING_DIR" ;; *) ok "upload keystore present, outside the repo" ;; esac
+    if [ -n "${PLAY_UPLOAD_CERT_SHA256:-}" ]; then
+      alias=$(awk -F= '$1 == "keyAlias" { sub(/^[^=]*=/, ""); print }' "$ANDROID_KEY_PROPERTIES")
+      sp=$(awk -F= '$1 == "storePassword" { sub(/^[^=]*=/, ""); print }' "$ANDROID_KEY_PROPERTIES")
+      fp=$(NEUPOD_SP="$sp" keytool -list -v -keystore "$store" -alias "$alias" -storepass:env NEUPOD_SP 2>/dev/null \
+          | awk '/SHA256:/ { print $2; exit }')
+      norm() { printf '%s' "$1" | tr -d ': ' | tr 'a-f' 'A-F'; }
+      if [ -z "$fp" ]; then bad "could not read the upload key (alias or password in key.properties)"
+      elif [ "$(norm "$fp")" = "$(norm "$PLAY_UPLOAD_CERT_SHA256")" ]; then ok "upload key matches PLAY_UPLOAD_CERT_SHA256"
+      else bad "upload key does not match PLAY_UPLOAD_CERT_SHA256 (Play Console > App signing > Upload key certificate)"; fi
+    fi
+  fi
+fi
+leaked=$(cd "$REPO" && git ls-files | grep -Ei '(\.jks|\.keystore|\.p8|\.p12|\.mobileprovision|key\.properties|ExportOptions\.plist|testers\.csv|release\.env|Signing\.local\.xcconfig)$' || true)
+[ -z "$leaked" ] && ok "no key, profile or tester file tracked by git" || bad "tracked by git, remove at once: $leaked"
+
+head1 "Disk"
+free_gb=$(df -g / | awk 'NR == 2 { print $4 }')
+if [ "$free_gb" -ge 15 ]; then ok "${free_gb} GB free"
+elif [ "$free_gb" -ge 8 ]; then warn "${free_gb} GB free: enough for one platform; delete mobile/build and .dart_tool after"
+else bad "${free_gb} GB free: release builds need about 8 GB each"; fi
+swap=$(sysctl -n vm.swapusage 2>/dev/null | awk '{ print $6 }' || true)
+[ -n "$swap" ] && info "swap used: $swap"
+
+if [ "$OFFLINE" = 0 ]; then
+  head1 "Network"
+  for h in https://api.appstoreconnect.apple.com https://androidpublisher.googleapis.com https://rubygems.org; do
+    curl -sS -o /dev/null --max-time 10 "$h" 2>/dev/null && ok "curl reaches $h" || bad "curl cannot reach $h"
+  done
+  if out=$(ruby_stores reach 2>&1); then ok "Ruby reaches Apple, Google and rubygems"
+  else
+    bad "Ruby cannot reach every host (curl may still work: Little Snitch rules for ruby on *.apple.com, *.googleapis.com, rubygems.org)"
+    printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+
+  head1 "Apple"
+  if [ -f "$ASC_API_KEY_JSON" ]; then
+    out=$(ruby_stores apple-check 2>&1) && ok "${out#ok }" || bad "${out#FAIL }"
+  else bad "skipped: no App Store Connect key"; fi
+  certs=$(security find-certificate -a -c "Apple Distribution" -p 2>/dev/null || true)
+  if [ -n "$certs" ]; then
+    cdir=$(mktemp -d)
+    printf '%s\n' "$certs" | awk -v d="$cdir" '/BEGIN/ { n++ } { print > (d "/cert-" n ".pem") }'
+    for f in "$cdir"/cert-*.pem; do
+      end=$(openssl x509 -enddate -noout -in "$f" | cut -d= -f2)
+      if openssl x509 -checkend $((30 * 86400)) -noout -in "$f" >/dev/null; then ok "Apple Distribution certificate valid until $end"
+      elif openssl x509 -checkend 0 -noout -in "$f" >/dev/null; then warn "Apple Distribution certificate expires $end (under 30 days)"
+      else warn "an expired Apple Distribution certificate is in the keychain ($end)"; fi
+    done
+    rm -rf "$cdir"
+  else
+    warn "no Apple Distribution certificate in the keychain: automatic signing will create one (or use cloud signing) at the first build"
+  fi
+  [ -n "${SSH_CONNECTION:-}" ] && warn "over SSH: the login keychain is locked, so build ios must run in Terminal on the Mac"
+  info "Agreements: a missing or expired one shows above as REQUIRED_AGREEMENTS (there is no API to list them)."
+
+  head1 "Google"
+  if [ -f "$PLAY_JSON_KEY" ]; then
+    out=$(ruby_stores google-check 2>&1) && ok "${out#ok }" || bad "${out#FAIL }"
+  else bad "skipped: no Play service account key"; fi
+fi
+
+head1 "Result"
+if [ "$FAILS" -gt 0 ]; then printf '%s%d failed%s, %d warning(s)\n' "$RED" "$FAILS" "$RST" "$WARNS"; exit 1; fi
+printf '%sready%s, %d warning(s)\n' "$GRN" "$RST" "$WARNS"

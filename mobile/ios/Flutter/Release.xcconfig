@@ -1,1 +1,4 @@
 #include "Generated.xcconfig"
+// The owner's Apple team for release signing (DEVELOPMENT_TEAM=...), written by scripts/app/release/build ios
+// from ~/.neupod-signing/release.env. Ignored by git: the team ID is never committed. Optional: absent in CI.
+#include? "Signing.local.xcconfig"

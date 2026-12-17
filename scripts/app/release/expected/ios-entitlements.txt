@@ -1,0 +1,6 @@
+# Entitlements expected in a signed App Store (TestFlight) build of neuPod. verify fails on any other key.
+# The app asks for no capabilities; these are the ones signing itself adds.
+application-identifier
+beta-reports-active
+com.apple.developer.team-identifier
+get-task-allow

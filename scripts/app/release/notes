@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Drafts tester notes ("What to Test" / Play release notes) for the next test build.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/notes [--since <ref>] [--out <file>]
+
+Drafts the tester notes for the next build from CHANGELOG.md's [Unreleased] entries about the phone app and the
+app commits since the last app tag (app-v*), or since <ref>. Prints the draft (or writes it to <file>) with the
+two stores' limits checked: TestFlight's What to Test takes up to 4,000 characters, a Play release note 500.
+A draft only: the owner agrees the wording before an upload. Safe for agents to run.
+EOF
+}
+SINCE=""; OUT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --since) SINCE=${2:?}; shift ;;
+    --out) OUT=${2:?}; shift ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+cd "$REPO" || exit 1
+[ -n "$SINCE" ] || SINCE=$(git describe --tags --match 'app-v*' --abbrev=0 2>/dev/null || true)
+
+draft=$(
+  printf 'neuPod %s, test build\n\n' "$(version_name)"
+  printf 'What is new:\n'
+  # App commits (scope "app"), feat and fix only, newest first, PR numbers dropped.
+  git log --no-merges --format='%s' ${SINCE:+"$SINCE"..HEAD} -- mobile 2>/dev/null \
+    | grep -E '^(feat|fix)\(app\)' | sed -E 's/^(feat|fix)\(app\): */- /; s/ \(#[0-9]+\)$//' | head -15
+  # CHANGELOG [Unreleased] bullets that are about the phone app.
+  awk '/^## \[Unreleased\]/ { on = 1; next } /^## / { on = 0 } on && /^- / && /([Pp]hone app|mobile\/|\(app\))/' CHANGELOG.md \
+    | sed -E 's/\*\*//g; s/\[([^]]*)\]\([^)]*\)/\1/g' | cut -c1-200 | head -10
+  printf '\nPlease try: choose your music folder, let it scan, play an album, lock the phone and use the\n'
+  printf 'lock-screen controls, then close the app and open it again to check it resumes.\n'
+  printf '\nSend feedback from TestFlight (take a screenshot), or by email to the feedback address in your invitation.\n'
+)
+n=${#draft}
+if [ -n "$OUT" ]; then printf '%s\n' "$draft" > "$OUT"; echo "wrote $OUT"; else printf '%s\n' "$draft"; fi
+echo
+[ "$n" -le 4000 ] && echo "length $n: fits TestFlight (4,000)" || echo "length $n: over TestFlight's 4,000; shorten"
+[ "$n" -le 500 ] && echo "fits a Play release note (500)" || echo "over Play's 500 for a release note: shorten the Play version"

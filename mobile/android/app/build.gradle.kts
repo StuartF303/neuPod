@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -31,12 +33,38 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Release signing reads an uncommitted key.properties (storeFile, storePassword, keyAlias, keyPassword):
+    // the file named by NEUPOD_KEY_PROPERTIES, else android/key.properties. The keystore and the file live
+    // outside the repository (~/.neupod-signing, .claude/skills/neupod-release/reference/setup.md); both names
+    // are ignored by the root .gitignore. Without the file a release build is signed with the debug key, so
+    // `flutter run --release` and CI work, unless NEUPOD_RELEASE_SIGNING=required (set by
+    // scripts/app/release/build), when the build fails instead.
+    val keyPropertiesFile = System.getenv("NEUPOD_KEY_PROPERTIES")?.takeIf { it.isNotEmpty() }?.let { file(it) }
+        ?: rootProject.file("key.properties")
+    val releaseSigningRequired = System.getenv("NEUPOD_RELEASE_SIGNING") == "required"
+    if (keyPropertiesFile.exists()) {
+        val keyProperties = Properties().apply { keyPropertiesFile.inputStream().use { load(it) } }
+        val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .filter { keyProperties.getProperty(it).isNullOrEmpty() }
+        if (missing.isNotEmpty()) {
+            throw GradleException("${keyPropertiesFile.path} lacks ${missing.joinToString()}")
+        }
+        signingConfigs.create("release") {
+            storeFile = file(keyProperties.getProperty("storeFile"))
+            storePassword = keyProperties.getProperty("storePassword")
+            keyAlias = keyProperties.getProperty("keyAlias")
+            keyPassword = keyProperties.getProperty("keyPassword")
+        }
+    } else if (releaseSigningRequired) {
+        throw GradleException(
+            "NEUPOD_RELEASE_SIGNING=required but ${keyPropertiesFile.path} does not exist: " +
+                "a store build is never signed with the debug key",
+        )
+    }
+
     buildTypes {
         release {
-            // No release signing in the repository: the owner signs store builds locally, and
-            // key.properties and keystores are ignored (see the root .gitignore).
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }
