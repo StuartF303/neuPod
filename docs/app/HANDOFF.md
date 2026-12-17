@@ -94,14 +94,23 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 - iOS: right after a resume, before the first render, the reported position reads about 22 ms behind the pause point
   (CI: 213 then 191 ms). Harmless today; the remote-commands test waits for the position to move on (#210).
 - iOS damaged ALAC: damage after the first 8 packets is not caught at open (decision 0016).
-- iOS: a queue edit that changes the song after the one playing reschedules it (`AudioEngine.rescheduleCurrent`,
-  #215; 0 to 38 frames off on CI for FLAC). Known overruns, not fixed there: `flush()` runs before `schedule()`, and for
-  Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously, which can take longer than one render cycle,
-  so `play(at:)` gets a time already past; the cycle length is one observed delta between render starts (a `usleep`
-  that oversleeps measures k cycles); each such edit busy-waits the main thread for up to 150 ms; a segment that ends
-  during that wait can play a cycle of the wrong next song; no Vorbis edit case is measured. Direction: prepare the
-  new feed before stopping the node, aim `play(at:)` 50 to 100 ms ahead, and take the cycle from `ioBufferDuration` x
-  the rate.
+- iOS queue edits (#215; owner's interim, 2026-12-17): the engine lines up the next song only in the current song's
+  last 10 s (the song is scheduled in two parts, and the first part's playback opens the window), so an edit before
+  that changes what gets lined up and never touches the song playing. An edit inside the window must reschedule the
+  song playing (`AudioEngine.rescheduleCurrent`: an AVAudioPlayerNode cannot withdraw a scheduled segment or stop at a
+  future time), and a main thread that misses the next render cycle leaves up to two cycles of silence (about 20 ms;
+  CI measured 0 to 1448 frames). The join test allows that silence only in the window, only on iOS
+  (`_interimSilence`). Also known there: for Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously
+  after the stop; the cycle length comes from one observed gap (checked against `ioBufferDuration`); each such edit
+  waits on the main thread for up to 150 ms; no Vorbis edit case is measured.
+  **Follow-up: design (a), two alternating player nodes.** Each song goes on the idle node, started with `play(at:)` at
+  the sample time the current one ends; an edit stops and refills only the idle node, which has not started, so the
+  song playing is never touched and there is no window. Probe first, in one CI run: that two player nodes share one
+  render timeline and join sample-exactly with `play(at:)` (the output node's render time is on another timeline, 36k
+  to 57k frames off on CI). Then move the debug capture's tap to a submixer and recheck every gapless, prepare and
+  interruption test. Alternatives: (b) a sample-accurate gate (a small AUAudioUnit after each player node that mutes
+  at a render timestamp) with a spare node for the handover; (c) a custom `AVAudioSourceNode` renderer that pulls the
+  decoded audio itself (exact by construction, a full rewrite).
 
 ## How the team worked this phase
 

@@ -52,11 +52,25 @@ import 'support/engine_driver.dart';
 import 'support/fixtures.dart';
 import 'support/lag_correlation.dart';
 
-const _pairs = ['gapless_flac', 'gapless_mp3', 'gapless_aac', 'gapless_vorbis'];
+const _pairs = [
+  'gapless_flac',
+  'gapless_mp3',
+  'gapless_aac',
+  'gapless_vorbis',
+  'gapless_flac_long',
+];
 
 /// How far A's end may be from where its mark puts it after a queue edit,
 /// in frames: a millisecond's rounding at most.
 const _editSlack = 44;
+
+/// The owner's interim limit (2026-12-17): a queue edit inside the iOS
+/// engine's line-up window (the current song's last 10 s) reschedules the
+/// song playing, and may leave up to two render cycles of silence, every
+/// frame of it silent, until the two-player-node engine lands (HANDOFF,
+/// "Open follow-ups", iOS queue edits). Never repeated or skipped audio, and
+/// only on iOS, only in the window.
+const _interimSilence = 2048;
 
 /// How far behind Media3's position at an edit its re-seek may go on, in ms
 /// (its playback position is updated about every 10 ms).
@@ -281,8 +295,14 @@ void main() {
       List<String> start,
       Future<void> Function(QueueController c, QueueItem b) edits, {
       List<String> left = const ['A', 'B'],
+      String pairName = 'gapless_flac',
     }) async {
-      final p = pair('gapless_flac');
+      // The short pair's A (0.75 s) is all inside the iOS engine's line-up
+      // window (its last 10 s), so an edit there reschedules A: the owner's
+      // interim limit applies (_interimSilence). The long pair's edits come
+      // before the window and must leave A untouched, as must Android's.
+      final inWindow = Platform.isIOS && pairName == 'gapless_flac';
+      final p = pair(pairName);
       final window = p['join_window'] as Map<String, dynamic>;
       final joinFrame = p['join_frame'] as int;
       final total = p['total_frames'] as int;
@@ -425,15 +445,48 @@ void main() {
         'EDIT $name: A marks $aMarks, cut backs ${cap.info.cutBacks}, '
         're-seek leads ${cap.info.reseekLeads} ms',
       );
-      expect(
-        (base! - aStart).abs(),
-        lessThanOrEqualTo(_editSlack),
-        reason:
-            '$name: A must play straight through from its mark ($aStart): '
-            'its end is ${base - aStart} frames off (positive: some of A '
-            'played twice, or a silence; negative: some of A skipped). '
-            'Marks: $marks',
+      // A's end against its mark: within 44 frames; no audio of A skipped
+      // or played twice anywhere. Only an in-window edit on iOS may leave a
+      // silence instead, every frame of it silent, at most _interimSilence.
+      final late = base! - aStart;
+      var silent = 0;
+      for (var f = aStart; f < base + joinFrame && f < wav.frames; f++) {
+        if (wav.scaled(f, 0, 16).abs() <= 1 &&
+            wav.scaled(f, 1, 16).abs() <= 1) {
+          silent++;
+        }
+      }
+      // ignore: avoid_print
+      print(
+        'EDIT $name: A ends $late frames late, $silent silent frames in A'
+        '${inWindow ? ' (in the line-up window)' : ''}',
       );
+      if (inWindow && late > _editSlack) {
+        expect(
+          silent,
+          greaterThanOrEqualTo(late - _editSlack),
+          reason:
+              '$name: A\'s end is $late frames late and only $silent of its '
+              'frames are silent: some of A was played twice. Marks: $marks',
+        );
+        expect(
+          late,
+          lessThanOrEqualTo(_interimSilence),
+          reason:
+              '$name: a silence of $late frames, more than the interim limit '
+              '($_interimSilence). Marks: $marks',
+        );
+      } else {
+        expect(
+          late.abs(),
+          lessThanOrEqualTo(_editSlack),
+          reason:
+              '$name: A must play straight through from its mark ($aStart): '
+              'its end is $late frames off (positive: some of A played '
+              'twice, or a silence; negative: some of A skipped). '
+              'Marks: $marks',
+        );
+      }
       // A's tail is in the capture once: nothing of A played again later
       // (after B, or after it ended).
       final tail = joinFrame - first;
@@ -474,13 +527,29 @@ void main() {
       }
       if (idB != null) {
         expect(markB, isNotNull, reason: '$name: no capture mark for B');
-        expect(
-          (markB! - aStart - joinFrame).abs(),
-          lessThanOrEqualTo(_editSlack),
-          reason:
-              '$name: B must start where A\'s length ends, ${markB - aStart} '
-              'frames after A\'s start, not $joinFrame. Marks: $marks',
-        );
+        if (inWindow && late > _editSlack) {
+          // B is heard where A ends. After an interim silence in A (checked
+          // above to be silence only) the iOS capture places a song
+          // scheduled again at the node time asked for, so a start a cycle
+          // late puts the marks after it early by up to that silence.
+          expect(
+            markB! - base - joinFrame,
+            inInclusiveRange(-_editSlack - late, _editSlack),
+            reason:
+                '$name: B must start where A ends, ${markB - base} frames '
+                'after where A\'s first frame is, not $joinFrame. '
+                'Marks: $marks',
+          );
+        } else {
+          expect(
+            (markB! - aStart - joinFrame).abs(),
+            lessThanOrEqualTo(_editSlack),
+            reason:
+                '$name: B must start where A\'s length ends, '
+                '${markB - aStart} frames after A\'s start, not $joinFrame. '
+                'Marks: $marks',
+          );
+        }
         expect(
           wav.frames - base,
           greaterThanOrEqualTo(total - _editSlack),
@@ -531,6 +600,45 @@ void main() {
         ['A', 'X', 'B', 'X'],
         (c, b) => c.clearAfterCurrent(),
         left: const ['A'],
+      );
+    });
+
+    // The same edits 150 ms into a 12.5 s A: before the iOS engine lines up
+    // what follows (A's last 10 s), so nothing touches A on either
+    // platform. Zero silence, 44 frames.
+    testWidgets('long A: Play Next B, then remove the song after it', (
+      tester,
+    ) async {
+      await editedJoin('long_play_next', ['A', 'X'], (c, b) async {
+        await c.playNext([b]);
+        await c.remove(idOf(c, 'X'));
+      }, pairName: 'gapless_flac_long');
+    });
+
+    testWidgets('long A: move B up to play next, remove the song between', (
+      tester,
+    ) async {
+      await editedJoin('long_move', ['A', 'X', 'B'], (c, b) async {
+        await c.move(idOf(c, 'B'));
+        await c.remove(idOf(c, 'X'));
+      }, pairName: 'gapless_flac_long');
+    });
+
+    testWidgets('long A: Add to Queue on the last song', (tester) async {
+      await editedJoin('long_add', ['A'], (c, b) async {
+        await c.addToQueue([b]);
+      }, pairName: 'gapless_flac_long');
+    });
+
+    testWidgets('long A: Clear Queue, A plays on untouched, then stops', (
+      tester,
+    ) async {
+      await editedJoin(
+        'long_clear',
+        ['A', 'X', 'B', 'X'],
+        (c, b) => c.clearAfterCurrent(),
+        left: const ['A'],
+        pairName: 'gapless_flac_long',
       );
     });
   });

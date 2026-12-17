@@ -934,11 +934,61 @@ final class AudioEngine {
       }
       return
     }
+    // A long stretch goes to the node in two parts, the second the last
+    // [lineUpWindow] seconds: the entry that follows is lined up only once
+    // the first has played (owner, 2026-12-17), so a queue edit before then
+    // changes what will be lined up, and never touches the song playing.
+    if let first = Self.firstPart(count, rate: source.processingFormat.sampleRate) {
+      windowPending.insert(serial)
+      source.schedule(on: node, from: start, frameCount: first) { [weak self] in
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            self?.windowOpened(generation: generation, serial: serial)
+          }
+        }
+      }
+      source.schedule(
+        on: node, from: start + AVAudioFramePosition(first), frameCount: count - first
+      ) { [weak self] in
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
+        }
+      }
+      return
+    }
     source.schedule(on: node, from: start, frameCount: count) { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
       }
     }
+  }
+
+  /// How long before the current entry's end the one that follows is lined
+  /// up on the node (owner, 2026-12-17): long enough that a main thread
+  /// stalled for a second or two still lines it up in time, with the
+  /// largest IO buffer (a locked screen's 4096 frames) and an off-main
+  /// prepare; short enough that a queue edit almost always comes before it.
+  static let lineUpWindow: Double = 10
+
+  /// The first part of a stretch of [count] frames scheduled in two
+  /// ([schedule]): all but the last [lineUpWindow] seconds; nil for one
+  /// shorter than the window and a second, scheduled whole with what
+  /// follows lined up at once, as before.
+  nonisolated static func firstPart(_ count: AVAudioFrameCount, rate: Double) -> AVAudioFrameCount? {
+    let window = AVAudioFrameCount(lineUpWindow * rate)
+    guard count > window + AVAudioFrameCount(rate) else { return nil }
+    return count - window
+  }
+
+  /// Segments (by serial) whose first part has not played yet: what
+  /// follows them is not lined up until it has.
+  private var windowPending: Set<Int> = []
+
+  /// The first part of segment [serial] has played: the window is open. If
+  /// it is the current segment, line up what follows now.
+  private func windowOpened(generation: Int, serial: Int) {
+    guard generation == self.generation, windowPending.remove(serial) != nil else { return }
+    if scheduled.first?.serial == serial { scheduleNext(offMain: true) }
   }
 
   /// What should be pre-scheduled after the current segment: the entry
@@ -971,7 +1021,8 @@ final class AudioEngine {
   /// at a join before (an hour of Opus on an M-series Mac), several times
   /// that on an older iPhone.
   private func scheduleNext(offMain: Bool = false) {
-    guard scheduled.count == 1, let wanted = wantedNext(), let connectedFormat,
+    guard scheduled.count == 1, !windowPending.contains(scheduled[0].serial),
+      let wanted = wantedNext(), let connectedFormat,
       let item = items.first(where: { $0.id == wanted.id })
     else { return }
     let currentSegment = scheduled[0]
@@ -1006,7 +1057,10 @@ final class AudioEngine {
       if let source, live.value == generation,
         Self.sameStream(source.processingFormat, connectedFormat)
       {
-        source.prepare(from: 0, frameCount: AVAudioFrameCount(clamping: max(source.length, 0)))
+        let whole = AVAudioFrameCount(clamping: max(source.length, 0))
+        source.prepare(
+          from: 0,
+          frameCount: Self.firstPart(whole, rate: source.processingFormat.sampleRate) ?? whole)
       }
       if delayMs > 0 { Thread.sleep(forTimeInterval: Double(delayMs) / 1000) }
       DispatchQueue.main.async {
@@ -1517,6 +1571,7 @@ final class AudioEngine {
     cancelScheduled()
     node.stop()
     scheduled = []
+    windowPending = []
     timelineEnd = 0
   }
 
@@ -1740,6 +1795,7 @@ final class AudioEngine {
     generation += 1
     cancelScheduled()
     scheduled = []
+    windowPending = []
     timelineEnd = 0
     engine.stop()  // a no-op on an engine the reset already invalidated
     engine = AVAudioEngine()
