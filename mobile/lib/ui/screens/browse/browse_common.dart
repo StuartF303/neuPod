@@ -20,6 +20,7 @@ import 'package:neupod/domain/playback/queue_controller.dart'
 import 'package:neupod/ui/components/art_frame.dart';
 import 'package:neupod/ui/components/list_parts.dart';
 import 'package:neupod/ui/components/row_menu.dart';
+import 'package:neupod/ui/screens/playlists/on_the_go_add.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
@@ -222,14 +223,25 @@ NeupodListItem albumItem(
 /// A [chosen] song that is in iCloud and not on the phone is not played:
 /// Select asks iOS to download it (owner decision 7), and its row says
 /// `Downloading` until the scan finds it on the phone.
-Future<void> playFrom(WidgetRef ref, List<Song> songs, Song chosen) async {
+///
+/// [at] is [chosen]'s place in [songs] when the list may hold a song twice
+/// (a playlist, `play_from` in `ui_playlists.c`); without it the first
+/// [chosen] is the start.
+Future<void> playFrom(
+  WidgetRef ref,
+  List<Song> songs,
+  Song chosen, {
+  int? at,
+}) async {
   if (chosen.downloadable) return download(ref, chosen);
   final playable = [
     for (final s in songs)
       if (s.playable) s,
   ];
-  final start = playable.indexWhere((s) => s.id == chosen.id);
-  if (start < 0) return;
+  final start = at == null
+      ? playable.indexWhere((s) => s.id == chosen.id)
+      : songs.take(at).where((s) => s.playable).length;
+  if (start < 0 || start >= playable.length) return;
   await _start(ref, playable, start);
 }
 
@@ -267,8 +279,10 @@ Future<void> download(WidgetRef ref, Song song) async {
 /// The row menu of a browse row (owner decision 22), opened by holding
 /// Select: `Play Next` and `Add to Queue` give the row's songs ([songs],
 /// loaded when chosen) to the queue actions; the row flashes with a tick
-/// when they are in. `Add to On-The-Go` is greyed until On-The-Go is built
-/// (phase 6), as the firmware dims it where there are no playlists.
+/// when they are in. `Add to On-The-Go` gives them to On-The-Go, never to
+/// the queue (`addToOnTheGo` in `playlists/on_the_go_add.dart`); it is
+/// greyed when [onTheGo] is false (On-The-Go's own row: an add to itself
+/// would do nothing).
 ///
 /// With nothing loaded, both start the songs playing and open Now Playing,
 /// as if Select had been pressed (owner decision 22; [playFrom]). A row
@@ -278,6 +292,7 @@ RowMenuSpec queueRowMenu(
   WidgetRef ref, {
   required String title,
   required Future<List<Song>> Function(LibraryView library) songs,
+  bool onTheGo = true,
 }) {
   Future<bool> run(
     Future<void> Function(QueueActions actions, List<Song> songs) action,
@@ -333,7 +348,22 @@ RowMenuSpec queueRowMenu(
         'Add to Queue',
         onSelect: () => run((a, s) => a.addToQueue(s)),
       ),
-      const RowMenuEntry('Add to On-The-Go'),
+      if (onTheGo)
+        RowMenuEntry(
+          'Add to On-The-Go',
+          onSelect: () async {
+            final List<Song> list;
+            try {
+              list = await songs(await ref.read(libraryViewProvider.future));
+            } on Object catch (e) {
+              debugPrint('neupod: add to On-The-Go: no songs: $e');
+              return false;
+            }
+            return addToOnTheGo(ref, list);
+          },
+        )
+      else
+        const RowMenuEntry('Add to On-The-Go'),
     ],
   );
 }

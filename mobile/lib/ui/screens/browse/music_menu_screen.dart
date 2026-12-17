@@ -24,11 +24,11 @@ import 'package:neupod/ui/screens/browse/cover_flow_screen.dart';
 import 'package:neupod/ui/screens/browse/genres_screen.dart';
 import 'package:neupod/ui/screens/browse/home_screen.dart';
 import 'package:neupod/ui/screens/browse/songs_screen.dart';
+import 'package:neupod/ui/screens/playlists/playlists_screen.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
-import 'package:neupod/ui/screens/shell/stand_in_screen.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 import 'package:neupod/ui/style/neupod_type.dart';
 import 'package:neupod/ui/style/skins.dart';
@@ -36,7 +36,7 @@ import 'package:neupod/ui/style/skins.dart';
 /// The Music menu's items, in order.
 enum MusicItem {
   coverFlow('Cover Flow', 'A to Z'),
-  playlists('Playlists', 'None yet'),
+  playlists('Playlists', 'On-The-Go and more'),
   artists('Artists', 'A to Z'),
   albums('Albums', 'A to Z'),
   songs('Songs', 'A to Z'),
@@ -67,7 +67,7 @@ class _MusicMenuScreenState extends ConsumerState<MusicMenuScreen> {
       case MusicItem.coverFlow:
         pushScreen(ref, 'Cover Flow', (_) => const CoverFlowScreen());
       case MusicItem.playlists:
-        pushScreen(ref, 'Playlists', (_) => const StandInScreen('Playlists'));
+        pushScreen(ref, 'Playlists', (_) => const PlaylistsScreen());
       case MusicItem.artists:
         pushScreen(ref, 'Artists', (_) => const ArtistsScreen());
       case MusicItem.albums:

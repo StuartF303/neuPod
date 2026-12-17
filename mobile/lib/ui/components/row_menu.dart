@@ -326,14 +326,16 @@ class RowMenu extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         heading,
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: theme.style.list.padX,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: rows,
+                        Flexible(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: theme.style.list.padX,
+                            ),
+                            child: _RowWindow(
+                              rows: rows,
+                              selected: selected,
+                              rowHeight: theme.tier.rowHeight,
+                            ),
                           ),
                         ),
                         SizedBox(height: theme.style.list.padX),
@@ -348,4 +350,42 @@ class RowMenu extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The menu's rows, or, when they do not all fit (a long menu at the larger
+/// text tiers), as many whole rows as fit, moved to keep [selected] in view,
+/// as a list shows whole rows only.
+class _RowWindow extends StatelessWidget {
+  const _RowWindow({
+    required this.rows,
+    required this.selected,
+    required this.rowHeight,
+  });
+
+  final List<Widget> rows;
+  final int selected;
+  final double rowHeight;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final n = rows.length;
+      final fit = (c.maxHeight / rowHeight).floor().clamp(1, n);
+      if (fit >= n) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
+        );
+      }
+      final first = (selected - fit + 1).clamp(0, n - fit);
+      return SizedBox(
+        height: fit * rowHeight,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows.sublist(first, first + fit),
+        ),
+      );
+    },
+  );
 }

@@ -2,9 +2,9 @@
 
 // The browse rows' hold menu (owner decision 22): holding Select on a song,
 // album, artist, genre, compilation or All Songs row opens Play Next, Add to
-// Queue and Add to On-The-Go (greyed until On-The-Go is built); the first
-// two give the row's songs to the queue actions; a short Select still does
-// what it did.
+// Queue and Add to On-The-Go; the first two give the row's songs to the
+// queue actions, the last to On-The-Go; a short Select still does what it
+// did.
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
@@ -26,6 +26,7 @@ import 'package:neupod/ui/screens/browse/songs_screen.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
 
+import '../../fakes/fake_playlists.dart';
 import '../../fakes/fake_queue_actions.dart';
 import 'screens_harness.dart';
 
@@ -216,23 +217,28 @@ void main() {
     expect(rig.bus.holdMs.containsKey(WheelButton.centre), isFalse);
   });
 
-  testWidgets('Add to On-The-Go is greyed and does nothing', (tester) async {
-    final (rig, actions) = await _pump(tester, (_) => const SongsScreen());
+  testWidgets('Add to On-The-Go adds the song to On-The-Go, not to the '
+      'queue, and the row flashes with a tick', (tester) async {
     final songs = await gateLibrary.songs();
-    await _to(tester, rig, songs.indexWhere((s) => s.playable));
-    await _hold(tester, rig);
-    final otg = tester.widget<NeupodRow>(
-      find.descendant(
-        of: find.byType(RowMenu),
-        matching: find.byWidgetPredicate(
-          (w) => w is NeupodRow && w.title == 'Add to On-The-Go',
-        ),
-      ),
+    final first = songs.firstWhere((s) => s.playable);
+    final playlists = PlaylistRig(songs);
+    final actions = FakeQueueActions();
+    final rig = await pumpShell(
+      tester,
+      home: (_) => const SongsScreen(),
+      overrides: [
+        queueActionsProvider.overrideWithValue(actions),
+        ...playlists.overrides,
+      ],
     );
-    expect(otg.greyed, isTrue);
+    await _to(tester, rig, songs.indexOf(first));
+    await _hold(tester, rig);
     await _choose(tester, rig, 2);
     expect(actions.calls, isEmpty);
-    expect(_menuOpen(), isTrue);
+    expect(playlists.store.otgPaths(), [gatePath(first)]);
+    expect(_menuOpen(), isFalse);
+    expect(_barOf(tester, first.title), RowSelection.flash);
+    await tester.pump(rowFlashHold);
   });
 
   testWidgets('an album: Add to Queue gives its songs in album order', (

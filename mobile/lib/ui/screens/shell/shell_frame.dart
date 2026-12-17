@@ -12,6 +12,7 @@ import 'package:neupod/app/providers.dart';
 import 'package:neupod/ui/components/neupod_screen.dart';
 import 'package:neupod/ui/components/status_bar.dart';
 import 'package:neupod/ui/screens/shell/shell_style.dart';
+import 'package:neupod/ui/screens/shell/status_message.dart';
 import 'package:neupod/ui/style/backdrop.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 
@@ -45,7 +46,8 @@ class ShellFrame extends ConsumerWidget {
   /// What a screen reader says for [context] (`track 3 of 12`).
   final String? contextLabel;
 
-  /// A message in the title's place for about two seconds.
+  /// A message in the title's place for about two seconds; without one, the
+  /// shell's ([statusMessageProvider]).
   final String? message;
 
   /// Shuffle and repeat glyphs after the play glyph (Now Playing).
@@ -85,7 +87,7 @@ class ShellFrame extends ConsumerWidget {
           playState: playState,
           context: context,
           contextLabel: contextLabel,
-          message: message,
+          message: message ?? ref.watch(statusMessageProvider),
           shuffle: shuffle,
           repeat: repeat,
           output: status.output,
