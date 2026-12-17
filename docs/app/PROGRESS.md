@@ -73,7 +73,7 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 
 ## Phase 4: playback
 
-- [ ] Queue: Play, Play Next, Add to Queue; reorder; clear. Play done (#190); an explicit end-of-queue signal from both engines, so Next on the last song ends the queue as on the device and a plain Stop keeps it (#199, 2026-12-01); Play Next, Add to Queue, reorder and clear answered by the owner on 2026-12-16 (spec owner decision 22), to build: the hold-Select row menu, Up Next with Move, Remove, Play Next and Clear Queue, Play Next and Add to Queue under shuffle; Stop keeps the queue
+- [ ] Queue: Play, Play Next, Add to Queue; reorder; clear. Play done (#190); an explicit end-of-queue signal from both engines, so Next on the last song ends the queue as on the device and a plain Stop keeps it (#199, 2026-12-01); Play Next, Add to Queue, reorder and clear answered by the owner on 2026-12-16 (spec owner decision 22). Done: the queue edits in the domain and both engines, with the owner's answers (Clear Queue under repeat stops after the song, Remove while paused plays the next, adds after Stop start nothing, Add to Queue songs stay last under Shuffle), a stale-queue guard and one-call Clear (#215, 2026-12-17; iOS interim per decision 22, the two-player-node engine is a HANDOFF follow-up); the hold-Select row menu with Play Next and Add to Queue on browse, Search and Cover Flow rows, and the list's move mode (#216, 2026-12-17). Open: the Up Next screen with Move, Remove, Play Next and Clear Queue (phase 5 package D); Add to On-The-Go (phase 6)
 - [x] Gapless, with the measured join test (iOS and Android lossless and AAC joins measured exact, #189 and #191, 2026-12-01; iOS Ogg Vorbis and Opus #194, 2026-12-01; Android MP3, Vorbis and Opus delay and padding trimmed as the file declares #196, 2026-12-01; Android MP3 correction only on decoders that strip their own delay #203, 2026-12-01; iOS prepares the next track off the main thread at a join #206, 2026-12-02)
 - [x] Shuffle and repeat (off, all, one) (#184 firmware queue port, checked against the compiled C; #185 contract; #189 iOS engine; #191 Android engine; #190 controller; 2026-11-30 to 2026-12-01)
 - [x] Seek and the three-second skip-back rule (#184, #185, #189, #191, #190; 2026-11-30 to 2026-12-01)
@@ -103,7 +103,7 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 - [ ] Wheel behaviour matches the device on every screen, including fast scroll, and Now Playing seek and system volume with the device's volume bar (owner decision 10)
 - [ ] Integration test: pick a folder, scan, browse, play, background, resume, on the Android emulator and the iOS simulator
 - [ ] Row feedback: flash and tick; greyed row with reason; centred panel
-- [ ] Long names: ellipsis in lists; ticker for the focused title on Now Playing
+- [x] Long names: ellipsis in lists; ticker for the focused title on Now Playing, and on the focused list row as on the device (#216, 2026-12-17)
 - [ ] Golden tests: every screen, both styles, both modes, two sizes, largest text
 - [ ] Device check: every screen on the iPhone and Pixel, recorded with the date
 
@@ -112,8 +112,8 @@ Every item means: works on Android and iOS, covered by tests at the levels the s
 - [ ] On-The-Go: add, reorder, clear, save as
 - [ ] Named playlists: create, rename, reorder, delete
 - [ ] `.m3u8` import and export with relative paths
-- [ ] Settings: style and mode, folders, gapless, Resume playing (no skip-back setting: owner decision 23), click sound, haptics, reset statistics (owner decision 13)
-- [ ] About and Licences
+- [x] Settings: style and mode, folders, gapless, Resume playing (no skip-back setting: owner decision 23), click sound, haptics, reset statistics (owner decision 13) (#217, 2026-12-16)
+- [x] About and Licences (#217, 2026-12-16)
 - [ ] Device check: playlists moved between the phone and a neuPod card, recorded with the date
 
 ## Phase 7: finish
