@@ -321,6 +321,21 @@ final class QueueSession {
     _skips = 0;
   }
 
+  /// The owner removed the entry at [slot] (decision 22; not in the C).
+  /// Null when it was not the song playing (nothing starts) or not in the
+  /// queue. Removing the song playing moves on as a press of Next does
+  /// (the firmware's skip is Next's move): the song now in its slot, a new
+  /// round under repeat all ([StartReason.wrap]), or the end of the queue.
+  QueueStep? remove(int slot) {
+    final mv = queue.removeAt(slot);
+    if (mv == null) return null;
+    if (mv == QueueMove.end) return _end();
+    return _begin(
+      mv == QueueMove.wrapped ? StartReason.wrap : StartReason.next,
+      automatic: false,
+    );
+  }
+
   /// `pq_peek_auto`: what to offer the engine to follow gaplessly.
   int? lookAhead() => queue.peekAuto();
 

@@ -856,7 +856,24 @@ data class PcmCapture (
    * iOS: a break in the output unit's sample time between two render
    * cycles. Android: always empty (no such signal is read there).
    */
-  val dropouts: List<Long>
+  val dropouts: List<Long>,
+  /**
+   * Android: how far the capture was cut back at each queue edit's
+   * re-seek, in frames, in order (0 when nothing was): what the sink had
+   * taken but the AudioTrack had not played (at most the AudioTrack's
+   * buffer). One per re-seek, as [reseekLeads]. Null on iOS, which has no
+   * such cut.
+   */
+  val cutBacks: List<Long>? = null,
+  /**
+   * Android: at each queue edit's re-seek, where Media3 went on in the
+   * entry minus its position there when the edit was made, in ms, in
+   * order. About zero or more: a re-seek goes on from where it is; a
+   * restart of the entry would be about minus that position. One per
+   * re-seek; the most negative int when the position could not be worked
+   * out. Null on iOS.
+   */
+  val reseekLeads: List<Long>? = null
 )
  {
   companion object {
@@ -869,7 +886,9 @@ data class PcmCapture (
       val frameCount = pigeonVar_list[5] as Long
       val marks = pigeonVar_list[6] as List<PcmCaptureMark>
       val dropouts = pigeonVar_list[7] as List<Long>
-      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks, dropouts)
+      val cutBacks = pigeonVar_list[8] as List<Long>?
+      val reseekLeads = pigeonVar_list[9] as List<Long>?
+      return PcmCapture(path, sampleRate, channelCount, bitsPerSample, isFloat, frameCount, marks, dropouts, cutBacks, reseekLeads)
     }
   }
   fun toList(): List<Any?> {
@@ -882,6 +901,8 @@ data class PcmCapture (
       frameCount,
       marks,
       dropouts,
+      cutBacks,
+      reseekLeads,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -892,7 +913,7 @@ data class PcmCapture (
       return true
     }
     val other = other as PcmCapture
-    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks) && MessagesPigeonUtils.deepEquals(this.dropouts, other.dropouts)
+    return MessagesPigeonUtils.deepEquals(this.path, other.path) && MessagesPigeonUtils.deepEquals(this.sampleRate, other.sampleRate) && MessagesPigeonUtils.deepEquals(this.channelCount, other.channelCount) && MessagesPigeonUtils.deepEquals(this.bitsPerSample, other.bitsPerSample) && MessagesPigeonUtils.deepEquals(this.isFloat, other.isFloat) && MessagesPigeonUtils.deepEquals(this.frameCount, other.frameCount) && MessagesPigeonUtils.deepEquals(this.marks, other.marks) && MessagesPigeonUtils.deepEquals(this.dropouts, other.dropouts) && MessagesPigeonUtils.deepEquals(this.cutBacks, other.cutBacks) && MessagesPigeonUtils.deepEquals(this.reseekLeads, other.reseekLeads)
   }
 
   override fun hashCode(): Int {
@@ -905,10 +926,12 @@ data class PcmCapture (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.frameCount)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.marks)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.dropouts)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.cutBacks)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.reseekLeads)
     return result
   }
   override fun toString(): String {
-    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks, dropouts=$dropouts)"
+    return "PcmCapture(path=$path, sampleRate=$sampleRate, channelCount=$channelCount, bitsPerSample=$bitsPerSample, isFloat=$isFloat, frameCount=$frameCount, marks=$marks, dropouts=$dropouts, cutBacks=$cutBacks, reseekLeads=$reseekLeads)"
   }
 }
 
@@ -1121,18 +1144,35 @@ interface AudioHostApi {
    * Inserts [items] before [index] (index == length appends), into the
    * current queue (its queueId is kept). The current entry plays on; into
    * an empty queue, the first inserted entry is loaded.
+   *
+   * Every queue edit (insert, remove, removeRange, move) takes a guard:
+   * with [expectedItemId] given, the edit is applied only while the
+   * current entry is [expectedItemId] and the round is [expectedRound]
+   * (checked after a gapless join that has happened is taken in). An
+   * engine that has moved on by itself (the end of a track, a repeat-all
+   * wrap, the lock screen) since the caller last heard throws with code
+   * `stale-queue` and changes nothing: the caller's indexes are about a
+   * queue that is no longer there. It takes the state in and decides
+   * again. Null applies the edit unconditionally.
    */
-  suspend fun insert(index: Long, items: List<EngineItem>)
+  suspend fun insert(index: Long, items: List<EngineItem>, expectedItemId: String?, expectedRound: Long?)
   /**
    * Removes the entry at [index]. Removing the current entry loads the one
-   * that takes its place, or ends on the new last entry.
+   * that takes its place, or ends on the new last entry. Guarded as
+   * [insert].
    */
-  suspend fun remove(index: Long)
+  suspend fun remove(index: Long, expectedItemId: String?, expectedRound: Long?)
+  /**
+   * Removes the entries from [start] up to, not including, [end] at once
+   * (Clear Queue). With the current entry outside the range, it plays on
+   * untouched; with it inside, as [remove] of it. Guarded as [insert].
+   */
+  suspend fun removeRange(start: Long, end: Long, expectedItemId: String?, expectedRound: Long?)
   /**
    * Moves the entry at [from] so that it ends up at [to]. The current
-   * entry plays on wherever it moves.
+   * entry plays on wherever it moves. Guarded as [insert].
    */
-  suspend fun move(from: Long, to: Long)
+  suspend fun move(from: Long, to: Long, expectedItemId: String?, expectedRound: Long?)
   /**
    * Empties the queue, stops, and drops the play intent. The queueId
    * becomes null. Repeat and gapless are kept.
@@ -1284,9 +1324,11 @@ interface AudioHostApi {
             val args = message as List<Any?>
             val indexArg = args[0] as Long
             val itemsArg = args[1] as List<EngineItem>
+            val expectedItemIdArg = args[2] as String?
+            val expectedRoundArg = args[3] as Long?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.insert(indexArg, itemsArg)
+                api.insert(indexArg, itemsArg, expectedItemIdArg, expectedRoundArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
@@ -1304,9 +1346,34 @@ interface AudioHostApi {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
             val indexArg = args[0] as Long
+            val expectedItemIdArg = args[1] as String?
+            val expectedRoundArg = args[2] as Long?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.remove(indexArg)
+                api.remove(indexArg, expectedItemIdArg, expectedRoundArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.neupod_audio.AudioHostApi.removeRange$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val startArg = args[0] as Long
+            val endArg = args[1] as Long
+            val expectedItemIdArg = args[2] as String?
+            val expectedRoundArg = args[3] as Long?
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.removeRange(startArg, endArg, expectedItemIdArg, expectedRoundArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
@@ -1325,9 +1392,11 @@ interface AudioHostApi {
             val args = message as List<Any?>
             val fromArg = args[0] as Long
             val toArg = args[1] as Long
+            val expectedItemIdArg = args[2] as String?
+            val expectedRoundArg = args[3] as Long?
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                api.move(fromArg, toArg)
+                api.move(fromArg, toArg, expectedItemIdArg, expectedRoundArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)

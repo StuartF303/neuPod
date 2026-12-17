@@ -11,6 +11,19 @@ library;
 List<T> insertedAt<T>(List<T> list, int at, Iterable<T> items) =>
     List.unmodifiable([...list.take(at), ...items, ...list.skip(at)]);
 
+/// The list without entries [start] up to, not including, [end].
+List<T> removedRange<T>(List<T> list, int start, int end) =>
+    List.unmodifiable([...list.take(start), ...list.skip(end)]);
+
+/// The current index after removing entries [start] up to [end], leaving
+/// [newLength] entries: as [indexAfterRemove], for a range.
+int? indexAfterRemoveRange(int? current, int start, int end, int newLength) {
+  if (current == null || newLength == 0) return null;
+  if (current >= end) return current - (end - start);
+  if (current < start) return current;
+  return start < newLength ? start : newLength - 1;
+}
+
 /// The list without entry [at].
 List<T> removedAt<T>(List<T> list, int at) =>
     List.unmodifiable([...list.take(at), ...list.skip(at + 1)]);

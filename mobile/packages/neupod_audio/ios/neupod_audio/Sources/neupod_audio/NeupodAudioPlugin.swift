@@ -80,16 +80,42 @@ public class NeupodAudioPlugin: NSObject, FlutterPlugin, AudioHostApi {
       items, queueId: queueId, startIndex: Int(startIndex), startPositionMs: startPositionMs)
   }
 
+  /// The queue edits' guard: `stale-queue` when the engine has moved on.
   @MainActor
-  func insert(index: Int64, items: [EngineItem]) async throws {
+  private func expect(_ id: String?, _ round: Int64?) throws {
+    guard engine.isCurrent(id, round: round.map(Int.init)) else {
+      throw PigeonError(
+        code: "stale-queue", message: "The current entry or round has moved on", details: nil)
+    }
+  }
+
+  @MainActor
+  func insert(index: Int64, items: [EngineItem], expectedItemId: String?, expectedRound: Int64?)
+    async throws
+  {
+    try expect(expectedItemId, expectedRound)
     engine.insert(items, at: Int(index))
   }
 
   @MainActor
-  func remove(index: Int64) async throws { engine.remove(at: Int(index)) }
+  func remove(index: Int64, expectedItemId: String?, expectedRound: Int64?) async throws {
+    try expect(expectedItemId, expectedRound)
+    engine.remove(at: Int(index))
+  }
 
   @MainActor
-  func move(from: Int64, to: Int64) async throws { engine.move(from: Int(from), to: Int(to)) }
+  func removeRange(start: Int64, end: Int64, expectedItemId: String?, expectedRound: Int64?)
+    async throws
+  {
+    try expect(expectedItemId, expectedRound)
+    engine.removeRange(Int(start), Int(end))
+  }
+
+  @MainActor
+  func move(from: Int64, to: Int64, expectedItemId: String?, expectedRound: Int64?) async throws {
+    try expect(expectedItemId, expectedRound)
+    engine.move(from: Int(from), to: Int(to))
+  }
 
   @MainActor
   func clear() async throws { engine.clear() }

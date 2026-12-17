@@ -782,6 +782,8 @@ class PcmCapture {
     required this.frameCount,
     required this.marks,
     required this.dropouts,
+    this.cutBacks,
+    this.reseekLeads,
   });
 
   /// The WAV file written.
@@ -813,6 +815,21 @@ class PcmCapture {
   /// cycles. Android: always empty (no such signal is read there).
   List<int> dropouts;
 
+  /// Android: how far the capture was cut back at each queue edit's
+  /// re-seek, in frames, in order (0 when nothing was): what the sink had
+  /// taken but the AudioTrack had not played (at most the AudioTrack's
+  /// buffer). One per re-seek, as [reseekLeads]. Null on iOS, which has no
+  /// such cut.
+  List<int>? cutBacks;
+
+  /// Android: at each queue edit's re-seek, where Media3 went on in the
+  /// entry minus its position there when the edit was made, in ms, in
+  /// order. About zero or more: a re-seek goes on from where it is; a
+  /// restart of the entry would be about minus that position. One per
+  /// re-seek; the most negative int when the position could not be worked
+  /// out. Null on iOS.
+  List<int>? reseekLeads;
+
   List<Object?> _toList() {
     return <Object?>[
       path,
@@ -823,6 +840,8 @@ class PcmCapture {
       frameCount,
       marks,
       dropouts,
+      cutBacks,
+      reseekLeads,
     ];
   }
 
@@ -841,6 +860,8 @@ class PcmCapture {
       frameCount: result[5]! as int,
       marks: (result[6]! as List<Object?>).cast<PcmCaptureMark>(),
       dropouts: (result[7]! as List<Object?>).cast<int>(),
+      cutBacks: (result[8] as List<Object?>?)?.cast<int>(),
+      reseekLeads: (result[9] as List<Object?>?)?.cast<int>(),
     );
   }
 
@@ -860,7 +881,9 @@ class PcmCapture {
         _deepEquals(isFloat, other.isFloat) &&
         _deepEquals(frameCount, other.frameCount) &&
         _deepEquals(marks, other.marks) &&
-        _deepEquals(dropouts, other.dropouts);
+        _deepEquals(dropouts, other.dropouts) &&
+        _deepEquals(cutBacks, other.cutBacks) &&
+        _deepEquals(reseekLeads, other.reseekLeads);
   }
 
   @override
@@ -869,7 +892,7 @@ class PcmCapture {
 
   @override
   String toString() {
-    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts)';
+    return 'PcmCapture(path: $path, sampleRate: $sampleRate, channelCount: $channelCount, bitsPerSample: $bitsPerSample, isFloat: $isFloat, frameCount: $frameCount, marks: $marks, dropouts: $dropouts, cutBacks: $cutBacks, reseekLeads: $reseekLeads)';
   }
 }
 
@@ -1099,7 +1122,22 @@ class AudioHostApi {
   /// Inserts [items] before [index] (index == length appends), into the
   /// current queue (its queueId is kept). The current entry plays on; into
   /// an empty queue, the first inserted entry is loaded.
-  Future<void> insert(int index, List<EngineItem> items) async {
+  ///
+  /// Every queue edit (insert, remove, removeRange, move) takes a guard:
+  /// with [expectedItemId] given, the edit is applied only while the
+  /// current entry is [expectedItemId] and the round is [expectedRound]
+  /// (checked after a gapless join that has happened is taken in). An
+  /// engine that has moved on by itself (the end of a track, a repeat-all
+  /// wrap, the lock screen) since the caller last heard throws with code
+  /// `stale-queue` and changes nothing: the caller's indexes are about a
+  /// queue that is no longer there. It takes the state in and decides
+  /// again. Null applies the edit unconditionally.
+  Future<void> insert(
+    int index,
+    List<EngineItem> items,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.insert$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1108,7 +1146,7 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[index, items],
+      <Object?>[index, items, expectedItemId, expectedRound],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
@@ -1119,8 +1157,13 @@ class AudioHostApi {
   }
 
   /// Removes the entry at [index]. Removing the current entry loads the one
-  /// that takes its place, or ends on the new last entry.
-  Future<void> remove(int index) async {
+  /// that takes its place, or ends on the new last entry. Guarded as
+  /// [insert].
+  Future<void> remove(
+    int index,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.remove$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1129,7 +1172,34 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[index],
+      <Object?>[index, expectedItemId, expectedRound],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Removes the entries from [start] up to, not including, [end] at once
+  /// (Clear Queue). With the current entry outside the range, it plays on
+  /// untouched; with it inside, as [remove] of it. Guarded as [insert].
+  Future<void> removeRange(
+    int start,
+    int end,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.neupod_audio.AudioHostApi.removeRange$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[start, end, expectedItemId, expectedRound],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
@@ -1140,8 +1210,13 @@ class AudioHostApi {
   }
 
   /// Moves the entry at [from] so that it ends up at [to]. The current
-  /// entry plays on wherever it moves.
-  Future<void> move(int from, int to) async {
+  /// entry plays on wherever it moves. Guarded as [insert].
+  Future<void> move(
+    int from,
+    int to,
+    String? expectedItemId,
+    int? expectedRound,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.neupod_audio.AudioHostApi.move$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1150,7 +1225,7 @@ class AudioHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[from, to],
+      <Object?>[from, to, expectedItemId, expectedRound],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(

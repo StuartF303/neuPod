@@ -36,15 +36,27 @@ abstract interface class Player {
   /// Inserts [items] before queue entry [index] (the queue's length
   /// appends): Play Next and Add to Queue. The current entry plays on; into
   /// an empty queue the first inserted entry is loaded.
-  Future<void> insert(int index, List<QueueItem> items);
+  ///
+  /// The queue edits ([insert], [removeAt], [removeRange], [move]) take a
+  /// [guard]: the edit is made only while the engine is still where the
+  /// caller last saw it. False, and nothing changed, when it has moved on
+  /// by itself meanwhile (an advance or a wrap the state has not shown
+  /// yet); the state then shows where it is, and the caller decides again.
+  /// True when made.
+  Future<bool> insert(int index, List<QueueItem> items, {QueueGuard? guard});
 
   /// Removes queue entry [index]. Removing the current entry loads the one
   /// that takes its place, or ends on the new last entry.
-  Future<void> removeAt(int index);
+  Future<bool> removeAt(int index, {QueueGuard? guard});
+
+  /// Removes queue entries [start] up to, not including, [end] at once
+  /// (Clear Queue). The current entry, outside the range, plays on
+  /// untouched; inside it, as [removeAt] of it.
+  Future<bool> removeRange(int start, int end, {QueueGuard? guard});
 
   /// Moves queue entry [from] so that it ends up at [to]. The current entry
   /// plays on wherever it moves.
-  Future<void> move(int from, int to);
+  Future<bool> move(int from, int to, {QueueGuard? guard});
 
   /// Empties the queue and stops.
   Future<void> clear();
@@ -109,4 +121,20 @@ abstract interface class Player {
   Future<MediaSessionSnapshot> sessionSnapshot();
 
   Future<void> dispose();
+}
+
+/// Where a queue edit expects the engine to be: playing entry [index] of
+/// the queue as [Player.state] last showed it, in repeat-all round [round]
+/// ([PlayerState.round]). The engine checks it as it makes the edit, so an
+/// edit worked out on a state that is no longer true (the engine went on to
+/// the next song, or wrapped, a moment before) is never applied to the
+/// wrong songs.
+final class QueueGuard {
+  const QueueGuard(this.index, this.round);
+
+  final int index;
+  final int round;
+
+  @override
+  String toString() => 'QueueGuard($index, round $round)';
 }

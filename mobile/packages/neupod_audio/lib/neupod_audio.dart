@@ -60,12 +60,37 @@ class NeupodAudio {
     int startPositionMs = 0,
   }) => _host.setQueue(queueId, items, startIndex, startPositionMs);
 
-  Future<void> insert(int index, List<EngineItem> items) =>
-      _host.insert(index, items);
+  /// The queue edits take an optional guard (see the contract): with
+  /// [expectedItemId], the edit is applied only while that entry is
+  /// current in round [expectedRound]; otherwise it throws a
+  /// PlatformException with code `stale-queue` and changes nothing.
+  Future<void> insert(
+    int index,
+    List<EngineItem> items, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _host.insert(index, items, expectedItemId, expectedRound);
 
-  Future<void> remove(int index) => _host.remove(index);
+  Future<void> remove(
+    int index, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _host.remove(index, expectedItemId, expectedRound);
 
-  Future<void> move(int from, int to) => _host.move(from, to);
+  /// Removes entries [start] up to, not including, [end] at once.
+  Future<void> removeRange(
+    int start,
+    int end, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _host.removeRange(start, end, expectedItemId, expectedRound);
+
+  Future<void> move(
+    int from,
+    int to, {
+    String? expectedItemId,
+    int? expectedRound,
+  }) => _host.move(from, to, expectedItemId, expectedRound);
 
   Future<void> clear() => _host.clear();
 

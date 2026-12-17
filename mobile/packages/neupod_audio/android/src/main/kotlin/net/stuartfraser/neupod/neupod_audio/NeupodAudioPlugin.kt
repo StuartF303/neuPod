@@ -194,18 +194,36 @@ class NeupodAudioPlugin : FlutterPlugin, AudioHostApi {
         engine().setQueue(queueId, items.map { toMediaItem(it, queueId) }, startIndex.toInt(), startPositionMs)
     }
 
-    override suspend fun insert(index: Long, items: List<EngineItem>) {
+    /** The queue edits' guard: `stale-queue` when the engine has moved on (see the contract). */
+    private fun expect(e: NeupodPlayer, itemId: String?, round: Long?) {
+        if (!e.isCurrent(itemId, round)) {
+            throw FlutterError("stale-queue", "The current entry or round has moved on", null)
+        }
+    }
+
+    override suspend fun insert(index: Long, items: List<EngineItem>, expectedItemId: String?, expectedRound: Long?) {
         val e = engine()
+        expect(e, expectedItemId, expectedRound)
         val queueId = e.queueId
         e.insert(index.toInt(), items.map { toMediaItem(it, queueId) })
     }
 
-    override suspend fun remove(index: Long) {
-        engine().remove(index.toInt())
+    override suspend fun remove(index: Long, expectedItemId: String?, expectedRound: Long?) {
+        val e = engine()
+        expect(e, expectedItemId, expectedRound)
+        e.remove(index.toInt())
     }
 
-    override suspend fun move(from: Long, to: Long) {
-        engine().move(from.toInt(), to.toInt())
+    override suspend fun removeRange(start: Long, end: Long, expectedItemId: String?, expectedRound: Long?) {
+        val e = engine()
+        expect(e, expectedItemId, expectedRound)
+        e.removeRange(start.toInt(), end.toInt())
+    }
+
+    override suspend fun move(from: Long, to: Long, expectedItemId: String?, expectedRound: Long?) {
+        val e = engine()
+        expect(e, expectedItemId, expectedRound)
+        e.move(from.toInt(), to.toInt())
     }
 
     override suspend fun clear() {

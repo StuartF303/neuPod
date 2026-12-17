@@ -559,6 +559,41 @@ final class AudioEngine {
     queueChanged()
   }
 
+  /// Removes entries [start] up to, not including, [end] at once (Clear
+  /// Queue). The current entry, if outside the range, plays on; if inside,
+  /// as [remove] of it: the entry that takes its place loads, or the queue
+  /// ends on the new last one.
+  func removeRange(_ start: Int, _ end: Int) {
+    settle()
+    guard start >= 0, start < end, end <= items.count else { return }
+    let oldIndex = self.index
+    items.removeSubrange(start..<end)
+    nextRound = nil
+    if let oldIndex, oldIndex >= start, oldIndex < end {
+      if start < items.count {
+        startCount += 1
+        load(start, positionMs: 0, automatic: false)
+      } else if let last = items.last {
+        currentId = last.id
+        currentSource = nil
+        clearPlayback(status: .ended)
+      } else {
+        clearPlayback(status: .idle)
+      }
+    } else {
+      queueChanged()
+    }
+  }
+
+  /// The guard of the queue edits (the contract's `expectedItemId`): true
+  /// when [id] is null, or is the current entry in round [round], once a
+  /// gapless join that has already happened is taken in.
+  func isCurrent(_ id: String?, round expected: Int?) -> Bool {
+    settle()
+    guard let id else { return true }
+    return currentId == id && (expected == nil || expected == round)
+  }
+
   func clear() {
     items = []
     queueId = nil
@@ -899,11 +934,61 @@ final class AudioEngine {
       }
       return
     }
+    // A long stretch goes to the node in two parts, the second the last
+    // [lineUpWindow] seconds: the entry that follows is lined up only once
+    // the first has played (owner, 2026-12-17), so a queue edit before then
+    // changes what will be lined up, and never touches the song playing.
+    if let first = Self.firstPart(count, rate: source.processingFormat.sampleRate) {
+      windowPending.insert(serial)
+      source.schedule(on: node, from: start, frameCount: first) { [weak self] in
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            self?.windowOpened(generation: generation, serial: serial)
+          }
+        }
+      }
+      source.schedule(
+        on: node, from: start + AVAudioFramePosition(first), frameCount: count - first
+      ) { [weak self] in
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
+        }
+      }
+      return
+    }
     source.schedule(on: node, from: start, frameCount: count) { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated { self?.segmentFinished(generation: generation, serial: serial) }
       }
     }
+  }
+
+  /// How long before the current entry's end the one that follows is lined
+  /// up on the node (owner, 2026-12-17): long enough that a main thread
+  /// stalled for a second or two still lines it up in time, with the
+  /// largest IO buffer (a locked screen's 4096 frames) and an off-main
+  /// prepare; short enough that a queue edit almost always comes before it.
+  static let lineUpWindow: Double = 10
+
+  /// The first part of a stretch of [count] frames scheduled in two
+  /// ([schedule]): all but the last [lineUpWindow] seconds; nil for one
+  /// shorter than the window and a second, scheduled whole with what
+  /// follows lined up at once, as before.
+  nonisolated static func firstPart(_ count: AVAudioFrameCount, rate: Double) -> AVAudioFrameCount? {
+    let window = AVAudioFrameCount(lineUpWindow * rate)
+    guard count > window + AVAudioFrameCount(rate) else { return nil }
+    return count - window
+  }
+
+  /// Segments (by serial) whose first part has not played yet: what
+  /// follows them is not lined up until it has.
+  private var windowPending: Set<Int> = []
+
+  /// The first part of segment [serial] has played: the window is open. If
+  /// it is the current segment, line up what follows now.
+  private func windowOpened(generation: Int, serial: Int) {
+    guard generation == self.generation, windowPending.remove(serial) != nil else { return }
+    if scheduled.first?.serial == serial { scheduleNext(offMain: true) }
   }
 
   /// What should be pre-scheduled after the current segment: the entry
@@ -936,7 +1021,8 @@ final class AudioEngine {
   /// at a join before (an hour of Opus on an M-series Mac), several times
   /// that on an older iPhone.
   private func scheduleNext(offMain: Bool = false) {
-    guard scheduled.count == 1, let wanted = wantedNext(), let connectedFormat,
+    guard scheduled.count == 1, !windowPending.contains(scheduled[0].serial),
+      let wanted = wantedNext(), let connectedFormat,
       let item = items.first(where: { $0.id == wanted.id })
     else { return }
     let currentSegment = scheduled[0]
@@ -971,7 +1057,10 @@ final class AudioEngine {
       if let source, live.value == generation,
         Self.sameStream(source.processingFormat, connectedFormat)
       {
-        source.prepare(from: 0, frameCount: AVAudioFrameCount(clamping: max(source.length, 0)))
+        let whole = AVAudioFrameCount(clamping: max(source.length, 0))
+        source.prepare(
+          from: 0,
+          frameCount: Self.firstPart(whole, rate: source.processingFormat.sampleRate) ?? whole)
       }
       if delayMs > 0 { Thread.sleep(forTimeInterval: Double(delayMs) / 1000) }
       DispatchQueue.main.async {
@@ -1327,7 +1416,7 @@ final class AudioEngine {
     let wanted = wantedNext()
     let queued = scheduled.count > 1 ? scheduled[1] : nil
     if let queued, queued.id != wanted?.id || queued.kind != wanted?.kind {
-      load(index, positionMs: positionMs)
+      rescheduleCurrent(index)
     } else {
       // An off-main prepare already in flight for the same entry schedules
       // it when it is back.
@@ -1335,6 +1424,149 @@ final class AudioEngine {
       notify()
     }
   }
+
+  /// The wrong entry is pre-scheduled after the current one (a queue edit
+  /// or a mode change changed what follows), and a scheduled segment cannot
+  /// be withdrawn on its own: the current track is scheduled again from the
+  /// frame it has reached, so nothing of it is played twice or skipped. The
+  /// node renders a cycle at a time and keeps no more: once a new render
+  /// cycle has started (its start is `lastRenderTime`), the frames rendered
+  /// are those up to its start plus one cycle, the cycle's length being the
+  /// distance between two cycle starts. The track goes on from there; a
+  /// position in milliseconds (all a load takes otherwise) would repeat or
+  /// skip a little, and one read before the node reports its time would
+  /// start the track again (#215's review).
+  private func rescheduleCurrent(_ index: Int) {
+    // Everything slow first, while the node still plays: the new source is
+    // opened and a render cycle's start observed; then the node is stopped
+    // and the track goes on, at once, from the frame it had rendered (the
+    // node renders silence while it is stopped; a load, which opens the file
+    // in between, left 3 to 6 render cycles of it on a CI simulator).
+    let item = items[index]
+    guard let connectedFormat, let fresh = try? open(item),
+      Self.sameStream(fresh.processingFormat, connectedFormat),
+      let segment = scheduled.first, let clock = renderClock()
+    else {
+      load(index, positionMs: positionMs)
+      return
+    }
+    // The cycles the node has rendered, by sample time, read just before the
+    // stop: the main thread may lose a cycle after the one observed (a cycle
+    // of the song played twice on CI when that was not counted), and a
+    // cycle's render runs a little after its nominal host time, so the host
+    // clock would count one not rendered yet (#215's re-review).
+    guard let last = node.lastRenderTime, last.isSampleTimeValid,
+      last.sampleTime >= clock.start.sampleTime
+    else {
+      load(index, positionMs: positionMs)
+      return
+    }
+    flush()
+    // The player's time at the last render time is what the node has
+    // rendered: the cycle that starts there is not rendered yet (counting it
+    // skipped a cycle of the song on CI, about 430 frames, whichever way the
+    // node was started again; #215's final review). To the nearest cycle: a
+    // cycle need not be a whole number of frames (941, 940, 941 ...), and
+    // dividing down could count one short.
+    let cycles = AVAudioFramePosition(
+      (Double(last.sampleTime - clock.start.sampleTime) / Double(clock.nodeCycle)).rounded())
+    let rendered = clock.playerFrames(cycles: cycles)
+    let end = segment.startFrame + AVAudioFramePosition(segment.frameCount)
+    let start = min(
+      segment.startFrame + max(rendered - segment.timelineStart, 0), min(end, fresh.length))
+    currentSource = fresh
+    schedule(id: item.id, kind: .current, source: fresh, from: start)
+    // At the next render cycle, not "as soon as possible": play() starts a
+    // few cycles later (about 1900 frames of silence on a CI simulator). The
+    // node, stopped, renders silence until then: a cycle of it (the owner's
+    // interim limit for an edit inside the line-up window).
+    if playWhenReady, engine.isRunning {
+      // A main thread slower than a cycle has missed it: by the host clock
+      // from the last render, the next cycle after now. (The output node's
+      // render time is on another timeline, CI, so it cannot say.)
+      let late =
+        last.isHostTimeValid
+        ? max(
+          AVAudioFramePosition(
+            ((AVAudioTime.seconds(forHostTime: mach_absolute_time())
+              - AVAudioTime.seconds(forHostTime: last.hostTime))
+              / (Double(clock.nodeCycle) / clock.start.sampleRate)).rounded(.down)), 0)
+        : 0
+      let target = last.sampleTime + (late + 1) * clock.nodeCycle
+      node.play(at: AVAudioTime(sampleTime: target, atRate: clock.start.sampleRate))
+      #if DEBUG
+        NSLog(
+          "neupod reschedule: rendered \(cycles) cycles, last render \(last.sampleTime), "
+            + "\(late) cycles late, play at \(target)")
+      #endif
+    }
+    heldPositionMs = Int64(Double(start) * 1000 / fresh.processingFormat.sampleRate)
+    if playWhenReady { setAnchor(heldPositionMs) }
+    scheduleNext(offMain: true)
+    notify()
+  }
+
+  /// A render cycle's start as observed, and the cycle's length, to count
+  /// the cycles rendered after it by sample time ([rescheduleCurrent]).
+  private struct RenderClock {
+    /// The observed cycle's start, in node time.
+    let start: AVAudioTime
+    /// The player's time at it (the frames scheduled up to it).
+    let playerStart: AVAudioFramePosition
+    /// A cycle, in node frames and in the player's frames.
+    let nodeCycle: AVAudioFramePosition
+    let playerCycle: AVAudioFramePosition
+
+    /// The player's time [cycles] cycles after the observed start.
+    func playerFrames(cycles: AVAudioFramePosition) -> AVAudioFramePosition {
+      playerStart + cycles * playerCycle
+    }
+  }
+
+  /// Waits on the main thread for the next render cycle to start (at most
+  /// [renderWaitLimit], looking every 2 ms) and gives it with the cycle's
+  /// length; nil when the node is not rendering.
+  private func renderClock() -> RenderClock? {
+    guard status == .ready, !needsReload, engine.isRunning, node.isPlaying,
+      let first = node.lastRenderTime, first.isSampleTimeValid
+    else { return nil }
+    let deadline = CACurrentMediaTime() + Self.renderWaitLimit
+    var next = first
+    while next.sampleTime == first.sampleTime {
+      guard CACurrentMediaTime() < deadline else { return nil }
+      // Not tighter: reading the node's render time takes the engine's
+      // lock, which the render thread needs (polled every 0.2 ms it made
+      // the output drop out on a CI simulator). A cycle is at least about
+      // 11 ms (512 frames at 44.1 kHz), so 2 ms still sees it start.
+      usleep(2000)
+      guard let now = node.lastRenderTime, now.isSampleTimeValid else { return nil }
+      next = now
+    }
+    guard next.isHostTimeValid, let start = node.playerTime(forNodeTime: next) else {
+      return nil
+    }
+    // One observed gap can be several cycles (the 2 ms poll overslept): it
+    // is a whole number of the session's IO buffers, so it is divided by
+    // that number.
+    let gap = next.sampleTime - first.sampleTime
+    let io = AVAudioSession.sharedInstance().ioBufferDuration * next.sampleRate
+    let k = io > 0 ? max((Double(gap) / io).rounded(), 1) : 1
+    let nodeCycle = AVAudioFramePosition((Double(gap) / k).rounded())
+    // The cycle in the player's frames (node time runs at the output's rate).
+    let playerCycle = AVAudioFramePosition(
+      (Double(nodeCycle) * start.sampleRate / next.sampleRate).rounded())
+    guard nodeCycle > 0, playerCycle > 0 else { return nil }
+    #if DEBUG
+      NSLog("neupod reschedule: player time \(start.sampleTime), cycle \(playerCycle)")
+    #endif
+    return RenderClock(
+      start: next, playerStart: start.sampleTime, nodeCycle: nodeCycle,
+      playerCycle: playerCycle)
+  }
+
+  /// How long [renderClock] waits for a render cycle to start (a locked
+  /// screen's cycle is 4096 frames, about 93 ms at 44.1 kHz).
+  static let renderWaitLimit: CFTimeInterval = 0.15
 
   private func flush() {
     #if DEBUG
@@ -1345,6 +1577,7 @@ final class AudioEngine {
     cancelScheduled()
     node.stop()
     scheduled = []
+    windowPending = []
     timelineEnd = 0
   }
 
@@ -1568,6 +1801,7 @@ final class AudioEngine {
     generation += 1
     cancelScheduled()
     scheduled = []
+    windowPending = []
     timelineEnd = 0
     engine.stop()  // a no-op on an engine the reset already invalidated
     engine = AVAudioEngine()
