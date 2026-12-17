@@ -34,8 +34,7 @@ enum ShellDestination {
   /// Search, typed with the wheel (the Music menu's last item).
   search,
 
-  /// Up Next, the queue (Now Playing's Select menu; owner decision 22). A
-  /// stand-in until its screen registers.
+  /// Up Next, the queue (Now Playing's Select menu; owner decision 22).
   upNext;
 
   /// The name on the screen.

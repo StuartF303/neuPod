@@ -87,15 +87,28 @@ Future<void> _pressCentre(WidgetTester tester, ShellRig rig) async {
 
 void main() {
   group('Home', () {
-    testWidgets('lists the specification\'s items; Now Playing only when '
-        'something is loaded', (tester) async {
-      await pumpShell(tester, home: (_) => const HomeScreen());
+    testWidgets('lists the specification\'s items; Now Playing greyed '
+        'while nothing is loaded (ui_screens.c menu_get)', (tester) async {
+      final rig = await pumpShell(tester, home: (_) => const HomeScreen());
       expect(_rowText('Music'), findsOneWidget);
       expect(_rowText('Playlists'), findsOneWidget);
       expect(_rowText('Settings'), findsOneWidget);
       expect(_rowText('Shuffle Songs'), findsOneWidget);
-      expect(_rowText('Now Playing'), findsNothing);
+      expect(_rowText('Now Playing'), findsOneWidget);
+      final row = tester.widget<NeupodRow>(
+        find.byWidgetPredicate(
+          (w) => w is NeupodRow && w.title == 'Now Playing',
+        ),
+      );
+      expect(row.disabledReason, isNotNull, reason: 'greyed');
+      expect(row.chevron, isTrue);
       expect(find.text('Nothing playing'), findsOneWidget);
+      // The bar lands on it; Select opens nothing.
+      rig.step(4);
+      await settle(tester);
+      expect(_wheelValue(rig), startsWith('Now Playing'));
+      await _pressCentre(tester, rig);
+      expect(rig.container.read(shellProvider).pages, hasLength(1));
     });
 
     testWidgets('Now Playing appears while a song is loaded', (tester) async {
@@ -112,12 +125,12 @@ void main() {
     testWidgets('the wheel moves the selection and the screen reader hears '
         'the row', (tester) async {
       final rig = await pumpShell(tester, home: (_) => const HomeScreen());
-      expect(_wheelValue(rig), 'Music, 1 of 4');
+      expect(_wheelValue(rig), 'Music, 1 of 5');
       rig.step(2);
       await settle(tester);
-      expect(_wheelValue(rig), 'Settings, 3 of 4');
-      expect(rig.bus.semantics.value.increasedValue, 'Shuffle Songs, 4 of 4');
-      expect(rig.bus.semantics.value.decreasedValue, 'Playlists, 2 of 4');
+      expect(_wheelValue(rig), 'Settings, 3 of 5');
+      expect(rig.bus.semantics.value.increasedValue, 'Shuffle Songs, 4 of 5');
+      expect(rig.bus.semantics.value.decreasedValue, 'Playlists, 2 of 5');
       expect(rig.haptics.played, contains(FeedbackKind.detent));
     });
 
@@ -238,7 +251,7 @@ void main() {
       await _pressCentre(tester, rig); // opens Settings
       rig.press(WheelButton.menu);
       await settle(tester);
-      expect(_wheelValue(rig), 'Settings, 3 of 4');
+      expect(_wheelValue(rig), 'Settings, 3 of 5');
     });
 
     testWidgets('events reach only the top screen', (tester) async {
@@ -249,7 +262,7 @@ void main() {
       rig.press(WheelButton.menu);
       await settle(tester);
       // Home never moved.
-      expect(_wheelValue(rig), 'Music, 1 of 4');
+      expect(_wheelValue(rig), 'Music, 1 of 5');
     });
 
     testWidgets('a push slides in over 80 ms; under Reduce Motion it does '
@@ -331,7 +344,7 @@ void main() {
       expect(find.text('Card is full'), findsNothing);
       expect(done, isTrue);
       expect(rig.bus.atRoot.value, isTrue);
-      expect(_wheelValue(rig), 'Music, 1 of 4');
+      expect(_wheelValue(rig), 'Music, 1 of 5');
 
       unawaited(
         rig.container
@@ -719,7 +732,7 @@ void main() {
     testWidgets('a row is one semantics element that opens it', (tester) async {
       final handle = tester.ensureSemantics();
       final rig = await pumpShell(tester, home: (_) => const HomeScreen());
-      final row = find.semantics.byLabel('Music, 1 of 4');
+      final row = find.semantics.byLabel('Music, 1 of 5');
       expect(row, findsOneWidget);
       tester.semantics.tap(row);
       await settle(tester);

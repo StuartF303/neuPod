@@ -451,11 +451,12 @@ jobs:
   # listening" line and the tool waits forever (runs 44977190298, both attempts). Under xcodebuild the Dart tests run
   # inside the app and report to XCTest through the integration_test plugin: no VM service, no log scrape.
   #
-  # Sharded: each matrix job ("ios (1/2)", "ios (2/2)") is its own runner with its own simulator and builds, and runs
+  # Sharded: each matrix job ("ios (1/3)" to "ios (3/3)") is its own runner with its own simulator and builds, and runs
   # every COUNTth file of the sorted list (mobile/tool/ios_integration_tests.sh). One job ran them all until the file
   # count outgrew it: 13 files took 30.4 min of tests in run 46601981618 (main, #194) and 16 took 41.2 min in run
   # 46676084312 (#196) against a 42 min limit. To add a shard, add a number to `shard`; nothing else changes, and
-  # app-gate reads the matrix as one result (success only when every shard succeeded).
+  # app-gate reads the matrix as one result (success only when every shard succeeded). A third shard came with
+  # browse_play_resume_test.dart (Up Next package), when the two shards reached 11 and 10 files.
   ios:
     name: ios (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
@@ -465,7 +466,7 @@ jobs:
       # A failing shard does not cancel the others: each reports its own files.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     # Everything before the tests took 11 min in both runs above (Flutter set-up, pub get, the first simulator
     # build at ~7 min), plus the integration step's limit (50 min), plus room for a slow runner.
     timeout-minutes: 75

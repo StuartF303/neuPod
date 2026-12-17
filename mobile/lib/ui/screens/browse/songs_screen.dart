@@ -62,7 +62,10 @@ class SongListScreen extends ConsumerWidget {
       load: load,
       builder: (context, songs) => ShellFrame(
         title: title,
-        context: songs == null ? null : groupedCount(songs.length),
+        // An empty list shows no count (`set_count_left`, ui_library.c).
+        context: songs == null || songs.isEmpty
+            ? null
+            : groupedCount(songs.length),
         body: songs == null
             ? const SizedBox.shrink()
             : BrowseListBody(
@@ -90,11 +93,22 @@ class SongListScreen extends ConsumerWidget {
 
 /// `No songs yet` over `Settings > Library`; Select opens Library.
 NeupodListItem noSongsItem(BuildContext context, WidgetRef ref) =>
-    NeupodListItem.row(
-      height: NeupodTheme.of(context).tier.row2Height,
-      title: noSongsTitle,
-      subtitle: addMusicHint,
-      chevron: true,
-      onActivate: () =>
-          pushScreen(ref, 'Library', (_) => const LibraryScreen()),
-    );
+    emptyLibraryItem(context, ref, noSongsTitle);
+
+/// A top-level library list with nothing in it: the firmware's empty
+/// heading for the list ([heading]: `No artists yet`, `No albums yet`,
+/// `No songs yet`, `No genres yet`, `No compilations`; `empty_heading` in
+/// `app/ui/ui_library.c`) over where music is added in the app, `Settings >
+/// Library`. Select opens Library, as Select on the device's empty list
+/// opens Update Library (`select_row`: `if (s->info.count == 0)`).
+NeupodListItem emptyLibraryItem(
+  BuildContext context,
+  WidgetRef ref,
+  String heading,
+) => NeupodListItem.row(
+  height: NeupodTheme.of(context).tier.row2Height,
+  title: heading,
+  subtitle: addMusicHint,
+  chevron: true,
+  onActivate: () => pushScreen(ref, 'Library', (_) => const LibraryScreen()),
+);

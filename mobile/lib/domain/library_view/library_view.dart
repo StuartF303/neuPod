@@ -318,6 +318,12 @@ abstract interface class LibraryView {
   /// A genre's albums, by artist, year, title.
   Future<List<Album>> albumsOfGenre(String genreId);
 
+  /// A genre's artists, in the Artists list's order, each once: the album
+  /// artists of its songs; a compilation's songs give none (the firmware's
+  /// genre-to-artists table, `lib_genre_artist_at`, built from (genre,
+  /// artist id) pairs in `lib_build.c`; LVW_GENRE in `lib_view.c`).
+  Future<List<Artist>> artistsOfGenre(String genreId);
+
   /// A genre's songs, album by album, then track order.
   Future<List<Song>> songsOfGenre(String genreId);
 

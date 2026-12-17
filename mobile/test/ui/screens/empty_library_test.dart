@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-// An empty scanned library: each browsing list shows the one greyed
-// "None yet" row, as the firmware does (docs/app/README.md); Songs instead
-// says "No songs yet" and points to Settings > Library.
+// An empty scanned library: each top-level list shows the firmware's empty
+// heading for it (`empty_heading` in app/ui/ui_library.c: "No songs yet",
+// "No artists yet", "No albums yet") over Settings > Library, where music is
+// added in the app.
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,8 +20,8 @@ import 'screens_harness.dart';
 void main() {
   for (final (name, screen, empty) in <(String, Widget, String)>[
     ('Songs', const SongsScreen(), 'No songs yet'),
-    ('Artists', const ArtistsScreen(), 'None yet'),
-    ('Albums', const AlbumsScreen(), 'None yet'),
+    ('Artists', const ArtistsScreen(), 'No artists yet'),
+    ('Albums', const AlbumsScreen(), 'No albums yet'),
   ]) {
     testWidgets('$name over an empty database shows $empty', (tester) async {
       final db = LibraryDatabase(NativeDatabase.memory());

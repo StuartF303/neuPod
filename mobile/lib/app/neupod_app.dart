@@ -18,6 +18,7 @@ import 'package:neupod/ui/screens/now_playing/now_playing_screen.dart';
 import 'package:neupod/ui/screens/search/search_screen.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
 import 'package:neupod/ui/screens/shell/shell_style.dart';
+import 'package:neupod/ui/screens/up_next/up_next_screen.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 import 'package:neupod/ui/features/player_debug/player_debug_screen.dart';
 
@@ -132,10 +133,9 @@ class _NeuPodAppState extends ConsumerState<NeuPodApp> {
 
 Widget _playerDebug(BuildContext context) => const PlayerDebugScreen();
 
-/// Registers Now Playing and Search with the shell's registry. Each screen
-/// leaves through the shell (Menu pops). Now Playing's Up Next row opens
-/// [ShellDestination.upNext], a stand-in until the Up Next screen registers
-/// there.
+/// Registers Now Playing, Search and Up Next with the shell's registry. Each
+/// screen leaves through the shell (Menu pops). Now Playing's Up Next row
+/// opens [ShellDestination.upNext], the queue (owner decision 22).
 void registerGateScreens(ShellRegistry registry) {
   registry
     ..register(
@@ -147,5 +147,6 @@ void registerGateScreens(ShellRegistry registry) {
         ).read(shellProvider.notifier).open(ShellDestination.upNext),
       ),
     )
-    ..register(ShellDestination.search, (_) => const SearchScreen());
+    ..register(ShellDestination.search, (_) => const SearchScreen())
+    ..register(ShellDestination.upNext, (_) => const UpNextScreen());
 }

@@ -18,5 +18,6 @@ class CompilationsScreen extends StatelessWidget {
     title: 'Compilations',
     load: (library) => library.compilations(),
     subtitle: (a) => albumDetails(a, length: false).join(' · '),
+    emptyHeading: 'No compilations',
   );
 }

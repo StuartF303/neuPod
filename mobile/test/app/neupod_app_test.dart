@@ -51,8 +51,9 @@ void main() {
     expect(find.byType(DeviceView), findsOneWidget);
     expect(find.text('Music'), findsOneWidget);
     expect(find.text('Shuffle Songs'), findsOneWidget);
-    // Nothing is loaded, so there is no Now Playing item.
-    expect(find.text('Now Playing'), findsNothing);
+    // Nothing is loaded: the Now Playing item is there, greyed, as on the
+    // device (ui_screens.c menu_get).
+    expect(find.text('Now Playing'), findsOneWidget);
   });
 
   for (final (what, folders, scans) in [

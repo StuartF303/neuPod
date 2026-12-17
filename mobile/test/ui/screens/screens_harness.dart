@@ -23,6 +23,7 @@ import 'package:neupod/domain/wheel/feedback_ports.dart';
 import 'package:neupod/domain/wheel/wheel_events.dart';
 import 'package:neupod/ui/components/status_bar.dart';
 import 'package:neupod/ui/device/device_feedback.dart';
+import 'package:neupod/ui/device/device_view.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
 import 'package:neupod/ui/screens/shell/shell_root.dart';
 import 'package:neupod/domain/style/custom_look.dart';
@@ -100,8 +101,16 @@ PlayerState playingState(Song song, {double progress = 0.37}) {
   );
 }
 
+/// A phone the device view is drawn on: its size in points and its safe
+/// insets (`designPhones` in test/ui/device/device_test_harness.dart).
+typedef ShellPhone = ({double w, double h, double top, double bottom});
+
 /// Pumps [home] in the shell at 600x450 in [family] and [dark], at text
 /// [scale]. Returns the rig.
+///
+/// With [phone], the shell is the screen of the whole device view
+/// (`DeviceView`, as the app shows it) on that phone instead, still under
+/// the `device` key.
 Future<ShellRig> pumpShell(
   WidgetTester tester, {
   required WidgetBuilder home,
@@ -118,9 +127,16 @@ Future<ShellRig> pumpShell(
   bool asyncLibrary = false,
   MemorySettingsStore? playbackSettings,
   MemoryResumeStore? resume,
+  ShellPhone? phone,
 }) async {
-  tester.view.physicalSize = const Size(600, 450);
+  final size = phone == null ? const Size(600, 450) : Size(phone.w, phone.h);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
+  if (phone != null) {
+    final pad = FakeViewPadding(top: phone.top, bottom: phone.bottom);
+    tester.view.padding = pad;
+    tester.view.viewPadding = pad;
+  }
   addTearDown(tester.view.reset);
   final player = FakePlayer(playing ?? PlayerState.empty);
   final haptics = RecordedHaptics();
@@ -182,14 +198,28 @@ Future<ShellRig> pumpShell(
       container: container,
       child: MediaQuery(
         data: MediaQueryData(
-          size: const Size(600, 450),
+          size: size,
+          padding: phone == null
+              ? EdgeInsets.zero
+              : EdgeInsets.only(top: phone.top, bottom: phone.bottom),
+          viewPadding: phone == null
+              ? EdgeInsets.zero
+              : EdgeInsets.only(top: phone.top, bottom: phone.bottom),
           textScaler: TextScaler.linear(scale),
           platformBrightness: dark ? Brightness.dark : Brightness.light,
           disableAnimations: reduceMotion,
         ),
         child: RepaintBoundary(
           key: const ValueKey('device'),
-          child: ShellRoot(home: home),
+          child: phone == null
+              ? ShellRoot(home: home)
+              : Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: DeviceView(
+                    screen: ShellRoot(home: home),
+                    brightness: dark ? Brightness.dark : Brightness.light,
+                  ),
+                ),
         ),
       ),
     ),

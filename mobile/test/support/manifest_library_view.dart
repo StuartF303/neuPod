@@ -313,6 +313,18 @@ final class ManifestLibraryView implements LibraryView {
   }
 
   @override
+  Future<List<Artist>> artistsOfGenre(String genreId) async {
+    final ids = {
+      for (final a in await albumsOfGenre(genreId))
+        if (a.artistId != null) a.artistId!,
+    };
+    return [
+      for (final a in await artists())
+        if (ids.contains(a.id)) a,
+    ];
+  }
+
+  @override
   Future<List<Song>> songsOfGenre(String genreId) async {
     final name = genreId.substring('genre:'.length);
     final inGenre = {for (final s in _byGenre[name] ?? const <Song>[]) s.id};
