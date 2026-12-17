@@ -58,6 +58,11 @@ const _pairs = ['gapless_flac', 'gapless_mp3', 'gapless_aac', 'gapless_vorbis'];
 /// in frames: a millisecond's rounding at most.
 const _editSlack = 44;
 
+/// The longest silence a queue edit may leave in the song playing, in
+/// frames: two render cycles of 1024 (iOS's reschedule when the main thread
+/// misses the next cycle; a missed start is silence, never repeated audio).
+const _editSilenceMax = 2048;
+
 /// How far behind Media3's position at an edit its re-seek may go on, in ms
 /// (its playback position is updated about every 10 ms).
 const _reseekSlackMs = 10;
@@ -425,15 +430,43 @@ void main() {
         'EDIT $name: A marks $aMarks, cut backs ${cap.info.cutBacks}, '
         're-seek leads ${cap.info.reseekLeads} ms',
       );
+      // Nothing of A skipped, nothing of it played twice: its end is where
+      // its mark puts it, or later by a silence only (a main thread that
+      // missed a render cycle at the reschedule: the engine then starts the
+      // song a cycle or two late, never early, never from the wrong frame).
+      final late = base! - aStart;
+      var silent = 0;
+      for (var f = aStart; f < base + joinFrame && f < wav.frames; f++) {
+        if (wav.scaled(f, 0, 16).abs() <= 1 &&
+            wav.scaled(f, 1, 16).abs() <= 1) {
+          silent++;
+        }
+      }
+      // ignore: avoid_print
+      print('EDIT $name: A ends $late frames late, $silent silent frames in A');
       expect(
-        (base! - aStart).abs(),
-        lessThanOrEqualTo(_editSlack),
+        late,
+        greaterThanOrEqualTo(-_editSlack),
         reason:
-            '$name: A must play straight through from its mark ($aStart): '
-            'its end is ${base - aStart} frames off (positive: some of A '
-            'played twice, or a silence; negative: some of A skipped). '
+            '$name: A\'s end is ${-late} frames early: some of A was skipped. '
             'Marks: $marks',
       );
+      if (late > _editSlack) {
+        expect(
+          silent,
+          greaterThanOrEqualTo(late - _editSlack),
+          reason:
+              '$name: A\'s end is $late frames late and only $silent of A\'s '
+              'frames are silent: some of A was played twice. Marks: $marks',
+        );
+        expect(
+          late,
+          lessThanOrEqualTo(_editSilenceMax),
+          reason:
+              '$name: a silence of $late frames in A, more than two render '
+              'cycles. Marks: $marks',
+        );
+      }
       // A's tail is in the capture once: nothing of A played again later
       // (after B, or after it ended).
       final tail = joinFrame - first;
@@ -475,11 +508,11 @@ void main() {
       if (idB != null) {
         expect(markB, isNotNull, reason: '$name: no capture mark for B');
         expect(
-          (markB! - aStart - joinFrame).abs(),
+          (markB! - base - joinFrame).abs(),
           lessThanOrEqualTo(_editSlack),
           reason:
-              '$name: B must start where A\'s length ends, ${markB - aStart} '
-              'frames after A\'s start, not $joinFrame. Marks: $marks',
+              '$name: B must start where A ends, ${markB - base} frames '
+              'after where A\'s first frame is, not $joinFrame. Marks: $marks',
         );
         expect(
           wav.frames - base,

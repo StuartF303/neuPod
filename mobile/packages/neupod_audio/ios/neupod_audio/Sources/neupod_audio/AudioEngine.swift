@@ -1416,26 +1416,29 @@ final class AudioEngine {
     currentSource = fresh
     schedule(id: item.id, kind: .current, source: fresh, from: start)
     // At the next render cycle, not "as soon as possible": play() starts a
-    // few cycles later (silence, 33 to 44 ms on a CI simulator). The next
-    // one after the last rendered, by sample time, moved on if the output
-    // has started another since (a start in the past would skip the song's
-    // first frames; one a cycle late only leaves a cycle of silence).
+    // few cycles later (silence, 33 to 44 ms on a CI simulator): the next
+    // one after the last rendered, by sample time.
     if playWhenReady, engine.isRunning {
-      var target = last.sampleTime + clock.nodeCycle
-      // The output's render time, when it is on the node's timeline (within
-      // a few cycles of it): a cycle started meanwhile moves the start on.
-      if let now = engine.outputNode.lastRenderTime, now.isSampleTimeValid,
-        now.sampleRate == clock.start.sampleRate, now.sampleTime >= target,
-        now.sampleTime - target < 4 * clock.nodeCycle
-      {
-        while now.sampleTime >= target { target += clock.nodeCycle }
-      }
+      // A main thread slower than a cycle has missed it (a start in the past
+      // makes the node start "as soon as possible", 3 cycles of silence):
+      // by the host clock from the last render, the next cycle after now.
+      // The output node's render time is on another timeline (CI), so it
+      // cannot say.
+      let late =
+        last.isHostTimeValid
+        ? max(
+          AVAudioFramePosition(
+            ((AVAudioTime.seconds(forHostTime: mach_absolute_time())
+              - AVAudioTime.seconds(forHostTime: last.hostTime))
+              / (Double(clock.nodeCycle) / clock.start.sampleRate)).rounded(.down)), 0)
+        : 0
+      let target = last.sampleTime + (late + 1) * clock.nodeCycle
+      node.play(at: AVAudioTime(sampleTime: target, atRate: clock.start.sampleRate))
       #if DEBUG
         NSLog(
           "neupod reschedule: rendered \(cycles) cycles, last render \(last.sampleTime), "
-            + "output \(engine.outputNode.lastRenderTime?.sampleTime ?? -1), play at \(target)")
+            + "\(late) cycles late, play at \(target)")
       #endif
-      node.play(at: AVAudioTime(sampleTime: target, atRate: clock.start.sampleRate))
     }
     heldPositionMs = Int64(Double(start) * 1000 / fresh.processingFormat.sampleRate)
     if playWhenReady { setAnchor(heldPositionMs) }
