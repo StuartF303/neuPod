@@ -98,9 +98,11 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
   last 10 s (the song is scheduled in two parts, and the first part's playback opens the window), so an edit before
   that changes what gets lined up and never touches the song playing. An edit inside the window must reschedule the
   song playing (`AudioEngine.rescheduleCurrent`: an AVAudioPlayerNode cannot withdraw a scheduled segment or stop at a
-  future time), and a main thread that misses the next render cycle leaves up to two cycles of silence (about 20 ms;
-  CI measured 0 to 1448 frames). The join test allows that silence only in the window, only on iOS
-  (`_interimSilence`). Also known there: for Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously
+  future time). The song goes on from the frame the node rendered, restarted with `play()`, which leaves a few render
+  cycles of silence (about 33 to 44 ms on a CI simulator) and skips nothing: `play(at:)` a render time dropped the
+  node's first cycle of the song (about 430 frames on CI), hidden by as much silence, until the join test counted
+  silent frames against the song's own (`support/edit_check.dart`). The join test allows that silence only in the
+  window, only on iOS (`_interimSilence`, 2048 frames). Also known there: for Ogg (Opus, Vorbis) `makeFeed` decodes 2 x 32768 frames synchronously
   after the stop; the cycle length comes from one observed gap (checked against `ioBufferDuration`); each such edit
   waits on the main thread for up to 150 ms; no Vorbis edit case is measured.
   **Follow-up: design (a), two alternating player nodes.** Each song goes on the idle node, started with `play(at:)` at
