@@ -50,6 +50,7 @@ class AlbumListScreen extends ConsumerWidget {
                               a.title,
                               (_) => AlbumScreen(albumId: a.id),
                             ),
+                            menu: albumRowMenu(ref, a),
                           ),
                       ],
                     ),

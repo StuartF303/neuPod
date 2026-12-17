@@ -14,8 +14,12 @@ import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/domain/library_view/reason_words.dart';
+import 'package:neupod/domain/playback/queue_actions.dart';
+import 'package:neupod/domain/playback/queue_controller.dart'
+    show QueueEditGaveUp;
 import 'package:neupod/ui/components/art_frame.dart';
 import 'package:neupod/ui/components/list_parts.dart';
+import 'package:neupod/ui/components/row_menu.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
@@ -168,6 +172,7 @@ NeupodListItem songItem(
   required Song song,
   required VoidCallback onActivate,
   Set<String> downloading = const {},
+  RowMenuSpec? menu,
 }) {
   final tier = NeupodTheme.of(context).tier;
   return NeupodListItem.row(
@@ -179,6 +184,7 @@ NeupodListItem songItem(
     reasonGlyph: songReasonGlyph(song),
     greyedAction: song.downloadable ? downloadActionText : null,
     onActivate: onActivate,
+    menu: menu,
     id: song.id,
   );
 }
@@ -189,6 +195,7 @@ NeupodListItem albumItem(
   required Album album,
   required String subtitle,
   required VoidCallback onActivate,
+  RowMenuSpec? menu,
 }) {
   final tier = NeupodTheme.of(context).tier;
   return NeupodListItem.row(
@@ -198,6 +205,8 @@ NeupodListItem albumItem(
     chevron: true,
     initial: album.sortLetter,
     onActivate: onActivate,
+    menu: menu,
+    id: album.id,
     thumbnail: (selected) => ArtFrame(
       size: 59 * tier.k,
       use: selected ? ArtUse.thumbnailSelected : ArtUse.thumbnail,
@@ -254,6 +263,92 @@ Future<void> download(WidgetRef ref, Song song) async {
     );
   }
 }
+
+/// The row menu of a browse row (owner decision 22), opened by holding
+/// Select: `Play Next` and `Add to Queue` give the row's songs ([songs],
+/// loaded when chosen) to the queue actions; the row flashes with a tick
+/// when they are in. `Add to On-The-Go` is greyed until On-The-Go is built
+/// (phase 6), as the firmware dims it where there are no playlists.
+///
+/// With nothing loaded, both start the songs playing and open Now Playing,
+/// as if Select had been pressed (owner decision 22; [playFrom]). A row
+/// none of whose songs can play opens no menu ([RowMenuSpec.available]),
+/// as a song that cannot play has none.
+RowMenuSpec queueRowMenu(
+  WidgetRef ref, {
+  required String title,
+  required Future<List<Song>> Function(LibraryView library) songs,
+}) {
+  Future<bool> run(
+    Future<void> Function(QueueActions actions, List<Song> songs) action,
+  ) async {
+    try {
+      final actions = ref.read(queueActionsProvider);
+      // No queue at all: the songs start playing, as Select would. After a
+      // Stop the queue is kept, they join it and nothing starts (decision
+      // 22's answers), so Now Playing does not open.
+      final idle = actions.upNext.isEmpty;
+      final library = await ref.read(libraryViewProvider.future);
+      final list = await songs(library);
+      // Unplayable songs are left out by the queue (owner decision 19); a
+      // row with none to add confirms nothing.
+      if (!list.any((s) => s.playable)) return false;
+      await action(actions, list);
+      if (idle) {
+        ref.read(shellProvider.notifier).open(ShellDestination.nowPlaying);
+      }
+      return true;
+    } on QueueEditGaveUp catch (e) {
+      // The engine kept moving on while the edit was made; nothing changed.
+      // The firmware has no message for it: no panel, and no flash.
+      debugPrint('neupod: queue action not applied: $e');
+      return false;
+    } on Object catch (e) {
+      debugPrint('neupod: queue action failed: $e');
+      unawaited(
+        ref
+            .read(shellProvider.notifier)
+            .showPanel(
+              title: "Can't add",
+              message: "The songs couldn't be added to the queue.",
+            ),
+      );
+      return false;
+    }
+  }
+
+  return RowMenuSpec(
+    title: title,
+    available: () async {
+      try {
+        final library = await ref.read(libraryViewProvider.future);
+        return (await songs(library)).any((s) => s.playable);
+      } on Object {
+        return true; // the choice says what went wrong
+      }
+    },
+    entries: [
+      RowMenuEntry('Play Next', onSelect: () => run((a, s) => a.playNext(s))),
+      RowMenuEntry(
+        'Add to Queue',
+        onSelect: () => run((a, s) => a.addToQueue(s)),
+      ),
+      const RowMenuEntry('Add to On-The-Go'),
+    ],
+  );
+}
+
+/// The row menu of one song (none on a greyed song: nothing on it plays).
+RowMenuSpec? songRowMenu(WidgetRef ref, Song song) => song.playable
+    ? queueRowMenu(ref, title: song.title, songs: (_) async => [song])
+    : null;
+
+/// The row menu of an album (or a compilation): its songs in album order.
+RowMenuSpec albumRowMenu(WidgetRef ref, Album album) => queueRowMenu(
+  ref,
+  title: album.title,
+  songs: (library) async => (await library.album(album.id))?.songs ?? [],
+);
 
 /// A new queue of [songs] from [start] (null: Shuffle Songs), through the
 /// queue controller, which applies the saved shuffle and repeat.

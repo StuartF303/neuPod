@@ -45,6 +45,12 @@ class ArtistsScreen extends ConsumerWidget {
                                 a.name,
                                 (_) => CollectionScreen.artist(a),
                               ),
+                              menu: queueRowMenu(
+                                ref,
+                                title: a.name,
+                                songs: (library) => library.songsOfArtist(a.id),
+                              ),
+                              id: a.id,
                             ),
                         ],
                       );

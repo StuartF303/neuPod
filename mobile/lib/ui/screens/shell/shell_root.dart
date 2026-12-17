@@ -135,11 +135,14 @@ class _ShellRootState extends ConsumerState<ShellRoot>
     final top = st.top;
     if (top == null) return;
     if (st.panel != null) {
-      if (e is WheelPress &&
-          (e.button == WheelButton.centre || e.button == WheelButton.menu)) {
-        ref
-            .read(shellProvider.notifier)
-            .dismissPanel(confirmed: e.button == WheelButton.centre);
+      // A held Select is Select too: a list row with a menu gives the
+      // centre a hold time, and the panel must still go (its release brings
+      // no press).
+      final select =
+          (e is WheelPress && e.button == WheelButton.centre) ||
+          (e is WheelHoldStart && e.button == WheelButton.centre);
+      if (select || (e is WheelPress && e.button == WheelButton.menu)) {
+        ref.read(shellProvider.notifier).dismissPanel(confirmed: select);
       }
       return;
     }

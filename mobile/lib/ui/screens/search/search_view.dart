@@ -33,8 +33,17 @@ class SearchView extends StatelessWidget {
     this.withStatusBar = true,
     this.notice,
     this.downloading = const {},
+    this.flashing = false,
+    this.moreOptions,
     super.key,
   });
+
+  /// The selected result flashes with a tick (a row menu's choice worked).
+  final bool flashing;
+
+  /// The screen reader's `More options` on a result: the row menu a held
+  /// Select opens. Null for a result without one.
+  final VoidCallback? Function(SearchHit hit)? moreOptions;
 
   /// The model.
   final SearchSession session;
@@ -171,9 +180,12 @@ class SearchView extends StatelessWidget {
             ? NeupodGlyph.cloudDownload
             : NeupodGlyph.playOff,
         action: hit.downloadable ? downloadActionText : null,
-        selection: n == selected ? RowSelection.selected : RowSelection.none,
+        selection: n != selected
+            ? RowSelection.none
+            : (flashing ? RowSelection.flash : RowSelection.selected),
         position: '${n + 1} of ${session.count}',
         onTap: () => onOpen?.call(hit),
+        moreOptions: moreOptions?.call(hit),
       );
     }
 

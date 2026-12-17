@@ -27,6 +27,8 @@ import 'package:neupod/ui/device/device_feedback.dart';
 import 'package:neupod/ui/device/device_view.dart' show gateSwitchesEnabled;
 import 'package:neupod/ui/device/system_volume.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
+import 'package:neupod/ui/screens/browse/album_screen.dart';
+import 'package:neupod/ui/screens/browse/collection_screen.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/screen_scope.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
@@ -44,17 +46,22 @@ const Duration volumeBarHold = Duration(milliseconds: 1200);
 /// How long a status-bar message stays (UI styles design: about two seconds).
 const Duration messageHold = Duration(seconds: 2);
 
+/// What Go to album or Go to artist says when the song is not in the
+/// library, or the album has no artist (the firmware's toast).
+const String notInLibrary = 'Not in the library';
+
 /// How often `NowPlayingControl.tick` runs.
 const Duration _tickEvery = Duration(milliseconds: 50);
 
 /// The Now Playing screen.
 class NowPlayingScreen extends ConsumerStatefulWidget {
   /// Now Playing. Menu on page 1 goes back through the shell;
-  /// [onOpenQueue] is the Queue row of page 2 (the queue screen is not built
-  /// yet).
+  /// [onOpenQueue] is page 2's Up Next row.
   const NowPlayingScreen({this.onOpenQueue, super.key});
 
-  /// The route to the queue.
+  /// The route to Up Next. Null: the shell opens
+  /// [ShellDestination.upNext] (a stand-in until the Up Next screen
+  /// registers).
   final VoidCallback? onOpenQueue;
 
   @override
@@ -543,8 +550,53 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         ref.read(playbackChoicesProvider.notifier).toggleShuffle();
       case Page2Row.repeat:
         ref.read(playbackChoicesProvider.notifier).cycleRepeat();
-      case Page2Row.queue:
-        widget.onOpenQueue?.call();
+      case Page2Row.gapless:
+        // `player_set_gapless(!player_gapless_enabled())`, a saved setting.
+        // The controller's mode now, not the stream's last word, so two
+        // quick Selects toggle twice.
+        final controller = ref.read(queueControllerProvider);
+        unawaited(controller.setGapless(!controller.modes.gapless));
+      case Page2Row.addToOnTheGo:
+        // Greyed until On-The-Go is built (the firmware dims it where there
+        // are no playlists): Select does nothing.
+        break;
+      case Page2Row.goToAlbum:
+        final album = ref.read(playingPlaceProvider).value?.album;
+        if (album == null) {
+          // Greyed: the device's words (`ui_nowplaying.c`), in the status
+          // bar (the app has no toasts; UI styles "Feedback").
+          _say(notInLibrary);
+          return;
+        }
+        ref
+            .read(shellProvider.notifier)
+            .push(
+              ShellPage(
+                name: album.title,
+                builder: (_) => AlbumScreen(albumId: album.id),
+              ),
+            );
+      case Page2Row.goToArtist:
+        final artist = ref.read(playingPlaceProvider).value?.artist;
+        if (artist == null) {
+          _say(notInLibrary); // greyed: a compilation, or not known
+          return;
+        }
+        ref
+            .read(shellProvider.notifier)
+            .push(
+              ShellPage(
+                name: artist.name,
+                builder: (_) => CollectionScreen.artist(artist),
+              ),
+            );
+      case Page2Row.upNext:
+        final open = widget.onOpenQueue;
+        if (open != null) {
+          open();
+        } else {
+          ref.read(shellProvider.notifier).open(ShellDestination.upNext);
+        }
     }
   }
 
@@ -573,12 +625,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         label: _ratingEditing ? 'Rating' : 'Click wheel',
         value: _ratingEditing
             ? '${_rating()} of 5 stars'
-            : switch (_focus) {
-                Page2Row.rating => 'Rating, 1 of 4',
-                Page2Row.shuffle => 'Shuffle, 2 of 4',
-                Page2Row.repeat => 'Repeat, 3 of 4',
-                Page2Row.queue => 'Queue, 4 of 4',
-              },
+            : '${_focus.title}${_dimmed(_focus) ? ', dimmed' : ''}, '
+                  '${_focus.index + 1} of ${Page2Row.values.length}',
         playing: playing,
       );
     } else if (_npc.mode == NowPlayingWheelMode.seek) {
@@ -595,6 +643,17 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         playing: playing,
       );
     }
+  }
+
+  /// Whether page 2's [row] is greyed now.
+  bool _dimmed(Page2Row row) {
+    final place = ref.read(playingPlaceProvider).value;
+    return switch (row) {
+      Page2Row.addToOnTheGo => true, // until On-The-Go is built
+      Page2Row.goToAlbum => place?.album == null,
+      Page2Row.goToArtist => place?.artist == null,
+      _ => false,
+    };
   }
 
   /// The stars of the track playing: the one the wheel last set while its
@@ -636,6 +695,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final item = state.current;
     if (item != null) ref.watch(trackStatsProvider(item.id));
     final art = ref.watch(playingArtProvider).value;
+    final gapless = ref.watch(gaplessProvider);
+    final place = ref.watch(playingPlaceProvider).value;
 
     final seek = _npc.mode == NowPlayingWheelMode.seek;
     final mode = _page2
@@ -668,6 +729,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       contextLabel: queueLabel == null
           ? null
           : 'track ${state.index! + 1} of ${state.queue.length}',
+      gapless: gapless,
+      canGoToAlbum: place?.album != null,
+      canGoToArtist: place?.artist != null,
     );
 
     return ShellFrame(

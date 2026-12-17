@@ -133,10 +133,19 @@ class _NeuPodAppState extends ConsumerState<NeuPodApp> {
 Widget _playerDebug(BuildContext context) => const PlayerDebugScreen();
 
 /// Registers Now Playing and Search with the shell's registry. Each screen
-/// leaves through the shell (Menu pops; the queue route is not built yet and
-/// stays a stand-in).
+/// leaves through the shell (Menu pops). Now Playing's Up Next row opens
+/// [ShellDestination.upNext], a stand-in until the Up Next screen registers
+/// there.
 void registerGateScreens(ShellRegistry registry) {
   registry
-    ..register(ShellDestination.nowPlaying, (_) => const NowPlayingScreen())
+    ..register(
+      ShellDestination.nowPlaying,
+      (context) => NowPlayingScreen(
+        onOpenQueue: () => ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(shellProvider.notifier).open(ShellDestination.upNext),
+      ),
+    )
     ..register(ShellDestination.search, (_) => const SearchScreen());
 }

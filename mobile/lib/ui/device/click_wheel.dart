@@ -247,7 +247,14 @@ class _ClickWheelState extends ConsumerState<ClickWheel> {
 /// Keyboard and switch control (design section 9): arrows up and down move
 /// the selection, Return is Select, Escape is Menu, Space is Play/Pause, left
 /// and right arrows are Previous and Next.
-class WheelKeyboard extends ConsumerWidget {
+///
+/// A key held for its button's hold time on the bus (`WheelBus.holdMs`, set
+/// by the screen on top) is a hold, as on the wheel: [WheelHoldStart] once
+/// held long enough, then [WheelButtonUp] and [WheelHoldEnd] on release, and
+/// no [WheelPress]. So Return held on a list row with a menu opens the row
+/// menu (owner decision 22). A key released sooner is a press. Key repeats
+/// do not press again.
+class WheelKeyboard extends ConsumerStatefulWidget {
   /// Routes keys pressed while [child] has focus to the wheel bus.
   const WheelKeyboard({required this.child, this.enabled = true, super.key});
 
@@ -270,12 +277,60 @@ class WheelKeyboard extends ConsumerWidget {
   };
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WheelKeyboard> createState() => _WheelKeyboardState();
+}
+
+class _WheelKeyboardState extends ConsumerState<WheelKeyboard> {
+  /// The button whose key is down, its hold timer, and whether the hold
+  /// took effect.
+  WheelButton? _down;
+  Timer? _holdTimer;
+  bool _held = false;
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    super.dispose();
+  }
+
+  void _keyDown(WheelBus bus, WheelButton button) {
+    final feedback = ref.read(deviceFeedbackProvider);
+    _holdTimer?.cancel();
+    _down = button;
+    _held = false;
+    feedback.buttonDown();
+    bus.emit(WheelButtonDown(button));
+    final hold = bus.holdMs[button];
+    if (hold == null) return;
+    _holdTimer = Timer(Duration(milliseconds: hold), () {
+      if (_down != button) return;
+      _held = true;
+      if (!bus.screenGivesHoldHaptic.contains(button)) {
+        feedback.holdTookEffect();
+      }
+      bus.emit(WheelHoldStart(button));
+    });
+  }
+
+  void _keyUp(WheelBus bus, WheelButton button) {
+    if (_down != button) return; // its down went elsewhere
+    _holdTimer?.cancel();
+    _down = null;
+    ref.read(deviceFeedbackProvider).buttonUp();
+    bus.emit(WheelButtonUp(button));
+    bus.emit(_held ? WheelHoldEnd(button) : WheelPress(button));
+    _held = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Focus(
       autofocus: true,
       onKeyEvent: (node, event) {
         final bus = ref.read(wheelBusProvider);
-        if (!enabled || !bus.enabled.value) return KeyEventResult.ignored;
+        if (!widget.enabled || !bus.enabled.value) {
+          return KeyEventResult.ignored;
+        }
         final key = event.logicalKey;
         if (event is KeyDownEvent || event is KeyRepeatEvent) {
           if (key == LogicalKeyboardKey.arrowDown) {
@@ -287,19 +342,16 @@ class WheelKeyboard extends ConsumerWidget {
             return KeyEventResult.handled;
           }
         }
-        final button = buttonFor(key);
+        final button = WheelKeyboard.buttonFor(key);
         if (button == null) return KeyEventResult.ignored;
         if (event is KeyDownEvent) {
-          ref.read(deviceFeedbackProvider).buttonDown();
-          bus.emit(WheelButtonDown(button));
+          _keyDown(bus, button);
         } else if (event is KeyUpEvent) {
-          ref.read(deviceFeedbackProvider).buttonUp();
-          bus.emit(WheelButtonUp(button));
-          bus.emit(WheelPress(button));
+          _keyUp(bus, button);
         }
         return KeyEventResult.handled;
       },
-      child: child,
+      child: widget.child,
     );
   }
 }
