@@ -24,7 +24,8 @@ App build basics: the [neupod skill](../neupod/SKILL.md).
   names or emails, or raw feedback. They live in `~/.neupod-signing` (700, files 600); builds in `~/neupod-release`.
 - **CI has no secrets and does no signing.** Never attach a self-hosted runner to this repo.
 - **One heavy build at a time** through `~/bin/neupod-buildlock` (the scripts use it). Disk is tight: delete
-  `mobile/build` and `mobile/.dart_tool` after.
+  `mobile/build` and `mobile/.dart_tool` after. While `build` runs, its checkout's `pubspec.yaml` has the test-audio
+  lines taken out: don't edit it or run integration tests in that checkout until the build ends.
 - **A build number is never reused or lowered** once uploaded. There is no rollback: a bad build is replaced by a
   higher one.
 - **After an upload, trust `status`, not the exit code.** If the log says `UPLOAD SUCCEEDED`, never retry; wait.

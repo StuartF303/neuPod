@@ -690,7 +690,7 @@ jobs:
       # Release builds leave the test audio (integration_test/assets) out, as scripts/app/release/build does.
       - name: Leave the test audio out
         working-directory: .
-        run: bash -c 'source scripts/app/release/_lib.sh; strip_test_assets' && ! grep -n 'integration_test/assets/' mobile/pubspec.yaml | grep -v '#'
+        run: bash -c 'source scripts/app/release/_lib.sh; strip_test_assets' && ! grep -n '^    - integration_test/assets/' mobile/pubspec.yaml
       - name: Release app bundle (debug-signed here; never uploaded)
         run: flutter build appbundle --release --build-name "${{ steps.v.outputs.name }}" --build-number "${{ steps.v.outputs.number }}"
       - name: Check the bundle
@@ -757,7 +757,7 @@ jobs:
       # Release builds leave the test audio (integration_test/assets) out, as scripts/app/release/build does.
       - name: Leave the test audio out
         working-directory: .
-        run: bash -c 'source scripts/app/release/_lib.sh; strip_test_assets' && ! grep -n 'integration_test/assets/' mobile/pubspec.yaml | grep -v '#'
+        run: bash -c 'source scripts/app/release/_lib.sh; strip_test_assets' && ! grep -n '^    - integration_test/assets/' mobile/pubspec.yaml
       - name: Release archive, not signed
         run: flutter build ipa --release --no-codesign --build-name "${{ steps.v.outputs.name }}" --build-number "${{ steps.v.outputs.number }}"
       - name: Check the archive
