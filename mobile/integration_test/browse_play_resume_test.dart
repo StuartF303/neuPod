@@ -28,6 +28,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:neupod/audio/neupod_player.dart';
 import 'package:neupod/app/library_scan_providers.dart';
 import 'package:neupod/app/neupod_app.dart';
 import 'package:neupod/app/playback_providers.dart';
@@ -46,6 +47,7 @@ import 'package:neupod/ui/screens/browse/album_screen.dart';
 import 'package:neupod/ui/screens/now_playing/now_playing_screen.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
 import 'package:neupod/ui/screens/up_next/up_next_screen.dart';
+import 'package:neupod_audio/neupod_audio.dart';
 import 'package:neupod_storage/neupod_storage.dart';
 // ignore: implementation_imports
 import 'package:neupod_storage/src/messages.g.dart';
@@ -183,6 +185,9 @@ void main() {
       }
     }
 
+    // Where the test is, in the device log (a hang shows its last step).
+    void mark(String what) => debugPrint('NEUPOD_BPR: $what');
+
     late ProviderContainer app;
     WheelBus bus() => app.read(wheelBusProvider);
     PlayerState player() => app.read(playerProvider).state;
@@ -236,6 +241,7 @@ void main() {
     }
 
     // -- First launch --------------------------------------------------
+    mark('launch');
     app = launch();
     await tester.pumpWidget(
       UncontrolledProviderScope(container: app, child: const NeuPodApp()),
@@ -247,6 +253,7 @@ void main() {
     expect(app.read(libraryScanProvider)!.error, isNull);
     expect(app.read(libraryScanProvider)!.filesFound, _songs.length);
 
+    mark('browse');
     // Home > Music > Albums > Harbour.
     expect(find.text('Music'), findsWidgets);
     await press(WheelButton.centre);
@@ -262,6 +269,7 @@ void main() {
       'the album screen',
     );
 
+    mark('play');
     // Select on the first song: the album plays from it.
     await press(WheelButton.centre);
     await until(
@@ -271,6 +279,7 @@ void main() {
     expect(top(), ShellDestination.nowPlaying.name);
     final first = player().current!.id;
 
+    mark('play next');
     // Back on the album: held Select on the third song, Play Next.
     await press(WheelButton.menu);
     expect(find.byType(AlbumScreen), findsOneWidget);
@@ -289,6 +298,7 @@ void main() {
       await press(WheelButton.menu);
     }
     expect(app.read(shellProvider).pages, hasLength(1));
+    mark('up next');
     await openUpNext();
     final order = [_songs[0], _songs[2], _songs[1], _songs[2]];
     expect(upNextRows(), [...order, clearQueueTitle]);
@@ -296,30 +306,40 @@ void main() {
     expect(player().isPlaying, isTrue);
 
     // Play on a little, then leave the app: its place is saved on hide.
+    // While the app is hidden the binding draws no frames, so nothing is
+    // pumped until it is back in front.
     await pumpFor(const Duration(milliseconds: 1500));
+    mark('hide');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     final saved = player().position;
-    await pumpFor(const Duration(milliseconds: 500));
-    expect(
-      File('${settingsDir()}/${FileResumeStore.queueFile}').existsSync(),
-      isTrue,
-    );
-    expect(
-      File('${settingsDir()}/${FileResumeStore.placeFile}').existsSync(),
-      isTrue,
-    );
+    final queue = File('${settingsDir()}/${FileResumeStore.queueFile}');
+    final place = File('${settingsDir()}/${FileResumeStore.placeFile}');
+    final end = DateTime.now().add(_timeout);
+    while (!(queue.existsSync() && place.existsSync()) &&
+        DateTime.now().isBefore(end)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(queue.existsSync(), isTrue);
+    expect(place.existsSync(), isTrue);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await pumpFor(const Duration(milliseconds: 200));
     final queued = [for (final i in player().queue) i.id];
     expect(queued, hasLength(order.length));
 
-    // Quit: a new process finds the engine empty; every provider goes.
-    await app.read(playerProvider).clear();
+    // Quit: every provider goes (the queue controller first, so it never
+    // sees the engine emptied and keeps the record), then a new process
+    // finds the engine empty, as resume_test.dart's first case does.
+    mark('quit');
     await tester.pumpWidget(const SizedBox());
     app.dispose();
+    final engine = NeupodPlayer(NeupodAudio());
+    await engine.clear().timeout(_timeout);
+    await engine.dispose();
 
     // -- Second launch -------------------------------------------------
+    mark('launch again');
     app = launch();
     addTearDown(() async {
       await app.read(playerProvider).clear();
