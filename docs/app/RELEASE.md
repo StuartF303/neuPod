@@ -104,6 +104,8 @@ Phase 8 proper still starts after gate 3; sending a test build before then is th
 - [ ] Version and build number increased (`scripts/app/release/verify` checks both, the signing key, the permissions and
       entitlements, and that it is not a debug build)
 - [ ] Licences screen and `LICENSE.md` current
+- [x] Privacy manifests: the app's own (`ios/Runner/PrivacyInfo.xcprivacy`) and each plugin's, checked by `verify`
+      (2026-12-17); revisit them when code starts using another required-reason API
 - [ ] No "iPod" or Apple marks in the build, the screenshots or the listing
 - [ ] Purchases (if any): buy, restore, reinstall and restore, all in the sandbox
 - [x] Test-only assets left out of the release build (2026-12-17: `scripts/app/release/build` leaves them out and

@@ -138,7 +138,15 @@ verify_ios() {
   for need in neupod_audio neupod_storage Flutter.framework; do
     printf '%s\n' "$found" | grep -q "$need" && ok "privacy manifest: $need" || bad "privacy manifest missing: $need"
   done
-  [ -f "$app/PrivacyInfo.xcprivacy" ] && ok "privacy manifest: the app" || warn "the app target has no PrivacyInfo.xcprivacy of its own (its plugins and Flutter do)"
+  if [ -f "$app/PrivacyInfo.xcprivacy" ] && plutil -lint "$app/PrivacyInfo.xcprivacy" >/dev/null; then
+    ok "privacy manifest: the app"
+    plutil -convert json -o - "$app/PrivacyInfo.xcprivacy" | ruby -rjson -e '
+      j = JSON.parse(STDIN.read)
+      exit(j["NSPrivacyTracking"] == false && Array(j["NSPrivacyCollectedDataTypes"]).empty? && Array(j["NSPrivacyTrackingDomains"]).empty? ? 0 : 1)' \
+      && ok "the app declares no tracking and no data collected" || bad "the app privacy manifest declares tracking or collected data"
+  else
+    bad "the app has no valid PrivacyInfo.xcprivacy (mobile/ios/Runner/PrivacyInfo.xcprivacy, in Copy Bundle Resources)"
+  fi
   if find "$app" -path '*flutter_assets/integration_test/assets*' | grep -q .; then
     bad "test audio from integration_test/assets is bundled: build with scripts/app/release/build"
   else
