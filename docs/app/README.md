@@ -146,7 +146,8 @@ Status: specification, 21 November 2026. Nothing is built. The working instructi
       - **Add to Queue songs stay last** whatever Shuffle does: if turning Shuffle off brings played songs back, the
         added song is still at the end of the queue. Play Next songs keep their place relative to the song playing.
     - **iOS interim (owner, 2026-12-17):** the next song is lined up in the current song's last ~10 s; a queue edit
-      inside that window may leave up to about 20 ms of silence until the two-player-node engine lands.
+      inside that window may leave up to about 20 ms of silence until the two-player-node engine lands. Measured
+      (#215, CI simulator): one audio render cycle, about 10.7 ms, with nothing skipped or repeated.
 23. **Settings: skip-back and Resume playing (owner, 16 December 2026).**
     - **No skip-back setting.** The spec's Settings list named one, but the device has none: Previous restarts the
       song after three seconds, otherwise goes to the previous song, always. The app keeps that fixed rule.
