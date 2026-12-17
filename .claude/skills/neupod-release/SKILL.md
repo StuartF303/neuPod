@@ -13,8 +13,11 @@ App build basics: the [neupod skill](../neupod/SKILL.md).
 
 ## Rules
 
-- **Agents never upload, submit for review, invite testers, or handle signing or API keys.** `upload` and `invite`
-  refuse to run when `CLAUDECODE` is set. Don't work around it; ask the owner to run them in Terminal.
+- **Agents never upload, submit for review, invite testers, or handle signing or API keys.** `upload`, `invite` and
+  the signed `build ios` refuse to run when `CLAUDECODE` is set, and their confirmations are read from the terminal,
+  not stdin. Don't work around either; ask the owner to run them in Terminal. Agent-run `preflight`, `build
+  android`, `status` and `feedback` do *use* the keys in `~/.neupod-signing` (the keystore password, the API keys)
+  without ever printing or reading out their values; never `cat` or copy those files.
 - **No network in the app, ever:** no analytics, crash reporting or ad SDK. Feedback and metrics come only from what
   the stores collect themselves. `verify` fails on an `INTERNET` permission.
 - **The repo is public.** Never commit keys, key or issuer IDs, the team ID, profiles, `ExportOptions.plist`, tester
@@ -40,7 +43,7 @@ kept in `release.env`, to move to a ticketing system later.
 | --- | --- | --- |
 | `preflight` | agent | clean main at origin/main, CI green for it, tools, secrets present (values never shown), disk, Apple and Google reachable from Ruby, key, app record, agreements, certificate, upload key |
 | `notes` | agent | drafts tester notes from CHANGELOG.md and the app commits since the last `app-v*` tag |
-| `build ios\|android\|all` | agent (Android, iOS `--no-codesign`); owner (signed iOS, in Terminal) | release builds with one epoch-seconds build number, into `~/neupod-release/<version>+<build>/`. Uploads nothing |
+| `build ios\|android\|all` | agent (Android, iOS `--no-codesign`); **owner** (signed iOS, in Terminal) | release builds with one epoch-seconds build number, into `~/neupod-release/<version>+<build>/`. Uploads nothing |
 | `verify ios\|android\|all` | agent | checks the finished files: IDs, version, signing key, permissions, entitlements, privacy manifests, not debug |
 | `upload ios\|android` | **owner** | shows what goes where, needs the version typed; internal or closed only; `--dry-run`, `--validate` |
 | `status` | agent | what Apple and Google say is live, groups and tracks, expiry (warns 14 days ahead), the closed-test clock |

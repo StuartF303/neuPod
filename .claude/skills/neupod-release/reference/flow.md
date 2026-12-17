@@ -6,7 +6,8 @@
 - **Build number**: epoch seconds at build time (`date +%s`), the same for both platforms of one `build all`. It
   always rises and stays under Play's 2,100,000,000 until 2036. Both go to Flutter as `--build-name` and
   `--build-number`; no project file is edited.
-- To build iOS later with the number Android got: `build ios --build-number <n>`.
+- To build iOS later with the number Android got: `build ios --build-number <n>`. `build` checks the number only against the platform it
+  builds, so this works even after Android's upload.
 - `~/.neupod-signing/uploads.csv` records every upload attempt (success or not). `build` and `upload` refuse a number
   at or below the highest recorded for that platform: once uploaded, a number can't be reused or lowered, and Play
   then refuses the release ("does not allow any existing users to upgrade").

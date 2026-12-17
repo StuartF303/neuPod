@@ -24,6 +24,12 @@ if [ -z "${SSL_CERT_FILE:-}" ] && [ -f /opt/homebrew/etc/ca-certificates/cert.pe
   export SSL_CERT_FILE=/opt/homebrew/etc/ca-certificates/cert.pem
 fi
 export BUNDLE_GEMFILE="$REL_DIR/Gemfile"
+# The store scripts need Ruby 3.1+; macOS's own /usr/bin/ruby is 2.6. Prefer Homebrew's when the first is older.
+if ! ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.1") ? 0 : 1)' 2>/dev/null; then
+  for d in /opt/homebrew/opt/ruby/bin /usr/local/opt/ruby/bin; do
+    [ -x "$d/ruby" ] && { PATH="$d:$PATH"; export PATH; break; }
+  done
+fi
 
 if [ -t 1 ]; then RED=$'\e[31m'; GRN=$'\e[32m'; YEL=$'\e[33m'; BLD=$'\e[1m'; RST=$'\e[0m'
 else RED=; GRN=; YEL=; BLD=; RST=; fi
@@ -42,6 +48,18 @@ refuse_agent() {
   if [ -n "${CLAUDECODE:-}" ] || [ -n "${NEUPOD_AGENT:-}" ]; then
     die "$1 is the owner's job: run it yourself in Terminal. Agents never upload to a store or invite testers."
   fi
+}
+
+# The owner's typed confirmation, read from the terminal itself: a pipe or a script can't answer it.
+# confirm <prompt> <expected>
+confirm() {
+  [ -t 0 ] && [ -t 1 ] || die "needs a person at a terminal to confirm (stdin and stdout must be a terminal)"
+  local answer
+  { exec 3</dev/tty; } 2>/dev/null || die "no terminal to confirm on"
+  printf '%s' "$1" > /dev/tty
+  IFS= read -r answer <&3 || true
+  exec 3<&-
+  [ "$answer" = "$2" ] || die "not confirmed; nothing done"
 }
 
 # release.env: KEY=VALUE lines, # comments, ~ expanded. Parsed, never sourced, and never echoed.

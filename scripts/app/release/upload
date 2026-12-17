@@ -10,6 +10,7 @@ Usage: scripts/app/release/upload ios|android [--build N] [--track internal|clos
 The owner runs this, in Terminal. Uploads one verified build of ~/neupod-release (the newest, or --build N):
   ios      to TestFlight with fastlane pilot. No external distribution and no Beta App Review submission;
            the internal group gets it if it has automatic distribution on (reference/setup.md).
+           The tester notes are not sent: paste them into the build's What to Test once Apple lists it.
   android  to a Play testing track with fastlane supply: --track internal (default) or closed (Play's "alpha").
            --draft makes a draft release (needed until the app is fully set up in Play Console).
 Shows exactly what goes where and asks you to type the version to confirm. Refuses: production or open
@@ -20,7 +21,7 @@ build number at or below one already uploaded.
   --validate  android: Play checks the bundle without publishing anything (supply validate_only)
 
 After an upload, trust `status`, not the exit code. If the log says UPLOAD SUCCEEDED, never upload again:
-Apple can take 5 minutes or more to list a build. Agents never run this (it refuses when CLAUDECODE is set).
+Apple can take 5 minutes or more to list a build. Agents never run this (it refuses when CLAUDECODE is set, and the confirmation is read from the terminal).
 EOF
 }
 [ $# -ge 1 ] || { usage >&2; exit 2; }
@@ -96,11 +97,10 @@ info "boards:      $(info_get "$OUT" boards)"
 info "destination: $DEST"
 [ "$VALIDATE" = 1 ] && info "mode:        validate only (Play checks it; nothing is published)"
 info "notes:       $NOTES"
+[ "$PLATFORM" = ios ] && info "             (not sent: paste them into the build's What to Test in App Store Connect once it is listed)"
 info "command:     ${CMD[*]}"
 if [ "$DRY" = 1 ]; then head1 "Dry run: nothing sent"; exit 0; fi
-printf '\nType the version and build to confirm (%s+%s): ' "$VERSION" "$NUMBER"
-read -r answer
-[ "$answer" = "$VERSION+$NUMBER" ] || die "not confirmed; nothing sent"
+confirm "$(printf '\nType the version and build to confirm (%s+%s): ' "$VERSION" "$NUMBER")" "$VERSION+$NUMBER"
 
 mkdir -p "$SIGNING_DIR/logs"
 LOG="$SIGNING_DIR/logs/upload-$PLATFORM-$VERSION-$NUMBER-$(date +%Y%m%d-%H%M%S).log"

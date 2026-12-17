@@ -83,10 +83,14 @@ ticketing system. Testers see it in their invitations and on Play's opt-in page.
    ```
    Back the keystore and its passwords up somewhere safe (a password manager). If the upload key is lost, Play can
    reset it, but it takes a support request and days.
+   Put its certificate's SHA-256 in `release.env` now (verify checks every bundle against it):
+   ```sh
+   keytool -list -v -keystore ~/.neupod-signing/android/upload-keystore.jks -alias upload | grep SHA256:
+   ```
 5. **The first bundle by hand.** The first `.aab` may have to be uploaded in Play Console (Test and release >
    Testing > Internal testing > Create new release) before the API will take one: build and verify it with the
    scripts, then drag `~/neupod-release/<version>+<build>/neuPod-<version>-<build>.aab` into the page. Copy the
-   upload certificate's SHA-256 (App integrity > App signing) into `PLAY_UPLOAD_CERT_SHA256`.
+   upload certificate's SHA-256 shown under App integrity > App signing: it must equal `PLAY_UPLOAD_CERT_SHA256`.
 6. **Service account, this app only.** Google Cloud console > a project for neuPod > IAM > Service accounts > create
    `neupod-release`, no Cloud roles; Keys > Add key > JSON, saved as
    `~/.neupod-signing/google/play-service-account.json` (mode 600). Enable the **Google Play Android Developer API**
@@ -105,7 +109,7 @@ brew install bundletool                    # verify reads the bundle's manifest 
 cd scripts/app/release && bundle install   # fastlane at the Gemfile.lock version (2.243.0 or later)
 ```
 
-Ruby needs `SSL_CERT_FILE=/opt/homebrew/etc/ca-certificates/cert.pem` (the scripts set it) and, with Little Snitch,
+Ruby 3.1 or later (Homebrew's; macOS's own `/usr/bin/ruby` 2.6 is too old) needs `SSL_CERT_FILE=/opt/homebrew/etc/ca-certificates/cert.pem` (the scripts set it) and, with Little Snitch,
 allow rules for `ruby` to `*.apple.com`, `*.googleapis.com` and `rubygems.org` (`reference/troubleshooting.md`).
 
 ## 5. Encryption export compliance (your decision)

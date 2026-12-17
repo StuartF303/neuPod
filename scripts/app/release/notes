@@ -24,7 +24,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 cd "$REPO" || exit 1
-[ -n "$SINCE" ] || SINCE=$(git describe --tags --match 'app-v*' --abbrev=0 2>/dev/null || true)
+# The last app tag before this commit (on a tag's own CI run, HEAD carries the tag: start from its parent).
+base=HEAD
+git tag --points-at HEAD | grep -q '^app-v' && base=HEAD^
+[ -n "$SINCE" ] || SINCE=$(git describe --tags --match 'app-v*' --abbrev=0 "$base" 2>/dev/null || true)
 
 draft=$(
   printf 'neuPod %s, test build\n\n' "$(version_name)"

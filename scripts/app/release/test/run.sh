@@ -8,6 +8,12 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export NEUPOD_SIGNING_DIR="$T/signing" NEUPOD_RELEASE_OUT="$T/out" NEUPOD_BUILDLOCK=/nonexistent
 mkdir -p "$NEUPOD_SIGNING_DIR" "$NEUPOD_RELEASE_OUT"; chmod 700 "$NEUPOD_SIGNING_DIR"
+# The store scripts need Ruby 3.1+; macOS's own /usr/bin/ruby is 2.6. Prefer Homebrew's when the first is older.
+if ! ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.1") ? 0 : 1)' 2>/dev/null; then
+  for d in /opt/homebrew/opt/ruby/bin /usr/local/opt/ruby/bin; do
+    [ -x "$d/ruby" ] && { PATH="$d:$PATH"; export PATH; break; }
+  done
+fi
 pass=0; fail=0
 check() { # name, then a command that must succeed
   local name=$1; shift
@@ -41,6 +47,16 @@ refuses "production track refused" "refused" "$REL/upload" android --track produ
 refuses "open track refused" "refused" "$REL/upload" android --track beta --dry-run
 refuses "App Store submission refused" "by hand" "$REL/upload" submit
 refuses "upload with no build" "no build" "$REL/upload" ios --dry-run
+
+# ---- confirmations come from a terminal, never a pipe
+mkdir -p "$NEUPOD_RELEASE_OUT/1.0.0+1000000009"
+printf 'version=1.0.0\nbuild_number=1000000009\ncommit=x\ndirty=0\nandroid_file=a.aab\nandroid_signing=release\n' > "$NEUPOD_RELEASE_OUT/1.0.0+1000000009/build-info"
+echo aab > "$NEUPOD_RELEASE_OUT/1.0.0+1000000009/a.aab"
+s9=$(shasum -a 256 "$NEUPOD_RELEASE_OUT/1.0.0+1000000009/a.aab" | cut -d' ' -f1)
+echo "android_sha256=$s9" >> "$NEUPOD_RELEASE_OUT/1.0.0+1000000009/build-info"; echo "$s9" > "$NEUPOD_RELEASE_OUT/1.0.0+1000000009/verify-android.ok"
+echo '{}' > "$NEUPOD_SIGNING_DIR/play.json"
+refuses "a piped answer cannot confirm an upload" "terminal" bash -c "echo 1.0.0+1000000009 | env -u CLAUDECODE PLAY_JSON_KEY='$NEUPOD_SIGNING_DIR/play.json' '$REL/upload' android --build 1000000009"
+rm -rf "$NEUPOD_RELEASE_OUT/1.0.0+1000000009"
 
 # ---- invite: list checks and dry run (made-up testers)
 cat > "$NEUPOD_SIGNING_DIR/testers.csv" <<'EOF'
@@ -133,6 +149,11 @@ check "redaction unit cases" ruby -I"$REL/lib" -e '
   require "report"
   t = Report.redact("Call 0123 from IMEI 356938035643809, UDID 00008110-001A2B3C4D5E6F70, file content://media/x, \"My Song.m4a\" or track.opus; Ann said hi", ["Ann"])
   %w[356938035643809 00008110 content:// My\ Song track.opus Ann].each { |s| abort "left #{s}: #{t}" if t.include?(s) }
+'
+check "phone numbers redacted, dates kept" ruby -I"$REL/lib" -e '
+  require "report"
+  t = Report.redact("ring +44 7700 900123 or (020) 7946 0958 on 2026-12-17")
+  abort t if t =~ /7700|7946/ || !t.include?("2026-12-17")
 '
 mkdir -p "$T/empty"
 check "an empty fetch says not enough data, not SHIP" bash -c "ruby -I'$REL/lib' '$REL/lib/report.rb' '$T/empty' '$T/build-info' >/dev/null && grep -q 'not enough data' '$T/empty/report.md' && ! grep -q 'Recommendation: SHIP' '$T/empty/report.md'"

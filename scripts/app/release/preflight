@@ -69,6 +69,11 @@ else bad "flutter not found"; fi
 for t in xcodebuild java keytool bundletool ruby bundle gh git curl; do
   command -v "$t" >/dev/null && ok "$t" || bad "$t not found$([ "$t" = bundletool ] && echo ': brew install bundletool')"
 done
+if command -v ruby >/dev/null; then
+  rv=$(ruby -e 'print RUBY_VERSION')
+  [ "$(printf '%s\n3.1\n' "$rv" | sort -V | head -1)" = 3.1 ] && ok "ruby $rv" \
+    || bad "ruby $rv at $(command -v ruby): need 3.1 or later (Homebrew's: put /opt/homebrew/bin first in PATH)"
+fi
 if command -v bundle >/dev/null; then
   fl=$(cd "$REL_DIR" && bundle exec fastlane --version 2>/dev/null | awk '/^fastlane [0-9]/ { print $2; exit }' || true)
   if [ -z "$fl" ]; then bad "fastlane not installed for scripts/app/release: (cd scripts/app/release && bundle install)"

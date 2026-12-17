@@ -51,6 +51,7 @@ fi
 VERSION=$(version_name)
 if [ -n "$NUMBER" ]; then check_build_number "$NUMBER"; else NUMBER=$(new_build_number); fi
 for p in ios android; do
+  { [ "$PLATFORM" = all ] || [ "$PLATFORM" = "$p" ]; } || continue
   hi=$(highest_uploaded "$p")
   [ "$NUMBER" -gt "$hi" ] || die "build number $NUMBER is not above $p's highest upload ($hi): a number can't be reused or lowered"
 done
@@ -68,6 +69,8 @@ setinfo() { # key value: replace or add
   echo "$1=$2" >> "$INFO.tmp"
   mv "$INFO.tmp" "$INFO"
 }
+# Once any part of a build folder comes from a changed tree, the whole folder is marked dirty.
+[ "$dirty" = 1 ] && setinfo dirty 1
 head1 "neuPod $VERSION ($NUMBER) from ${sha:0:10} -> $OUT"
 
 head1 "Board pictures"
@@ -106,9 +109,11 @@ build_android() {
   ok "$OUT/neuPod-$VERSION-$NUMBER.aab ($(du -h "$OUT/neuPod-$VERSION-$NUMBER.aab" | cut -f1))"
 }
 
+SIGNING_XCCONFIG="$MOBILE/ios/Flutter/Signing.local.xcconfig"
 build_ios() {
   head1 "iOS: archive and IPA"
-  local signing="$MOBILE/ios/Flutter/Signing.local.xcconfig"
+  local signing="$SIGNING_XCCONFIG"
+  rm -rf "$MOBILE/build/ios/ipa"   # never pick up an IPA from an earlier build
   if [ "$NO_CODESIGN" = 1 ]; then
     (cd "$MOBILE" && with_lock flutter build ipa --release --no-codesign \
       --build-name "$VERSION" --build-number "$NUMBER")
@@ -119,11 +124,12 @@ build_ios() {
     ok "$OUT/Runner.xcarchive (unsigned check build: verify --unsigned; cannot be uploaded)"
     return
   fi
+  refuse_agent "the signed iOS build (it uses the owner's team and keychain)"
   [ -z "${SSH_CONNECTION:-}" ] || die "over SSH the login keychain is locked: run build ios in Terminal on the Mac (or --no-codesign)"
   [ -n "${APPLE_TEAM_ID:-}" ] || die "APPLE_TEAM_ID is not set in $RELEASE_ENV"
   # The team goes in an ignored xcconfig that Release.xcconfig includes if present; removed afterwards.
   printf 'DEVELOPMENT_TEAM = %s\nCODE_SIGN_STYLE = Automatic\n' "$APPLE_TEAM_ID" > "$signing"
-  trap 'rm -f "$signing"' EXIT
+  trap 'rm -f "$SIGNING_XCCONFIG"' EXIT
   local tmp; tmp=$(mktemp -d)
   # ExportOptions.plist with the team: written outside the repository, deleted afterwards.
   cat > "$tmp/ExportOptions.plist" <<EOF
@@ -149,6 +155,7 @@ EOF
     ipa=$(ls -1 "$tmp"/ipa/*.ipa 2>/dev/null | head -1 || true)
   fi
   rm -f "$signing"
+  trap - EXIT
   [ -n "$ipa" ] || { rm -rf "$tmp"; die "no IPA: read the xcodebuild output above (reference/troubleshooting.md)"; }
   cp "$ipa" "$OUT/neuPod-$VERSION-$NUMBER.ipa"
   rm -rf "$tmp"

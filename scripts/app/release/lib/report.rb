@@ -48,6 +48,7 @@ module Report
     t.gsub!(/\b[0-9A-F]{8}-[0-9A-F]{16}\b/i, '[device-id]') # newer iPhone UDIDs
     t.gsub!(/\b[0-9a-f]{40}\b/i, '[device-id]')
     t.gsub!(/\b\d{15}\b/, '[device-id]') # IMEI
+    t.gsub!(/(?<![\w.])\+?\d(?:[ ()-]{0,2}\d){8,}\b/, '[phone]') # 9+ digits; a date has 8
     t.gsub!(%r{\b(content|file)://\S+}i, '[path]')
     t.gsub!(%r{(?:/(?:var|private|Users|storage|sdcard|data|mnt)/)\S*}, '[path]')
     ext = AUDIO_EXT.join('|')

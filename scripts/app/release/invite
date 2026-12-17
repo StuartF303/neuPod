@@ -45,8 +45,7 @@ done
 
 if [ -n "$RESEND" ]; then
   [ "$PLATFORM" = ios ] || die "--resend is for TestFlight; Play has no invitation to resend (send the opt-in link again)"
-  printf 'Send the TestFlight invitation again to %s? Type yes: ' "$(mask_email "$RESEND")"
-  read -r a; [ "$a" = yes ] || die "not confirmed"
+  confirm "Send the TestFlight invitation again to $(mask_email "$RESEND")? Type yes: " yes
   ruby_stores apple-resend "$RESEND" "$(mask_email "$RESEND")"
   exit 0
 fi
@@ -123,9 +122,7 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
-printf '\nType "invite %s" to go ahead: ' "$COUNT"
-read -r a
-[ "$a" = "invite $COUNT" ] || die "not confirmed; nothing done"
+confirm "$(printf '\nType "invite %s" to go ahead: ' "$COUNT")" "invite $COUNT"
 
 OUTBOX="$SIGNING_DIR/outbox/$(date +%Y-%m-%d)"
 mkdir -p "$OUTBOX"; chmod 700 "$SIGNING_DIR/outbox" "$OUTBOX"
