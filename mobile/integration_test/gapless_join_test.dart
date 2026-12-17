@@ -508,8 +508,17 @@ void main() {
       if (idB != null) {
         expect(markB, isNotNull, reason: '$name: no capture mark for B');
         expect(
-          (markB! - base - joinFrame).abs(),
-          lessThanOrEqualTo(_editSlack),
+          // Where B is heard: A's end (the join window above is the
+          // source's, A's tail then B's head, so B starts right there). Its
+          // mark is that, except after a silence in A (checked above to be
+          // silence only): the iOS capture places a song scheduled again at
+          // the node time asked for, and a start a cycle late puts the marks
+          // after it early by that much, never later.
+          markB! - base - joinFrame,
+          inInclusiveRange(
+            -_editSlack - (late > _editSlack ? late : 0),
+            _editSlack,
+          ),
           reason:
               '$name: B must start where A ends, ${markB - base} frames '
               'after where A\'s first frame is, not $joinFrame. Marks: $marks',
