@@ -45,10 +45,16 @@ Compilations, and a small Settings). Now Playing, the panel's content and Search
 
 ## What the browsing screens do
 
-- **Home**: Music, Playlists (stand-in), Settings, Shuffle Songs, and Now Playing only while the player has a current
+- **Home**: Music, Playlists, Settings, Shuffle Songs, and Now Playing only while the player has a current
   item. The right pane shows the cover, title, artist and progress of what is loaded, or the placeholder, `Nothing
   playing` and the song count (not drawn by the design; UI styles Open question 9).
 - **Music**: Cover Flow, Playlists, Artists, Albums, Songs, Genres, Compilations, Search. The pane previews the item.
+- **Playlists** (`playlists/`, `app/ui/ui_playlists.c`): On-The-Go, the smart lists, then the named playlists by name,
+  with the device's counts, and `Import Playlist` last. On-The-Go: Select plays from the list, a held Select takes a
+  song off, `Save as Playlist`, `Export Playlist`, and `Clear On-The-Go` (asks first). A named playlist: the row menu
+  adds `Move` and `Remove`; `Rename Playlist`, `Export Playlist`, `Delete Playlist` (asks first). Names are typed with
+  the wheel (`playlist_name_screen.dart`). `Add to On-The-Go` (row menu, Now Playing page 2) is in
+  `playlists/on_the_go_add.dart`; its refusals go to the status bar (`shell/status_message.dart`).
 - **Songs / All Songs**: two lines per row, the count in the status bar. **Select plays the song and queues the list it
   was chosen from** (`playFrom` in `browse/browse_common.dart`): the songs before it stay for Previous; greyed songs
   are left out of the queue; Now Playing opens at once.

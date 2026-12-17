@@ -88,7 +88,7 @@ void main() {
       'Add to On-The-Go',
     ]);
     expect(_row(tester, 'Gapless').value, 'On'); // the firmware's default
-    expect(_row(tester, 'Add to On-The-Go').greyed, isTrue);
+    expect(_row(tester, 'Add to On-The-Go').greyed, isFalse);
     expect(_row(tester, 'Up Next').chevron, isTrue);
   });
 

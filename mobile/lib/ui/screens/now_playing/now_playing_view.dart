@@ -197,6 +197,7 @@ class NowPlayingView extends StatelessWidget {
     this.message,
     this.page2Focus = Page2Row.rating,
     this.ratingEditing = false,
+    this.page2Flash = false,
     this.onArtTap,
     this.onPage2Tap,
     this.withStatusBar = true,
@@ -226,6 +227,10 @@ class NowPlayingView extends StatelessWidget {
 
   /// The stars are being set: the wheel changes them.
   final bool ratingEditing;
+
+  /// The focused row of page 2 flashes with a tick: a choice on it worked
+  /// (`Added to On-The-Go`, UI styles "Feedback": on the row).
+  final bool page2Flash;
 
   /// A tap on the art opens page 2 (direct touch).
   final VoidCallback? onArtTap;
@@ -410,8 +415,9 @@ class NowPlayingView extends StatelessWidget {
     final tier = theme.tier;
     final focused = page2Focus;
     final count = Page2Row.values.length;
-    RowSelection sel(Page2Row row) =>
-        focused == row ? RowSelection.selected : RowSelection.none;
+    RowSelection sel(Page2Row row) => focused != row
+        ? RowSelection.none
+        : (page2Flash ? RowSelection.flash : RowSelection.selected);
     String at(Page2Row row) => '${row.index + 1} of $count';
     String onOff(bool on) => on ? 'On' : 'Off';
 

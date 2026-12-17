@@ -25,12 +25,12 @@ import 'package:neupod/ui/screens/browse/browse_common.dart';
 import 'package:neupod/ui/screens/browse/library_screen.dart';
 import 'package:neupod/ui/screens/browse/music_menu_screen.dart';
 import 'package:neupod/ui/screens/browse/settings_screen.dart';
+import 'package:neupod/ui/screens/playlists/playlists_screen.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
 import 'package:neupod/ui/screens/shell/shell_style.dart';
-import 'package:neupod/ui/screens/shell/stand_in_screen.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
 import 'package:neupod/ui/style/neupod_type.dart';
 import 'package:neupod/ui/style/skins.dart';
@@ -65,11 +65,8 @@ class HomeScreen extends ConsumerWidget {
               height: h,
               title: 'Playlists',
               chevron: true,
-              onActivate: () => pushScreen(
-                ref,
-                'Playlists',
-                (_) => const StandInScreen('Playlists'),
-              ),
+              onActivate: () =>
+                  pushScreen(ref, 'Playlists', (_) => const PlaylistsScreen()),
             ),
             NeupodListItem.row(
               height: h,

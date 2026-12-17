@@ -13,7 +13,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:neupod/app/library_view_providers.dart';
 import 'package:neupod/app/play_stats_providers.dart';
+import 'package:neupod/app/playlist_providers.dart';
 import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/app/providers.dart';
 import 'package:neupod/domain/library/play_stats.dart';
@@ -29,7 +31,9 @@ import 'package:neupod/ui/device/system_volume.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
 import 'package:neupod/ui/screens/browse/album_screen.dart';
 import 'package:neupod/ui/screens/browse/collection_screen.dart';
+import 'package:neupod/ui/screens/playlists/on_the_go_add.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
+import 'package:neupod/ui/screens/shell/neupod_list.dart' show rowFlashHold;
 import 'package:neupod/ui/screens/shell/screen_scope.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
 import 'package:neupod/ui/screens/shell/shell_state.dart';
@@ -49,6 +53,11 @@ const Duration messageHold = Duration(seconds: 2);
 /// What Go to album or Go to artist says when the song is not in the
 /// library, or the album has no artist (the firmware's toast).
 const String notInLibrary = 'Not in the library';
+
+/// What page 2's Add to On-The-Go says while an add is still out, and when
+/// the song playing cannot be added (`p2_add_otg`'s toasts).
+const String onTheGoAdding = 'Adding...';
+const String cantAddTrack = "Can't add this track";
 
 /// How often `NowPlayingControl.tick` runs.
 const Duration _tickEvery = Duration(milliseconds: 50);
@@ -95,6 +104,14 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   bool _volumeShown = false;
   String? _message;
   bool _holdingBefore = false;
+
+  /// An Add to On-The-Go is out (`otg_pending`): the row is dimmed, as the
+  /// firmware's, one add at a time.
+  bool _otgPending = false;
+
+  /// The focused page 2 row flashes with a tick (an add that worked).
+  bool _flash = false;
+  Timer? _flashTimer;
   Future<void> _volumeChain = Future.value();
 
   @override
@@ -208,6 +225,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     _ticker?.cancel();
     _volumeTimer?.cancel();
     _messageTimer?.cancel();
+    _flashTimer?.cancel();
     _release();
     super.dispose();
   }
@@ -504,6 +522,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
             }
           }
         } else {
+          _endFlash();
           final to = (_focus.index + steps).clamp(
             0,
             Page2Row.values.length - 1,
@@ -557,9 +576,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         final controller = ref.read(queueControllerProvider);
         unawaited(controller.setGapless(!controller.modes.gapless));
       case Page2Row.addToOnTheGo:
-        // Greyed until On-The-Go is built (the firmware dims it where there
-        // are no playlists): Select does nothing.
-        break;
+        unawaited(_addToOnTheGo());
       case Page2Row.goToAlbum:
         final album = ref.read(playingPlaceProvider).value?.album;
         if (album == null) {
@@ -600,7 +617,62 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     }
   }
 
+  /// Adds the song playing to On-The-Go (`p2_add_otg`, owner decision 22:
+  /// never to the queue). One add at a time: a second Select while one is
+  /// out says `Adding...`. A song the library does not have says the
+  /// firmware's `Can't add this track`. The outcome goes where
+  /// `on_the_go_add.dart` says: the row flashes with a tick, the status bar
+  /// takes a refusal, a panel a failed write.
+  Future<void> _addToOnTheGo() async {
+    if (_otgPending) {
+      _say(onTheGoAdding);
+      return;
+    }
+    final id = _state.current?.id;
+    if (id == null) {
+      _say(cantAddTrack);
+      return;
+    }
+    setState(() => _otgPending = true);
+    OnTheGoFeedback? f;
+    try {
+      final library = await ref.read(libraryViewProvider.future);
+      final songs = await library.songs();
+      final song = songs.where((s) => s.id == id).firstOrNull;
+      if (song != null) {
+        f = onTheGoFeedback(
+          await ref.read(playlistActionsProvider).addToOnTheGo([song]),
+        );
+      }
+    } on Object catch (e) {
+      debugPrint('neupod: add to On-The-Go failed: $e');
+      f = const OnTheGoFeedback(worked: false, panel: true);
+    }
+    if (!mounted) return;
+    setState(() => _otgPending = false);
+    if (f == null) {
+      _say(cantAddTrack);
+    } else {
+      if (f.worked && _page2 && _focus == Page2Row.addToOnTheGo) {
+        _flashTimer?.cancel();
+        setState(() => _flash = true);
+        _flashTimer = Timer(rowFlashHold, () {
+          if (mounted) setState(() => _flash = false);
+        });
+      }
+      if (f.say != null) _say(f.say!);
+      if (f.panel) showOnTheGoSaveFailed(ref);
+    }
+    _describe();
+  }
+
+  void _endFlash() {
+    _flashTimer?.cancel();
+    _flash = false;
+  }
+
   void _closePage2() {
+    _endFlash();
     _page2 = false;
     _ratingEditing = false;
     _syncHolds();
@@ -649,7 +721,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   bool _dimmed(Page2Row row) {
     final place = ref.read(playingPlaceProvider).value;
     return switch (row) {
-      Page2Row.addToOnTheGo => true, // until On-The-Go is built
+      Page2Row.addToOnTheGo => _otgPending, // one add at a time
       Page2Row.goToAlbum => place?.album == null,
       Page2Row.goToArtist => place?.artist == null,
       _ => false,
@@ -730,6 +802,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
           ? null
           : 'track ${state.index! + 1} of ${state.queue.length}',
       gapless: gapless,
+      canAddToOnTheGo: !_otgPending,
       canGoToAlbum: place?.album != null,
       canGoToArtist: place?.artist != null,
     );
@@ -751,6 +824,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         ratingPlacement: placement,
         page2Focus: _focus,
         ratingEditing: _ratingEditing,
+        page2Flash: _flash,
         onArtTap: () {
           setState(() {
             if (_npc.mode == NowPlayingWheelMode.seek) _npc.menu();

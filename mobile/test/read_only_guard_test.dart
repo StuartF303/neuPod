@@ -256,6 +256,11 @@ const _allowed = <_Allowed>[
     "the look name entry's backspace chip, not a file operation",
   ),
   _Allowed(
+    'lib/ui/screens/playlists/playlist_name_screen.dart',
+    '_entry.chip != entry.TextChip.delete) {',
+    "the playlist name entry's backspace chip, not a file operation",
+  ),
+  _Allowed(
     'lib/domain/text_entry/wheel_text_entry.dart',
     'TextChip.delete,',
     'the Search keyboard\'s backspace chip, not a file operation',
