@@ -50,14 +50,19 @@ Settings > Accounts, and let it create the Apple Distribution certificate.
 
 ## TestFlight build stuck in `MISSING_EXPORT_COMPLIANCE`
 
-Answer the encryption question for the build in App Store Connect, or set `ITSAppUsesNonExemptEncryption`
-(`setup.md` section 5).
+`Info.plist` sets `ITSAppUsesNonExemptEncryption` to NO, so this should not happen; if it does, check the
+key is in the built IPA (`verify ios`) and answer the question in App Store Connect (`setup.md` section 5).
 
 ## Blank screen in the simulator
 
 Check disk space (`df -h /`) and swap (`sysctl vm.swapusage`) before blaming the app: this 8 GB Mac runs out of
 both when several simulators, emulators or builds run at once. One heavy build at a time; delete `mobile/build`,
 `mobile/.dart_tool` and stray `.xcresult` folders.
+
+## `pubspec.yaml.release-backup` exists
+
+A release build was interrupted after it took the test-audio lines out of `mobile/pubspec.yaml`. Check the backup,
+then put it back: `mv mobile/pubspec.yaml.release-backup mobile/pubspec.yaml`. `build` refuses to start until then.
 
 ## `verify` fails on a permission
 

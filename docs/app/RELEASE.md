@@ -106,5 +106,6 @@ Phase 8 proper still starts after gate 3; sending a test build before then is th
 - [ ] Licences screen and `LICENSE.md` current
 - [ ] No "iPod" or Apple marks in the build, the screenshots or the listing
 - [ ] Purchases (if any): buy, restore, reinstall and restore, all in the sandbox
-- [ ] Test-only assets left out of the release build: `integration_test/assets/test_media/` and `integration_test/assets/audio/` are in `pubspec.yaml` assets for the tests (about 0.9 MB); the store build must not bundle them
+- [x] Test-only assets left out of the release build (2026-12-17: `scripts/app/release/build` leaves them out and
+      `verify` fails a build that has them): `integration_test/assets/test_media/` and `integration_test/assets/audio/` are in `pubspec.yaml` assets for the tests (about 0.9 MB); the store build must not bundle them
 - [ ] Release notes written

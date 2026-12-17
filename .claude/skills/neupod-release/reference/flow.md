@@ -29,7 +29,7 @@
    scripts/app/release/verify android
    ```
    The agent reports: version and build number, commit, the verify output, warnings (placeholder boards, test audio
-   bundled, encryption key), and the exact commands for the owner. The owner then runs, in Terminal on the Mac:
+   left), and the exact commands for the owner. The owner then runs, in Terminal on the Mac:
    ```sh
    scripts/app/release/build ios --build-number <n>   # the number Android got
    scripts/app/release/verify ios --build <n>

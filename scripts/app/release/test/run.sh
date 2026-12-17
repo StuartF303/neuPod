@@ -40,6 +40,12 @@ rm "$NEUPOD_SIGNING_DIR/uploads.csv"
 printf 'FEEDBACK_EMAIL="tests@example.org"\n# comment\nbad-key=x\nASC_API_KEY_JSON=~/x.json\n' > "$NEUPOD_SIGNING_DIR/release.env"
 check "release.env parsed, quotes and ~ handled, bad keys skipped" bash -c "bash -c \"source '$REL/_lib.sh'; [ \\\"\\\$FEEDBACK_EMAIL\\\" = tests@example.org ] && [ \\\"\\\$ASC_API_KEY_JSON\\\" = \\\"\\\$HOME/x.json\\\" ]\""
 
+# ---- test audio left out of release builds, pubspec.yaml put back
+cp "$REL/../../../mobile/pubspec.yaml" "$T/pubspec.yaml"
+check "strip takes out only the test-audio asset lines" bash -c "source '$REL/_lib.sh'; strip_test_assets '$T/pubspec.yaml'; ! grep -q '^    - integration_test/assets/' '$T/pubspec.yaml' && grep -q '^    - assets/boards/' '$T/pubspec.yaml' && [ \$(( \$(wc -l < '$T/pubspec.yaml.release-backup') - \$(wc -l < '$T/pubspec.yaml') )) = 3 ]"
+refuses "a leftover backup stops the next build" "interrupted" bash -c "source '$REL/_lib.sh'; strip_test_assets '$T/pubspec.yaml'"
+check "restore puts the file back exactly" bash -c "source '$REL/_lib.sh'; restore_test_assets '$T/pubspec.yaml'; cmp -s '$T/pubspec.yaml' '$REL/../../../mobile/pubspec.yaml' && [ ! -e '$T/pubspec.yaml.release-backup' ]"
+
 # ---- refusals that need no build
 refuses "agent cannot upload" "owner's job" env CLAUDECODE=1 "$REL/upload" android
 refuses "agent cannot invite" "owner's job" env CLAUDECODE=1 "$REL/invite" ios

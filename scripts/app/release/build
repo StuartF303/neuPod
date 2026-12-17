@@ -83,6 +83,11 @@ else
   setinfo boards placeholder
 fi
 
+# Release builds leave the test audio out; pubspec.yaml is put back however the script ends.
+strip_test_assets
+trap 'restore_test_assets' EXIT
+trap 'exit 130' INT TERM   # through the EXIT trap, so pubspec.yaml is put back
+
 build_android() {
   head1 "Android: app bundle"
   local env=(NEUPOD_RELEASE_SIGNING=required "NEUPOD_KEY_PROPERTIES=$ANDROID_KEY_PROPERTIES")
@@ -129,7 +134,7 @@ build_ios() {
   [ -n "${APPLE_TEAM_ID:-}" ] || die "APPLE_TEAM_ID is not set in $RELEASE_ENV"
   # The team goes in an ignored xcconfig that Release.xcconfig includes if present; removed afterwards.
   printf 'DEVELOPMENT_TEAM = %s\nCODE_SIGN_STYLE = Automatic\n' "$APPLE_TEAM_ID" > "$signing"
-  trap 'rm -f "$SIGNING_XCCONFIG"' EXIT
+  trap 'rm -f "$SIGNING_XCCONFIG"; restore_test_assets' EXIT
   local tmp; tmp=$(mktemp -d)
   # ExportOptions.plist with the team: written outside the repository, deleted afterwards.
   cat > "$tmp/ExportOptions.plist" <<EOF
@@ -155,7 +160,7 @@ EOF
     ipa=$(ls -1 "$tmp"/ipa/*.ipa 2>/dev/null | head -1 || true)
   fi
   rm -f "$signing"
-  trap - EXIT
+  trap 'restore_test_assets' EXIT
   [ -n "$ipa" ] || { rm -rf "$tmp"; die "no IPA: read the xcodebuild output above (reference/troubleshooting.md)"; }
   cp "$ipa" "$OUT/neuPod-$VERSION-$NUMBER.ipa"
   rm -rf "$tmp"
@@ -170,6 +175,7 @@ case "$PLATFORM" in
   ios) build_ios ;;
   all) build_android; build_ios ;;
 esac
+restore_test_assets
 "$REL_DIR/notes" --out "$OUT/tester-notes.txt" >/dev/null
 setinfo notes tester-notes.txt
 head1 "Built $VERSION ($NUMBER)"

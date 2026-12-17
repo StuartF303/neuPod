@@ -112,25 +112,18 @@ cd scripts/app/release && bundle install   # fastlane at the Gemfile.lock versio
 Ruby 3.1 or later (Homebrew's; macOS's own `/usr/bin/ruby` 2.6 is too old) needs `SSL_CERT_FILE=/opt/homebrew/etc/ca-certificates/cert.pem` (the scripts set it) and, with Little Snitch,
 allow rules for `ruby` to `*.apple.com`, `*.googleapis.com` and `rubygems.org` (`reference/troubleshooting.md`).
 
-## 5. Encryption export compliance (your decision)
+## 5. Encryption export compliance
 
-`ITSAppUsesNonExemptEncryption` is **not set** in `mobile/ios/Runner/Info.plist`, so App Store Connect asks the
-encryption question for every build, and a build waits in `MISSING_EXPORT_COMPLIANCE` until it is answered.
+`mobile/ios/Runner/Info.plist` sets `ITSAppUsesNonExemptEncryption` to **NO** (owner, 2026-12-17), so App Store
+Connect doesn't ask the encryption question for each build, and `verify` checks the key.
 
 Apple: "Set the value to NO if your app, including any third-party libraries it links against, doesn't use
 encryption, or if it only uses forms of encryption that are exempt" ([Complying with encryption export
 regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)).
-
-Evidence from the code (2026-12-17):
-- No network connection at all (constitution VI): no `URLSession`, HTTP client or networking package.
-- The only cryptography is hashing, which is not encryption: SHA-1 to name art-cache files
-  (`mobile/lib/data/art/art_cache.dart`) and SHA-256 for the audio fingerprint
-  (`mobile/lib/data/scan/audio_fingerprint.dart`), both from `package:crypto`. MD5 appears only in test code.
-- No ciphers, no CryptoKit, CommonCrypto encryption, `javax.crypto` or SQLCipher; the databases are plain SQLite.
-
-That supports **NO**. If you agree, add to `Info.plist`:
-`<key>ITSAppUsesNonExemptEncryption</key><false/>` (an app change, in a PR; `verify` then reports it). Until then,
-answer "None of the algorithms mentioned above" in App Store Connect for each build.
+The evidence (2026-12-17): no network connection at all; the only cryptography is hashing, which is not
+encryption (SHA-1 naming art-cache files, SHA-256 for the audio fingerprint, `package:crypto`; MD5 only in tests);
+no ciphers, CryptoKit or CommonCrypto encryption, `javax.crypto` or SQLCipher; plain SQLite. **If the app ever adds
+encryption or a network connection, revisit this key.**
 
 ## 6. Check
 

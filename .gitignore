@@ -101,3 +101,5 @@ mobile/**/*.[Mm][Kk][Aa]
 !mobile/integration_test/assets/**
 !mobile/packages/*/test/assets/**
 !mobile/packages/*/example/assets/**
+# An interrupted release build's copy of mobile/pubspec.yaml (scripts/app/release/_lib.sh)
+pubspec.yaml.release-backup

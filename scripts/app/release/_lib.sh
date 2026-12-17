@@ -152,4 +152,20 @@ with_lock() {
   if [ -x "$BUILDLOCK" ]; then "$BUILDLOCK" "$@"; else warn "no $BUILDLOCK: running without the build lock"; "$@"; fi
 }
 
+# Test audio (integration_test/assets, about 1 MB) is for debug builds and the integration tests only. A release
+# build leaves it out: these take its asset lines out of pubspec.yaml for the build and put the file back.
+TEST_ASSET_LINE='^    - integration_test/assets/'
+strip_test_assets() { # [pubspec]
+  local p=${1:-$MOBILE/pubspec.yaml}
+  [ ! -f "$p.release-backup" ] || die "$p.release-backup exists: an earlier build was interrupted. Check it, then: mv $p.release-backup $p"
+  grep -q "$TEST_ASSET_LINE" "$p" || die "no integration_test/assets lines in $p to leave out (moved? update TEST_ASSET_LINE)"
+  cp -p "$p" "$p.release-backup"
+  grep -v "$TEST_ASSET_LINE" "$p.release-backup" > "$p"
+}
+restore_test_assets() { # [pubspec]
+  local p=${1:-$MOBILE/pubspec.yaml}
+  [ -f "$p.release-backup" ] && mv -f "$p.release-backup" "$p"
+  return 0
+}
+
 ruby_stores() { ruby -I"$REL_DIR/lib" "$REL_DIR/lib/stores.rb" "$@"; }

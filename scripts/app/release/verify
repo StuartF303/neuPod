@@ -11,8 +11,9 @@ Usage: scripts/app/release/verify ios|android|all [--build N] [--file PATH] [--u
 Checks the files of a build in ~/neupod-release (the newest, or --build N), or one file (--file).
   Android (.aab): package name, versionName and versionCode, signed and not with the debug key, signed by the
     upload key (PLAY_UPLOAD_CERT_SHA256), no INTERNET or ACCESS_NETWORK_STATE, only the expected permissions
-    (expected/android-permissions.txt), not debuggable, Flutter AOT (no debug kernel), test assets reported.
-  iOS (.ipa, or .xcarchive with --unsigned): bundle ID, version and build, Flutter AOT, privacy manifests;
+    (expected/android-permissions.txt), not debuggable, Flutter AOT (no debug kernel), no test audio.
+  iOS (.ipa, or .xcarchive with --unsigned): bundle ID, version and build, Flutter AOT, privacy manifests,
+    no test audio, ITSAppUsesNonExemptEncryption NO;
     signed builds also: code signature valid, App Store profile (no device list), get-task-allow false,
     only the expected entitlements (expected/ios-entitlements.txt), team as APPLE_TEAM_ID (not printed),
     profile expiry.
@@ -87,7 +88,9 @@ verify_android() {
   grep -q 'base/lib/arm64-v8a/libapp.so' "$TMP/list" && ok "Flutter AOT (libapp.so for arm64-v8a)" || bad "no libapp.so: not a release build"
   grep -q 'kernel_blob.bin' "$TMP/list" && bad "kernel_blob.bin present: a debug build" || ok "no debug kernel"
   if grep -q 'flutter_assets/integration_test/assets' "$TMP/list"; then
-    warn "test audio from integration_test/assets is bundled ($(grep 'flutter_assets/integration_test/assets' "$TMP/list" | awk '{ s += $1 } END { printf "%.1f MB", s / 1048576 }'); RELEASE.md checklist: leave out of store builds)"
+    bad "test audio from integration_test/assets is bundled ($(grep 'flutter_assets/integration_test/assets' "$TMP/list" | awk '{ s += $1 } END { printf "%.1f MB", s / 1048576 }')): build with scripts/app/release/build"
+  else
+    ok "no test audio bundled"
   fi
 
   # Signing.
@@ -137,7 +140,9 @@ verify_ios() {
   done
   [ -f "$app/PrivacyInfo.xcprivacy" ] && ok "privacy manifest: the app" || warn "the app target has no PrivacyInfo.xcprivacy of its own (its plugins and Flutter do)"
   if find "$app" -path '*flutter_assets/integration_test/assets*' | grep -q .; then
-    warn "test audio from integration_test/assets is bundled; RELEASE.md checklist: leave out of store builds"
+    bad "test audio from integration_test/assets is bundled: build with scripts/app/release/build"
+  else
+    ok "no test audio bundled"
   fi
 
   if [ "$UNSIGNED" = 1 ]; then info "signing not checked (--unsigned)"; return; fi
