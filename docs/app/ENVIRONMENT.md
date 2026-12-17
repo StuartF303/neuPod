@@ -59,7 +59,7 @@ the script stops with an error: merge the `url_pattern` into it there.
 
 ## iOS integration tests in CI
 
-The `ios` job of `.github/workflows/app.yml` is a matrix of shards, `ios (1/2)` and `ios (2/2)`. Each is its own
+The `ios` job of `.github/workflows/app.yml` is a matrix of three shards, `ios (1/3)` to `ios (3/3)`. Each is its own
 `macos-26` runner: it boots its own iPhone 17 simulator, makes the first simulator build (about 7 min; everything before
 the tests takes about 11 min), then runs `mobile/tool/ios_integration_tests.sh SHARD COUNT`. The script sorts
 `mobile/integration_test/*_test.dart` (C locale), leaves out the `_android_` files, and gives file i (from 0) to shard

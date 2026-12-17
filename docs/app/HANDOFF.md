@@ -125,7 +125,7 @@ Record each result with the date in PROGRESS.md. Fold failures into phase 4.
 
 - **macOS runner capacity.** Jobs cancelled with 0 steps ("not acquired") are infrastructure, not the code: rerun the
   failed jobs only, `gh run rerun <id> --failed`. Never rerun to get past a real failure.
-- **iOS CI** is two shards, `ios (1/2)` and `ios (2/2)` (`mobile/tool/ios_integration_tests.sh SHARD COUNT`); the
+- **iOS CI** is three shards, `ios (1/3)` to `ios (3/3)` (`mobile/tool/ios_integration_tests.sh SHARD COUNT`); the
   integration step limit is 50 min per shard. Add a shard when one passes about 10 files.
 - **Simulator overloads** drop audio in a capture; the iOS timed tests set a case up again (at most 3 times) after a
   disturbed play (#196, #204). A failure after three disturbed attempts is "nothing measured", not a pass.
