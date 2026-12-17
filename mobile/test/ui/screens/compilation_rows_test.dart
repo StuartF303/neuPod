@@ -14,7 +14,6 @@ import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/ui/screens/browse/album_screen.dart';
 import 'package:neupod/ui/screens/browse/albums_screen.dart';
 import 'package:neupod/ui/screens/browse/browse_common.dart';
-import 'package:neupod/ui/screens/browse/collection_screen.dart';
 import 'package:neupod/ui/screens/browse/compilations_screen.dart';
 
 import 'screens_harness.dart';
@@ -71,12 +70,6 @@ void main() {
   for (final (name, screen) in <(String, Widget)>[
     ('Albums', const AlbumsScreen()),
     ('Compilations', const CompilationsScreen()),
-    (
-      'a genre',
-      CollectionScreen.genre(
-        const Genre(id: 'g', name: 'Pop', albumCount: 2, songCount: 3),
-      ),
-    ),
   ]) {
     testWidgets('$name: a compilation shows no artist', (tester) async {
       await pumpShell(tester, home: (_) => screen, library: _Library());

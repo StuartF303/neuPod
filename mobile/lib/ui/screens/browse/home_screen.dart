@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
-/// Home: Music, Playlists, Settings, Shuffle Songs and, only while something
-/// is loaded, Now Playing (the specification's five items), with the right
-/// pane showing what is playing.
+/// Home: Music, Playlists, Settings, Shuffle Songs and Now Playing (the
+/// specification's five items), with the right pane showing what is playing.
+/// Now Playing is greyed while nothing is loaded, as on the device
+/// (`menu_get` in `app/ui/ui_screens.c`: `dim` while nothing is queued, the
+/// chevron kept; docs/ui.md, Home): the bar still lands on it and Select
+/// opens nothing (the device's "Nothing playing" toast is the pane's own
+/// `Nothing playing` here: the app has no toasts).
 ///
 /// Not drawn by the design: the pane when nothing is playing (UI styles Open
 /// question 9, since the clock is gone). It shows the cover placeholder,
@@ -83,15 +87,15 @@ class HomeScreen extends ConsumerWidget {
               title: 'Shuffle Songs',
               onActivate: () => _shuffle(ref),
             ),
-            if (loaded)
-              NeupodListItem.row(
-                height: h,
-                title: 'Now Playing',
-                chevron: true,
-                onActivate: () => ref
-                    .read(shellProvider.notifier)
-                    .open(ShellDestination.nowPlaying),
-              ),
+            NeupodListItem.row(
+              height: h,
+              title: 'Now Playing',
+              chevron: true,
+              disabledReason: loaded ? null : '',
+              onActivate: () => ref
+                  .read(shellProvider.notifier)
+                  .open(ShellDestination.nowPlaying),
+            ),
           ];
           return Row(
             children: [

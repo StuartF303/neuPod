@@ -239,6 +239,23 @@ final class DriftLibraryView implements LibraryView {
       g.album,
   ];
 
+  // lib_view.c LVW_GENRE, rows 1 on: the genre's (genre, artist id) pairs,
+  // one per artist, in artist-id (the Artists table's) order.
+  @override
+  Future<List<Artist>> artistsOfGenre(String genreId) async {
+    final lib = await _load();
+    final g = lib.genreById[genreId];
+    if (g == null) return const [];
+    final have = {
+      for (final a in g.albums)
+        if (a.artist != null) a.artist!,
+    };
+    return [
+      for (final a in lib.artists)
+        if (have.contains(a)) a.artist,
+    ];
+  }
+
   // lib_view.c LVW_GENRE_SONGS: `by_genre`, the album order kept within
   // each genre.
   @override

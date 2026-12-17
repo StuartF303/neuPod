@@ -35,9 +35,11 @@ import 'package:neupod/ui/device/device_feedback.dart';
 import 'package:neupod/ui/device/wheel_bus.dart';
 import 'package:neupod/ui/screens/browse/browse_common.dart';
 import 'package:neupod/ui/screens/browse/album_screen.dart';
+import 'package:neupod/ui/screens/browse/albums_screen.dart';
 import 'package:neupod/ui/screens/shell/cover_art.dart';
 import 'package:neupod/ui/screens/shell/screen_scope.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
+import 'package:neupod/ui/screens/shell/shell_state.dart';
 import 'package:neupod/ui/screens/shell/shell_style.dart';
 import 'package:neupod/ui/style/backdrop.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
@@ -83,9 +85,31 @@ List<String> _captionParts(Album a, {String? compilation}) {
 }
 
 /// Cover Flow.
+///
+/// The keys, as the device's (`lib_button` in `app/ui/ui_library.c`, where
+/// Cover Flow is the Albums list's second view):
+///
+/// - **Play/Pause** plays the centred album from its first song
+///   (`flow_play`: the whole album, the saved Shuffle and Repeat applied)
+///   and opens Now Playing; an album with nothing to play does nothing.
+/// - **Previous and Next** leave Cover Flow for the Albums list, the bar on
+///   the album that was centred (`flow_toggle(s, false)`; Right toggles,
+///   Left leaves).
+/// - It starts on the Albums list's selection ([initialIndex]; `flow_update`
+///   shows `ui_list_selected`).
 class CoverFlowScreen extends ConsumerStatefulWidget {
-  /// Cover Flow over the Albums list.
-  const CoverFlowScreen({super.key});
+  /// Cover Flow over the Albums list, centred on album [initialIndex].
+  /// [onLeave], when it was opened from the Albums list, is given the
+  /// centred album as Previous or Next goes back to it.
+  const CoverFlowScreen({this.initialIndex = 0, this.onLeave, super.key});
+
+  /// The album centred first.
+  final int initialIndex;
+
+  /// Hands the centred album back to the Albums list under it. Null when
+  /// Cover Flow was opened from the Music menu: Previous or Next then opens
+  /// the Albums list in its place.
+  final ValueChanged<int>? onLeave;
 
   @override
   ConsumerState<CoverFlowScreen> createState() => _CoverFlowScreenState();
@@ -120,7 +144,12 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
     // `albname.rec`), so it is not sorted again here.
     final albums = await library.albums();
     if (mounted) {
-      setState(() => _albums = albums);
+      setState(() {
+        _albums = albums;
+        if (albums.isNotEmpty) {
+          _pos = widget.initialIndex.clamp(0, albums.length - 1).toDouble();
+        }
+      });
       _describe();
       _syncHold();
     }
@@ -250,8 +279,39 @@ class _CoverFlowScreenState extends ConsumerState<CoverFlowScreen> {
       case WheelHoldStart(button: WheelButton.centre):
         _openMenu();
         return true;
+      case WheelPress(button: WheelButton.playPause):
+        unawaited(_play());
+        return true;
+      case WheelPress(button: WheelButton.previous || WheelButton.next):
+        _leave();
+        return true;
       case _:
         return false;
+    }
+  }
+
+  /// Play/Pause: the centred album from its first song (`flow_play`).
+  Future<void> _play() async {
+    final albums = _albums;
+    if (albums == null || albums.isEmpty) return;
+    final library = await ref.read(libraryViewProvider.future);
+    final songs = (await library.album(albums[_index].id))?.songs ?? [];
+    final first = songs.where((s) => s.playable).firstOrNull;
+    if (first == null || !mounted) return;
+    await playFrom(ref, songs, first);
+  }
+
+  /// Previous or Next: back to the Albums list on the centred album.
+  void _leave() {
+    final albums = _albums;
+    final i = albums == null || albums.isEmpty ? 0 : _index;
+    final shell = ref.read(shellProvider.notifier);
+    final back = widget.onLeave;
+    shell.pop();
+    if (back != null) {
+      back(i);
+    } else {
+      pushScreen(ref, 'Albums', (_) => AlbumsScreen(initialSelection: i));
     }
   }
 

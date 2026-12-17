@@ -39,6 +39,7 @@ import 'package:neupod/app/playback_providers.dart';
 import 'package:neupod/app/settings_providers.dart';
 import 'package:neupod/domain/playback/player_state.dart';
 import 'package:neupod/domain/style/custom_look.dart';
+import 'package:neupod/ui/device/device_feedback.dart';
 import 'package:neupod/ui/device/device_options.dart';
 import 'package:neupod/ui/screens/browse/about_screen.dart';
 import 'package:neupod/ui/screens/browse/browse_common.dart';
@@ -115,12 +116,15 @@ class SettingsScreen extends ConsumerWidget {
                   value: choice.family == StyleFamily.classic
                       ? 'Classic'
                       : 'Modern',
-                  onActivate: () => notifier.set(
-                    StyleChoice(
-                      family: choice.family == StyleFamily.classic
-                          ? StyleFamily.modern
-                          : StyleFamily.classic,
-                      mode: choice.mode,
+                  onActivate: () => _changed(
+                    ref,
+                    () => notifier.set(
+                      StyleChoice(
+                        family: choice.family == StyleFamily.classic
+                            ? StyleFamily.modern
+                            : StyleFamily.classic,
+                        mode: choice.mode,
+                      ),
                     ),
                   ),
                 ),
@@ -133,16 +137,19 @@ class SettingsScreen extends ConsumerWidget {
                     ModeSetting.dark => 'Dark',
                     ModeSetting.custom => 'Custom',
                   },
-                  onActivate: () => notifier.set(
-                    StyleChoice(
-                      family: choice.family,
-                      // The owner's order: Light, Dark, Auto, Custom.
-                      mode: switch (choice.mode) {
-                        ModeSetting.light => ModeSetting.dark,
-                        ModeSetting.dark => ModeSetting.auto,
-                        ModeSetting.auto => ModeSetting.custom,
-                        ModeSetting.custom => ModeSetting.light,
-                      },
+                  onActivate: () => _changed(
+                    ref,
+                    () => notifier.set(
+                      StyleChoice(
+                        family: choice.family,
+                        // The owner's order: Light, Dark, Auto, Custom.
+                        mode: switch (choice.mode) {
+                          ModeSetting.light => ModeSetting.dark,
+                          ModeSetting.dark => ModeSetting.auto,
+                          ModeSetting.auto => ModeSetting.custom,
+                          ModeSetting.custom => ModeSetting.light,
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -165,9 +172,12 @@ class SettingsScreen extends ConsumerWidget {
                   height: h,
                   title: 'Click sound',
                   value: onOff(options.clickSound),
-                  onActivate: () => ref
-                      .read(deviceViewOptionsProvider.notifier)
-                      .update((o) => o.copyWith(clickSound: !o.clickSound)),
+                  onActivate: () => _changed(
+                    ref,
+                    () => ref
+                        .read(deviceViewOptionsProvider.notifier)
+                        .update((o) => o.copyWith(clickSound: !o.clickSound)),
+                  ),
                 ),
                 // On by default; the phone's own setting, when off, turns
                 // them off whatever this says (decision 0007).
@@ -175,24 +185,33 @@ class SettingsScreen extends ConsumerWidget {
                   height: h,
                   title: 'Haptics',
                   value: onOff(options.haptics),
-                  onActivate: () => ref
-                      .read(deviceViewOptionsProvider.notifier)
-                      .update((o) => o.copyWith(haptics: !o.haptics)),
+                  onActivate: () => _changed(
+                    ref,
+                    () => ref
+                        .read(deviceViewOptionsProvider.notifier)
+                        .update((o) => o.copyWith(haptics: !o.haptics)),
+                  ),
                 ),
                 NeupodListItem.row(
                   height: h,
                   title: 'Gapless playback',
                   value: onOff(modes.gapless),
-                  onActivate: () => unawaited(
-                    controller.setGapless(!controller.modes.gapless),
+                  onActivate: () => _changed(
+                    ref,
+                    () => unawaited(
+                      controller.setGapless(!controller.modes.gapless),
+                    ),
                   ),
                 ),
                 NeupodListItem.row(
                   height: h,
                   title: 'Shuffle',
                   value: shuffleText(modes.shuffle),
-                  onActivate: () => unawaited(
-                    controller.setShuffle(!controller.modes.shuffle),
+                  onActivate: () => _changed(
+                    ref,
+                    () => unawaited(
+                      controller.setShuffle(!controller.modes.shuffle),
+                    ),
                   ),
                 ),
                 NeupodListItem.row(
@@ -200,14 +219,17 @@ class SettingsScreen extends ConsumerWidget {
                   title: 'Repeat',
                   value: repeatText(modes.repeat),
                   // Off, One, All, Off: the firmware's cycle.
-                  onActivate: () => unawaited(controller.cycleRepeat()),
+                  onActivate: () =>
+                      _changed(ref, () => unawaited(controller.cycleRepeat())),
                 ),
                 NeupodListItem.row(
                   height: h,
                   title: 'Resume playing',
                   value: onOff(resume),
-                  onActivate: () =>
-                      ref.read(resumePlayingProvider.notifier).set(!resume),
+                  onActivate: () => _changed(
+                    ref,
+                    () => ref.read(resumePlayingProvider.notifier).set(!resume),
+                  ),
                 ),
                 NeupodListItem.row(
                   height: h,
@@ -242,6 +264,16 @@ class SettingsScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// A row changed its value in place (Style, Mode, Click sound, Haptics,
+  /// Gapless, Shuffle, Repeat, Resume playing): the change, then the haptic
+  /// tick, as the firmware's `toggled()` and the Display list do
+  /// (`app/ui/ui_settings.c`: `ui_feedback_step()` after the change, so
+  /// turning Haptics off is silent, as turning Click off is there).
+  static void _changed(WidgetRef ref, void Function() change) {
+    change();
+    ref.read(deviceFeedbackProvider).detent();
   }
 
   /// Asks first (Select = Reset, Menu = Keep); Reset clears every rating and

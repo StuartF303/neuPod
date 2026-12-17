@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:neupod/domain/library_view/library_view.dart';
 import 'package:neupod/ui/screens/browse/browse_common.dart';
 import 'package:neupod/ui/screens/browse/collection_screen.dart';
+import 'package:neupod/ui/screens/browse/songs_screen.dart';
 import 'package:neupod/ui/screens/shell/neupod_list.dart';
 import 'package:neupod/ui/screens/shell/shell_frame.dart';
 import 'package:neupod/ui/style/neupod_style.dart';
@@ -25,7 +26,10 @@ class ArtistsScreen extends ConsumerWidget {
         load: (library) => library.artists(),
         builder: (context, artists) => ShellFrame(
           title: 'Artists',
-          context: artists == null ? null : groupedCount(artists.length),
+          // An empty list shows no count (`set_count_left`, ui_library.c).
+          context: artists == null || artists.isEmpty
+              ? null
+              : groupedCount(artists.length),
           body: artists == null
               ? const SizedBox.shrink()
               : BrowseListBody(
@@ -34,6 +38,8 @@ class ArtistsScreen extends ConsumerWidget {
                       final h = NeupodTheme.of(context).tier.rowHeight;
                       return NeupodList(
                         items: [
+                          if (artists.isEmpty)
+                            emptyLibraryItem(context, ref, 'No artists yet'),
                           for (final a in artists)
                             NeupodListItem.row(
                               height: h,
