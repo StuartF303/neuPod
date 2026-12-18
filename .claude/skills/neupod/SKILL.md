@@ -69,6 +69,8 @@ team works `docs/app/TEAM-BRIEF.md`, **where the last lead stopped `docs/app/HAN
 - Gates in PROGRESS.md stop the work until the owner answers. Never settle a design Open question yourself.
 - Subagents: set the model explicitly; tell every agent not to run `gh pr merge`; reviewers read via `gh pr diff` only.
 - Small machine: one heavy build at a time, delete `mobile/build` and `.dart_tool` after, remove merged worktrees.
+- Test releases (TestFlight, Play testing tracks, inviting testers, tester feedback and crash reports): the
+  [neupod-release skill](../neupod-release/SKILL.md). Agents never upload, invite or handle store keys.
 
 ## Finishing work
 

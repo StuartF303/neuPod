@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Builds a test release (Android App Bundle, iOS IPA) into ~/neupod-release/<version>+<build>/. Uploads nothing.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/build ios|android|all [options]
+
+Builds release files for a test release and records them in ~/neupod-release/<version>+<build>/build-info.
+Uploads nothing. Then run scripts/app/release/verify.
+
+  --build-number N   use N (e.g. to build iOS later with the number Android got); default: epoch seconds now
+  --allow-dirty      build from a changed or non-main tree (recorded; upload refuses such a build)
+  --allow-debug-key  Android: sign with the debug key when key.properties is missing (local installs only;
+                     recorded, and verify and upload refuse it)
+  --no-codesign      iOS: archive without signing (a check build, as CI does; no IPA, cannot be uploaded)
+  --production       a store release, not a test: the board-picture check must pass (NEUPOD_STORE_BUILD=1)
+
+The version name comes from mobile/pubspec.yaml; the build number is passed with --build-name and --build-number,
+so no project file changes. Both platforms of one `build all` share the number. iOS signing needs the login
+keychain: run `build ios` in Terminal on the Mac, not over SSH. Heavy builds run through ~/bin/neupod-buildlock.
+Agents may run it (android, and ios --no-codesign); the owner runs the signed iOS build.
+EOF
+}
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+case "$1" in -h|--help) usage; exit 0 ;; ios|android|all) PLATFORM=$1 ;; *) usage >&2; exit 2 ;; esac
+shift
+NUMBER=""; ALLOW_DIRTY=0; DEBUG_KEY=0; NO_CODESIGN=0; PRODUCTION=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build-number) NUMBER=${2:?}; shift ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    --allow-debug-key) DEBUG_KEY=1 ;;
+    --no-codesign) NO_CODESIGN=1 ;;
+    --production) PRODUCTION=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+cd "$REPO" || exit 1
+sha=$(git rev-parse HEAD)
+dirty=0
+if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse --abbrev-ref HEAD)" != main ]; then
+  [ "$ALLOW_DIRTY" = 1 ] || die "build from a clean checkout of main (or pass --allow-dirty for a build that can't be uploaded)"
+  dirty=1
+  warn "building from a changed tree or a branch: this build can't be uploaded"
+fi
+VERSION=$(version_name)
+if [ -n "$NUMBER" ]; then check_build_number "$NUMBER"; else NUMBER=$(new_build_number); fi
+for p in ios android; do
+  { [ "$PLATFORM" = all ] || [ "$PLATFORM" = "$p" ]; } || continue
+  hi=$(highest_uploaded "$p")
+  [ "$NUMBER" -gt "$hi" ] || die "build number $NUMBER is not above $p's highest upload ($hi): a number can't be reused or lowered"
+done
+OUT=$(build_dir "$VERSION" "$NUMBER")
+mkdir -p "$OUT"
+INFO="$OUT/build-info"
+if [ ! -f "$INFO" ]; then
+  { echo "version=$VERSION"; echo "build_number=$NUMBER"; echo "commit=$sha"; echo "dirty=$dirty"
+    echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "app_id=$APP_ID"; } > "$INFO"
+elif [ "$(info_get "$OUT" commit)" != "$sha" ]; then
+  die "$OUT was built from another commit: use a new build number"
+fi
+setinfo() { # key value: replace or add
+  grep -v "^$1=" "$INFO" > "$INFO.tmp" || true
+  echo "$1=$2" >> "$INFO.tmp"
+  mv "$INFO.tmp" "$INFO"
+}
+# Once any part of a build folder comes from a changed tree, the whole folder is marked dirty.
+[ "$dirty" = 1 ] && setinfo dirty 1
+head1 "neuPod $VERSION ($NUMBER) from ${sha:0:10} -> $OUT"
+
+head1 "Board pictures"
+if (cd "$MOBILE" && dart run tool/check_release_boards.dart); then
+  setinfo boards ok
+elif [ "$PRODUCTION" = 1 ]; then
+  die "a store release cannot ship a placeholder board picture"
+else
+  warn "placeholder board pictures: allowed in test builds (owner, 2026-12-17), never in a store release"
+  setinfo boards placeholder
+fi
+
+# Release builds leave the test audio out; pubspec.yaml is put back however the script ends.
+strip_test_assets
+trap 'restore_test_assets' EXIT
+trap 'exit 130' INT TERM   # through the EXIT trap, so pubspec.yaml is put back
+
+build_android() {
+  head1 "Android: app bundle"
+  local env=(NEUPOD_RELEASE_SIGNING=required "NEUPOD_KEY_PROPERTIES=$ANDROID_KEY_PROPERTIES")
+  if [ ! -f "$ANDROID_KEY_PROPERTIES" ]; then
+    if [ "$DEBUG_KEY" = 1 ]; then
+      warn "no key.properties: signing with the DEBUG key (--allow-debug-key); this bundle can't be uploaded"
+      env=(NEUPOD_RELEASE_SIGNING=optional NEUPOD_KEY_PROPERTIES=/nonexistent)
+    else
+      die "no $ANDROID_KEY_PROPERTIES: a store build is never signed with the debug key (see reference/setup.md)"
+    fi
+  fi
+  [ "$PRODUCTION" = 1 ] && env+=(NEUPOD_STORE_BUILD=1)
+  (cd "$MOBILE" && with_lock env "${env[@]}" flutter build appbundle --release \
+    --build-name "$VERSION" --build-number "$NUMBER")
+  local aab="$MOBILE/build/app/outputs/bundle/release/app-release.aab"
+  [ -f "$aab" ] || die "no bundle at $aab"
+  cp "$aab" "$OUT/neuPod-$VERSION-$NUMBER.aab"
+  # The merged release manifest, for verify to compare with the bundle's.
+  cp "$MOBILE/build/app/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml" \
+    "$OUT/android-merged-manifest.xml" 2>/dev/null || true
+  setinfo android_file "neuPod-$VERSION-$NUMBER.aab"
+  setinfo android_sha256 "$(sha256 "$OUT/neuPod-$VERSION-$NUMBER.aab")"
+  setinfo android_signing "$([ "${env[0]}" = NEUPOD_RELEASE_SIGNING=required ] && echo release || echo debug)"
+  ok "$OUT/neuPod-$VERSION-$NUMBER.aab ($(du -h "$OUT/neuPod-$VERSION-$NUMBER.aab" | cut -f1))"
+}
+
+SIGNING_XCCONFIG="$MOBILE/ios/Flutter/Signing.local.xcconfig"
+build_ios() {
+  head1 "iOS: archive and IPA"
+  local signing="$SIGNING_XCCONFIG"
+  rm -rf "$MOBILE/build/ios/ipa"   # never pick up an IPA from an earlier build
+  if [ "$NO_CODESIGN" = 1 ]; then
+    (cd "$MOBILE" && with_lock flutter build ipa --release --no-codesign \
+      --build-name "$VERSION" --build-number "$NUMBER")
+    rm -rf "$OUT/Runner.xcarchive"
+    cp -R "$MOBILE/build/ios/archive/Runner.xcarchive" "$OUT/Runner.xcarchive"
+    setinfo ios_file Runner.xcarchive
+    setinfo ios_signing none
+    ok "$OUT/Runner.xcarchive (unsigned check build: verify --unsigned; cannot be uploaded)"
+    return
+  fi
+  refuse_agent "the signed iOS build (it uses the owner's team and keychain)"
+  [ -z "${SSH_CONNECTION:-}" ] || die "over SSH the login keychain is locked: run build ios in Terminal on the Mac (or --no-codesign)"
+  [ -n "${APPLE_TEAM_ID:-}" ] || die "APPLE_TEAM_ID is not set in $RELEASE_ENV"
+  # The team goes in an ignored xcconfig that Release.xcconfig includes if present; removed afterwards.
+  printf 'DEVELOPMENT_TEAM = %s\nCODE_SIGN_STYLE = Automatic\n' "$APPLE_TEAM_ID" > "$signing"
+  trap 'rm -f "$SIGNING_XCCONFIG"; restore_test_assets' EXIT
+  local tmp; tmp=$(mktemp -d)
+  # ExportOptions.plist with the team: written outside the repository, deleted afterwards.
+  cat > "$tmp/ExportOptions.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>destination</key><string>export</string>
+  <key>signingStyle</key><string>automatic</string>
+  <key>teamID</key><string>$APPLE_TEAM_ID</string>
+  <key>uploadSymbols</key><true/>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+EOF
+  (cd "$MOBILE" && with_lock flutter build ipa --release --export-options-plist "$tmp/ExportOptions.plist" \
+    --build-name "$VERSION" --build-number "$NUMBER") || true
+  local ipa; ipa=$(ls -1 "$MOBILE"/build/ios/ipa/*.ipa 2>/dev/null | head -1 || true)
+  if [ -z "$ipa" ] && [ -d "$MOBILE/build/ios/archive/Runner.xcarchive" ]; then
+    # Flutter's export may not pass -allowProvisioningUpdates; export again with it.
+    info "export with -allowProvisioningUpdates"
+    with_lock xcodebuild -exportArchive -archivePath "$MOBILE/build/ios/archive/Runner.xcarchive" \
+      -exportPath "$tmp/ipa" -exportOptionsPlist "$tmp/ExportOptions.plist" -allowProvisioningUpdates
+    ipa=$(ls -1 "$tmp"/ipa/*.ipa 2>/dev/null | head -1 || true)
+  fi
+  rm -f "$signing"
+  trap 'restore_test_assets' EXIT
+  [ -n "$ipa" ] || { rm -rf "$tmp"; die "no IPA: read the xcodebuild output above (reference/troubleshooting.md)"; }
+  cp "$ipa" "$OUT/neuPod-$VERSION-$NUMBER.ipa"
+  rm -rf "$tmp"
+  setinfo ios_file "neuPod-$VERSION-$NUMBER.ipa"
+  setinfo ios_sha256 "$(sha256 "$OUT/neuPod-$VERSION-$NUMBER.ipa")"
+  setinfo ios_signing distribution
+  ok "$OUT/neuPod-$VERSION-$NUMBER.ipa ($(du -h "$OUT/neuPod-$VERSION-$NUMBER.ipa" | cut -f1))"
+}
+
+case "$PLATFORM" in
+  android) build_android ;;
+  ios) build_ios ;;
+  all) build_android; build_ios ;;
+esac
+restore_test_assets
+"$REL_DIR/notes" --out "$OUT/tester-notes.txt" >/dev/null
+setinfo notes tester-notes.txt
+head1 "Built $VERSION ($NUMBER)"
+info "files: $OUT"
+info "tester notes (a draft to agree): $OUT/tester-notes.txt"
+info "next: scripts/app/release/verify $PLATFORM --build $NUMBER"
+info "disk: delete mobile/build and mobile/.dart_tool when done (about $(du -sh "$MOBILE/build" 2>/dev/null | cut -f1))"

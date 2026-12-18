@@ -1,0 +1,40 @@
+Subject: Try neuPod on your Android phone (Google Play test, {{VERSION}})
+
+Hi {{FIRST_NAME}},
+
+Thank you for helping test neuPod. It is a music player for the music files you already have: you choose a
+folder on your phone, it builds your library, and you play it with a click wheel. It makes no network
+connection and collects nothing about you. It is open source: https://github.com/StuartF303/neuPod
+
+How to join
+1. On your phone, sign in to the Play Store with the Google account this message was sent to{{ACCOUNT_NOTE}}.
+   It must be that account: the test is tied to it.
+2. Open this link and tap "Become a tester" (it can't be found by searching the Play Store):
+   {{OPTIN_URL}}
+3. Follow the link to Google Play from that page and install neuPod. It can take a few minutes after
+   joining before the Play Store offers it.
+{{TRACK_NOTE}}
+What to try
+- Choose a folder with some music and let the library build.
+- Play an album; lock the phone and use the notification and lock-screen controls; plug in or connect
+  headphones.
+- Close the app completely, open it again, and check it carries on where you were.
+- Anything that looks wrong, is slow, or confuses you.
+
+How to send feedback
+- Email {{FEEDBACK_EMAIL}}. Please include your phone model and Android version, and don't send music
+  files; the song and artist name is enough.
+- In the Play Store you can also leave private feedback on neuPod's page (it is not public).
+
+Important: don't uninstall neuPod to get a new test version. Updates arrive through the Play Store like any
+other app. Uninstalling can erase its library and settings (your music files themselves are never touched).
+
+If the Play Store says the app isn't available
+1. Check the Play Store is signed in with the invited Google account (tap your picture, top right).
+2. Open the joining link above again and check it says you are a tester.
+3. Wait a few minutes and try again; still nothing, email {{FEEDBACK_EMAIL}}.
+
+How to leave
+Open the joining link and tap "Leave the program", then uninstall neuPod if you like.
+
+{{CLOSING}}

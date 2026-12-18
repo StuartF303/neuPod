@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Invites testers from ~/.neupod-signing/testers.csv, after showing the list and waiting for the owner's yes.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/invite ios|android [--track T] [--dry-run] [--resend EMAIL]
+
+The owner runs this. Reads ~/.neupod-signing/testers.csv:
+
+  platform,track,first_name,last_name,email
+  ios,internal,Ann,Example,ann@example.com
+  android,closed,Bob,Example,bob@example.com
+
+  ios internal       must be users on the App Store Connect account: added there (steps printed), not by API
+  ios external       created in the external group (ASC_EXTERNAL_GROUP) with POST /v1/betaTesters, which
+                     sends TestFlight's invitation (needs a build that passed Beta App Review)
+  android internal   up to 100; android closed: the 12-for-14-days test. Play's API manages only Google Groups,
+                     so email lists are kept in Play Console (steps printed); a Google Group per track would
+                     let this be scripted later (edits.testers)
+Writes one filled-in invitation per tester to ~/.neupod-signing/outbox/<date>/ for you to send. Shows the list
+(addresses masked) and waits for you to type the count before doing anything. Never logs full addresses.
+
+  --track T       only rows of this track
+  --dry-run       check the list and show what would happen; writes and sends nothing (agents may run this)
+  --resend EMAIL  iOS: send the TestFlight invitation again to one tester
+EOF
+}
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+case "$1" in -h|--help) usage; exit 0 ;; ios|android) PLATFORM=$1 ;; *) usage >&2; exit 2 ;; esac
+shift
+ONLY=""; DRY=0; RESEND=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --track) ONLY=${2:?}; shift ;;
+    --dry-run) DRY=1 ;;
+    --resend) RESEND=${2:?}; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+[ "$DRY" = 1 ] || refuse_agent "invite"
+
+if [ -n "$RESEND" ]; then
+  [ "$PLATFORM" = ios ] || die "--resend is for TestFlight; Play has no invitation to resend (send the opt-in link again)"
+  confirm "Send the TestFlight invitation again to $(mask_email "$RESEND")? Type yes: " yes
+  ruby_stores apple-resend "$RESEND" "$(mask_email "$RESEND")"
+  exit 0
+fi
+
+[ -f "$TESTERS_CSV" ] || die "no $TESTERS_CSV (columns: platform,track,first_name,last_name,email)"
+TMP=$(mktemp -d); chmod 700 "$TMP"
+trap 'rm -rf "$TMP"' EXIT
+# Check the whole file (both platforms), then keep this platform's rows.
+ruby -rjson -e '
+  rows = File.readlines(ARGV[0], chomp: true).reject { |l| l.strip.empty? || l.start_with?("#") }
+  head = rows.shift.to_s.split(",").map(&:strip)
+  need = %w[platform track first_name last_name email]
+  abort "testers.csv header must include #{need.join(",")}" unless (need - head).empty?
+  ok = { "ios" => %w[internal external], "android" => %w[internal closed] }
+  all = rows.each_with_index.map do |r, i|
+    h = head.zip(r.split(",").map(&:strip)).to_h
+    abort "line #{i + 2}: platform must be ios or android" unless ok.key?(h["platform"])
+    abort "line #{i + 2}: #{h["platform"]} track must be #{ok[h["platform"]].join(" or ")}" unless ok[h["platform"]].include?(h["track"])
+    abort "line #{i + 2}: not an email address" unless h["email"].to_s =~ /\A[^@\s,]+@[^@\s,]+\.[^@\s,]+\z/
+    h["email"] = h["email"].downcase
+    h
+  end
+  all.group_by { |h| [h["platform"], h["email"]] }.each do |(p, _), hs|
+    next if hs.size == 1
+    if p == "android" && hs.map { |h| h["track"] }.uniq.size > 1
+      abort "an android tester is on both internal and closed: someone opted in to the internal test cannot get the closed test until they leave it. Choose one track per person."
+    end
+    abort "a #{p} tester is listed twice"
+  end
+  sel = all.select { |h| h["platform"] == ARGV[1] && (ARGV[2].empty? || h["track"] == ARGV[2]) }
+  sel.each do |h|
+    u, d = h["email"].split("@", 2)
+    h["masked"] = "#{u[0]}***@#{d[0]}***.#{d.split(".").last}"
+  end
+  File.write(ARGV[3], JSON.generate(sel))
+' "$TESTERS_CSV" "$PLATFORM" "$ONLY" "$TMP/rows.json"
+COUNT=$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0])).size' "$TMP/rows.json")
+[ "$COUNT" -gt 0 ] || die "no $PLATFORM testers${ONLY:+ on track $ONLY} in testers.csv"
+
+head1 "$PLATFORM testers to invite ($COUNT)"
+ruby -rjson -e 'JSON.parse(File.read(ARGV[0])).group_by { |h| h["track"] }.each { |t, hs|
+  puts "  #{t} (#{hs.size}):"; hs.each { |h| puts "    #{h["first_name"]} #{h["last_name"].to_s[0]}.  #{h["masked"]}" } }' "$TMP/rows.json"
+if [ "$PLATFORM" = android ]; then
+  closed=$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0])).count { |h| h["track"] == "closed" }' "$TMP/rows.json")
+  [ "$closed" -eq 0 ] || [ "$closed" -ge 15 ] || warn "$closed on the closed track: recruit 15 to 20, so drop-outs don't restart the 14 days (12 minimum)"
+  [ -n "${FEEDBACK_EMAIL:-}" ] || warn "FEEDBACK_EMAIL not set: the invitations will have a gap"
+fi
+[ -n "${FEEDBACK_EMAIL:-}" ] || die "FEEDBACK_EMAIL is not set in release.env (testers see it; not a personal address)"
+
+VERSION=$(version_name)
+fill() { # template track first_name
+  local t=$1 track=$2 first=$3 optin join closing tracknote account=""
+  if [ "$track" = closed ]; then optin=${PLAY_CLOSED_OPTIN_URL:-"[closed-test link from Play Console]"}
+  else optin=${PLAY_INTERNAL_OPTIN_URL:-"[internal-test link from Play Console]"}; fi
+  join=""; [ "$track" = external ] && [ -n "${ASC_PUBLIC_LINK:-}" ] && join="Or open: $ASC_PUBLIC_LINK"
+  tracknote=""
+  [ "$track" = closed ] && tracknote=$'If you joined neuPod\'s internal test before, leave it first (open its link, "Leave the program"):\nyou cannot receive this test until you do.\n'
+  closing="Thank you!"
+  [ "$track" = closed ] && closing="Thank you, and please stay in the test for at least two weeks: Google needs a minimum number of testers for 14 days in a row before neuPod can be released."
+  [ "$t" = ios ] && [ "$track" = internal ] && account=" (the one you use for App Store Connect)"
+  TRACKNOTE="$tracknote" CLOSING="$closing" ruby -e '
+    s = File.read(ARGV[0])
+    { "FIRST_NAME" => ARGV[1], "VERSION" => ARGV[2], "FEEDBACK_EMAIL" => ARGV[3], "OPTIN_URL" => ARGV[4],
+      "JOIN_LINK" => ARGV[5], "ACCOUNT_NOTE" => ARGV[6], "TRACK_NOTE" => ENV["TRACKNOTE"], "CLOSING" => ENV["CLOSING"] }
+      .each { |k, v| s = s.gsub("{{#{k}}}", v.to_s) }
+    print s' "$REL_DIR/templates/invite-$t.txt" "$first" "$VERSION" "$FEEDBACK_EMAIL" "$optin" "$join" "$account"
+}
+
+if [ "$DRY" = 1 ]; then
+  head1 "Dry run: nothing written or sent"
+  info "example invitation (first tester's name, no address):"
+  first=$(ruby -rjson -e 'h = JSON.parse(File.read(ARGV[0]))[0]; puts "#{h["track"]} #{h["first_name"]}"' "$TMP/rows.json")
+  fill "$PLATFORM" "${first%% *}" "${first#* }" | sed 's/^/      | /'
+  exit 0
+fi
+
+confirm "$(printf '\nType "invite %s" to go ahead: ' "$COUNT")" "invite $COUNT"
+
+OUTBOX="$SIGNING_DIR/outbox/$(date +%Y-%m-%d)"
+mkdir -p "$OUTBOX"; chmod 700 "$SIGNING_DIR/outbox" "$OUTBOX"
+ruby -rjson -e 'JSON.parse(File.read(ARGV[0])).each_with_index { |h, i| puts [i, h["track"], h["first_name"], h["email"], h["masked"]].join("\t") }' \
+  "$TMP/rows.json" | while IFS=$'\t' read -r i track first email _masked; do
+  f="$OUTBOX/$PLATFORM-$track-$i.txt"
+  { echo "To: $email"; fill "$PLATFORM" "$track" "$first"; } > "$f"
+  chmod 600 "$f"
+done
+ok "invitations written to $OUTBOX (one per tester; send them from the feedback mailbox)"
+
+if [ "$PLATFORM" = ios ]; then
+  ext=$(ruby -rjson -e 'puts JSON.generate(JSON.parse(File.read(ARGV[0])).select { |h| h["track"] == "external" })' "$TMP/rows.json")
+  if [ "$ext" != "[]" ]; then
+    [ -n "${ASC_EXTERNAL_GROUP:-}" ] || die "ASC_EXTERNAL_GROUP not set in release.env"
+    printf '%s' "$ext" > "$TMP/ext.json"
+    head1 "TestFlight external group: creating testers (TestFlight emails them)"
+    ruby_stores apple-invite "$TMP/ext.json" "$ASC_EXTERNAL_GROUP"
+  fi
+  if ruby -rjson -e 'exit(JSON.parse(File.read(ARGV[0])).any? { |h| h["track"] == "internal" } ? 0 : 1)' "$TMP/rows.json"; then
+    head1 "TestFlight internal testers: in App Store Connect"
+    info "1. Users and Access > + : invite each as a user (role Developer or Marketing is enough to test), access to neuPod only."
+    info "2. When they accept, TestFlight > Internal Testing > ${ASC_INTERNAL_GROUP:-your group} > + : add them."
+    info "3. TestFlight emails them; the outbox letters explain the rest."
+  fi
+else
+  head1 "Google Play: add the testers in Play Console"
+  info "Play's API manages Google Groups only, not email lists (edits.testers)."
+  info "1. Play Console > neuPod > Testing > Internal testing (or Closed testing) > Testers."
+  info "2. Email lists: create or edit the list and paste the addresses from the outbox letters' To: lines."
+  info "   (A CSV upload replaces the whole list.) Tick the list for the track and Save."
+  info "3. Set the feedback URL or email on the same page to the feedback address."
+  info "4. Send the outbox letters: they carry the opt-in link, which exists only once a release is published."
+  info "To script this later: one Google Group per track (the API's edits.testers accepts groups, not lists)."
+  info "Closed test: log the opted-in count daily with: scripts/app/release/status android --log-closed N"
+fi

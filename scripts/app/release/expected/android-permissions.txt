@@ -1,0 +1,16 @@
+# Permissions expected in neuPod's release bundle (the merged manifest). verify fails on any other, and always
+# on INTERNET, ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE: the app makes no network connection.
+# Taken from the bundle of 2026-12-17 (main eb7e5bf); a change here needs a reason in the PR.
+#
+# The library scan's foreground service (decision 0009) and its notification
+android.permission.FOREGROUND_SERVICE
+android.permission.FOREGROUND_SERVICE_DATA_SYNC
+android.permission.POST_NOTIFICATIONS
+# Background playback (Media3 session service, decision 0002)
+android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK
+android.permission.WAKE_LOCK
+# The phone's shared music collection, asked for only when turned on (decision 0012, owner decision 21)
+android.permission.READ_MEDIA_AUDIO
+android.permission.READ_EXTERNAL_STORAGE
+# Added by AndroidX core for its own dynamic receivers (signature-level, the app's own)
+net.stuartfraser.neupod.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION

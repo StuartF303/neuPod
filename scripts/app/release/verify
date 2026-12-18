@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Checks the finished release files (not the source): identity, version, signing, permissions, entitlements,
+# privacy manifests, not a debug build. Writes verify-<platform>.ok (with the file's sha256) only when all pass.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/verify ios|android|all [--build N] [--file PATH] [--unsigned]
+
+Checks the files of a build in ~/neupod-release (the newest, or --build N), or one file (--file).
+  Android (.aab): package name, versionName and versionCode, signed and not with the debug key, signed by the
+    upload key (PLAY_UPLOAD_CERT_SHA256), no INTERNET or ACCESS_NETWORK_STATE, only the expected permissions
+    (expected/android-permissions.txt), not debuggable, Flutter AOT (no debug kernel), no test audio.
+  iOS (.ipa, or .xcarchive with --unsigned): bundle ID, version and build, Flutter AOT, privacy manifests,
+    no test audio, ITSAppUsesNonExemptEncryption NO;
+    signed builds also: code signature valid, App Store profile (no device list), get-task-allow false,
+    only the expected entitlements (expected/ios-entitlements.txt), team as APPLE_TEAM_ID (not printed),
+    profile expiry.
+  --unsigned  skip the signing checks (CI and --no-codesign check builds); never writes the .ok mark
+Exits 1 on any failure. Safe for agents to run.
+EOF
+}
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+case "$1" in -h|--help) usage; exit 0 ;; ios|android|all) PLATFORM=$1 ;; *) usage >&2; exit 2 ;; esac
+shift
+NUMBER=""; FILE=""; UNSIGNED=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build) NUMBER=${2:?}; shift ;;
+    --file) FILE=${2:?}; shift ;;
+    --unsigned) UNSIGNED=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [ -n "$FILE" ]; then
+  [ -e "$FILE" ] || die "no $FILE"
+  OUT=""
+  WANT_VERSION=${NEUPOD_EXPECT_VERSION:-$(version_name)}
+  WANT_NUMBER=${NEUPOD_EXPECT_BUILD:-}
+else
+  OUT=$(find_build_dir "$NUMBER")
+  WANT_VERSION=$(info_get "$OUT" version)
+  WANT_NUMBER=$(info_get "$OUT" build_number)
+fi
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+norm() { printf '%s' "$1" | tr -d ': ' | tr 'a-f' 'A-F'; }
+
+verify_android() {
+  local aab=${FILE:-$OUT/$(info_get "$OUT" android_file)}
+  head1 "Android: $(basename "$aab")"
+  [ -f "$aab" ] || { bad "no bundle $aab"; return; }
+  command -v bundletool >/dev/null || { bad "bundletool not found (brew install bundletool)"; return; }
+  bundletool dump manifest --bundle "$aab" > "$TMP/manifest.xml" 2>"$TMP/err" || { bad "bundletool: $(cat "$TMP/err")"; return; }
+  local m="$TMP/manifest.xml"
+  attr() { sed -n "s/.*<manifest[^>]* $1=\"\([^\"]*\)\".*/\1/p" "$m" | head -1; }
+  local pkg vn vc
+  pkg=$(tr '\n' ' ' < "$m" | sed -n 's/.*<manifest[^>]* package="\([^"]*\)".*/\1/p')
+  vn=$(tr '\n' ' ' < "$m" | sed -n 's/.*<manifest[^>]* android:versionName="\([^"]*\)".*/\1/p')
+  vc=$(tr '\n' ' ' < "$m" | sed -n 's/.*<manifest[^>]* android:versionCode="\([^"]*\)".*/\1/p')
+  [ "$pkg" = "$APP_ID" ] && ok "package $pkg" || bad "package '$pkg', expected $APP_ID"
+  [ "$vn" = "$WANT_VERSION" ] && ok "versionName $vn" || bad "versionName '$vn', expected $WANT_VERSION"
+  if [ -n "$WANT_NUMBER" ]; then [ "$vc" = "$WANT_NUMBER" ] && ok "versionCode $vc" || bad "versionCode '$vc', expected $WANT_NUMBER"
+  else info "versionCode $vc"; fi
+  [ -n "$vc" ] && [ "$vc" -lt "$PLAY_MAX_VERSION_CODE" ] 2>/dev/null || bad "versionCode '$vc' missing or over Play's limit"
+
+  # Permissions: none for the network, and exactly the expected list.
+  grep -o 'uses-permission[^>]*android:name="[^"]*"' "$m" | sed 's/.*android:name="\([^"]*\)".*/\1/' | sort -u > "$TMP/perms"
+  local p net=0
+  for p in android.permission.INTERNET android.permission.ACCESS_NETWORK_STATE android.permission.ACCESS_WIFI_STATE; do
+    if grep -qx "$p" "$TMP/perms"; then bad "asks for $p: the app makes no network connection"; net=1; fi
+  done
+  [ "$net" = 0 ] && ok "no INTERNET or network-state permission"
+  grep -v '^#' "$REL_DIR/expected/android-permissions.txt" | sed '/^$/d' | sort -u > "$TMP/want"
+  local extra missing
+  extra=$(comm -23 "$TMP/perms" "$TMP/want" | tr '\n' ' ')
+  missing=$(comm -13 "$TMP/perms" "$TMP/want" | tr '\n' ' ')
+  [ -z "$extra" ] && ok "only expected permissions ($(wc -l < "$TMP/perms" | tr -d ' '))" || bad "unexpected permission(s): $extra"
+  [ -z "$missing" ] || warn "expected but absent: $missing (update expected/android-permissions.txt if intended)"
+  if grep -q 'android:debuggable="true"' "$m"; then bad "android:debuggable is true"; else ok "not debuggable"; fi
+
+  # Flutter release: AOT library present, no debug kernel.
+  unzip -l "$aab" > "$TMP/list"
+  grep -q 'base/lib/arm64-v8a/libapp.so' "$TMP/list" && ok "Flutter AOT (libapp.so for arm64-v8a)" || bad "no libapp.so: not a release build"
+  grep -q 'kernel_blob.bin' "$TMP/list" && bad "kernel_blob.bin present: a debug build" || ok "no debug kernel"
+  if grep -q 'flutter_assets/integration_test/assets' "$TMP/list"; then
+    bad "test audio from integration_test/assets is bundled ($(grep 'flutter_assets/integration_test/assets' "$TMP/list" | awk '{ s += $1 } END { printf "%.1f MB", s / 1048576 }')): build with scripts/app/release/build"
+  else
+    ok "no test audio bundled"
+  fi
+
+  # Signing.
+  if [ "$UNSIGNED" = 1 ]; then info "signing not checked (--unsigned)"; return; fi
+  keytool -printcert -jarfile "$aab" > "$TMP/cert" 2>&1 || true
+  if ! grep -q 'SHA256:' "$TMP/cert"; then bad "the bundle is not signed"; return; fi
+  if grep -q 'CN=Android Debug' "$TMP/cert"; then bad "signed with the Android DEBUG key: never upload this"; return; fi
+  ok "signed, not with the debug key"
+  local fp; fp=$(awk '/SHA256:/ { print $2; exit }' "$TMP/cert")
+  if [ -z "${PLAY_UPLOAD_CERT_SHA256:-}" ]; then bad "PLAY_UPLOAD_CERT_SHA256 not set: cannot check it is the upload key"
+  elif [ "$(norm "$fp")" = "$(norm "$PLAY_UPLOAD_CERT_SHA256")" ]; then ok "signed with the upload key"
+  else bad "signed with a key other than the upload key (Play will refuse it)"; fi
+  local n; n=$(grep -c 'SHA256:' "$TMP/cert")
+  [ "$n" = 1 ] || warn "$n signer certificates"
+}
+
+verify_ios() {
+  local f=${FILE:-$OUT/$(info_get "$OUT" ios_file)}
+  head1 "iOS: $(basename "$f")"
+  [ -e "$f" ] || { bad "no $f"; return; }
+  local app
+  case "$f" in
+    *.ipa) unzip -q "$f" -d "$TMP/ipa"; app=$(ls -d "$TMP"/ipa/Payload/*.app 2>/dev/null | head -1) ;;
+    *.xcarchive) app=$(ls -d "$f"/Products/Applications/*.app 2>/dev/null | head -1)
+      [ "$UNSIGNED" = 1 ] || { bad "an .xcarchive is a check build: verify it with --unsigned; upload needs an .ipa"; } ;;
+    *) bad "not an .ipa or .xcarchive"; return ;;
+  esac
+  [ -n "$app" ] && [ -d "$app" ] || { bad "no .app inside"; return; }
+  local plist="$app/Info.plist"
+  pl() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null || true; }
+  [ "$(pl CFBundleIdentifier)" = "$APP_ID" ] && ok "bundle ID $APP_ID" || bad "bundle ID '$(pl CFBundleIdentifier)', expected $APP_ID"
+  [ "$(pl CFBundleShortVersionString)" = "$WANT_VERSION" ] && ok "version $WANT_VERSION" || bad "version '$(pl CFBundleShortVersionString)', expected $WANT_VERSION"
+  if [ -n "$WANT_NUMBER" ]; then
+    [ "$(pl CFBundleVersion)" = "$WANT_NUMBER" ] && ok "build $WANT_NUMBER" || bad "build '$(pl CFBundleVersion)', expected $WANT_NUMBER"
+  else info "build $(pl CFBundleVersion)"; fi
+  case "$(pl ITSAppUsesNonExemptEncryption)" in
+    false) ok "ITSAppUsesNonExemptEncryption = NO" ;;
+    true) warn "ITSAppUsesNonExemptEncryption = YES: export documentation needed" ;;
+    *) warn "ITSAppUsesNonExemptEncryption not set: App Store Connect will ask about encryption for each build" ;;
+  esac
+  [ -f "$app/Frameworks/App.framework/App" ] && ok "Flutter AOT (App.framework)" || bad "no App.framework/App: not a release build"
+  if find "$app" -name kernel_blob.bin | grep -q .; then bad "kernel_blob.bin present: a debug build"; else ok "no debug kernel"; fi
+  # Privacy manifests: the plugins' and Flutter's must be bundled; the app has none of its own yet.
+  local found; found=$(find "$app" -name PrivacyInfo.xcprivacy | sed "s|$app/||" | sort)
+  for need in neupod_audio neupod_storage Flutter.framework; do
+    printf '%s\n' "$found" | grep -q "$need" && ok "privacy manifest: $need" || bad "privacy manifest missing: $need"
+  done
+  if [ -f "$app/PrivacyInfo.xcprivacy" ] && plutil -lint "$app/PrivacyInfo.xcprivacy" >/dev/null; then
+    ok "privacy manifest: the app"
+    plutil -convert json -o - "$app/PrivacyInfo.xcprivacy" | ruby -rjson -e '
+      j = JSON.parse(STDIN.read)
+      exit(j["NSPrivacyTracking"] == false && Array(j["NSPrivacyCollectedDataTypes"]).empty? && Array(j["NSPrivacyTrackingDomains"]).empty? ? 0 : 1)' \
+      && ok "the app declares no tracking and no data collected" || bad "the app privacy manifest declares tracking or collected data"
+  else
+    bad "the app has no valid PrivacyInfo.xcprivacy (mobile/ios/Runner/PrivacyInfo.xcprivacy, in Copy Bundle Resources)"
+  fi
+  if find "$app" -path '*flutter_assets/integration_test/assets*' | grep -q .; then
+    bad "test audio from integration_test/assets is bundled: build with scripts/app/release/build"
+  else
+    ok "no test audio bundled"
+  fi
+
+  if [ "$UNSIGNED" = 1 ]; then info "signing not checked (--unsigned)"; return; fi
+  codesign --verify --deep --strict "$app" 2>"$TMP/cs" && ok "code signature valid" || { bad "code signature invalid: $(head -1 "$TMP/cs")"; return; }
+  codesign -d --entitlements - --xml "$app" > "$TMP/ent.plist" 2>/dev/null || true
+  if [ ! -s "$TMP/ent.plist" ]; then bad "no entitlements: not signed for distribution"; return; fi
+  local gta; gta=$(plutil -extract get-task-allow raw -o - "$TMP/ent.plist" 2>/dev/null || echo absent)
+  [ "$gta" = true ] && bad "get-task-allow is true: a development signature" || ok "get-task-allow $gta"
+  plutil -convert json -o "$TMP/ent.json" "$TMP/ent.plist"
+  ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0])).keys.sort' "$TMP/ent.json" > "$TMP/ent.keys"
+  grep -v '^#' "$REL_DIR/expected/ios-entitlements.txt" | sed '/^$/d' | sort -u > "$TMP/ent.want"
+  local extra; extra=$(comm -23 "$TMP/ent.keys" "$TMP/ent.want" | tr '\n' ' ')
+  [ -z "$extra" ] && ok "only expected entitlements" || bad "unexpected entitlement(s): $extra"
+  local team; team=$(plutil -extract com.apple.developer.team-identifier raw -o - "$TMP/ent.plist" 2>/dev/null || true)
+  if [ -z "${APPLE_TEAM_ID:-}" ]; then warn "APPLE_TEAM_ID not set: team not checked"
+  elif [ "$team" = "$APPLE_TEAM_ID" ]; then ok "signed by the team in release.env"
+  else bad "signed by a different team"; fi
+  local prof="$app/embedded.mobileprovision"
+  if [ -f "$prof" ]; then
+    security cms -D -i "$prof" > "$TMP/prof.plist" 2>/dev/null
+    if plutil -extract ProvisionedDevices raw -o - "$TMP/prof.plist" >/dev/null 2>&1; then
+      bad "the profile lists devices: development or ad hoc, not App Store"
+    else ok "App Store distribution profile"; fi
+    local exp; exp=$(plutil -extract ExpirationDate raw -o - "$TMP/prof.plist" 2>/dev/null || true)
+    [ -n "$exp" ] && info "profile expires $exp"
+  else bad "no embedded.mobileprovision"; fi
+}
+
+case "$PLATFORM" in
+  android) verify_android ;;
+  ios) verify_ios ;;
+  all) verify_android; verify_ios ;;
+esac
+
+head1 "Result"
+if [ "$FAILS" -gt 0 ]; then printf '%s%d failed%s, %d warning(s)\n' "$RED" "$FAILS" "$RST" "$WARNS"; exit 1; fi
+if [ -n "$OUT" ] && [ "$UNSIGNED" = 0 ]; then
+  for p in android ios; do
+    { [ "$PLATFORM" = all ] || [ "$PLATFORM" = "$p" ]; } || continue
+    s=$(info_get "$OUT" "${p}_sha256")
+    [ -n "$s" ] && echo "$s" > "$OUT/verify-$p.ok"
+  done
+fi
+printf '%spassed%s, %d warning(s)\n' "$GRN" "$RST" "$WARNS"

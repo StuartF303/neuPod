@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# What the stores say is live: TestFlight builds, states, groups, expiry; Play tracks and releases.
+source "$(dirname "$0")/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/app/release/status [ios|android|all] [--json] [--log-closed N]
+
+Asks App Store Connect and Google Play directly (read only):
+  ios      the newest TestFlight builds: processing, internal and external state, upload date, expiry (warns
+           14 days ahead: an expired build stops opening for testers), and each group with its tester counts
+  android  each Play track's releases (versionCodes, status); Play test builds do not expire
+Also prints the local upload record (~/.neupod-signing/uploads.csv) and the closed-test clock: a personal Play
+account needs 12+ testers opted in for 14 continuous days before production.
+
+  --log-closed N  record today's opted-in count from Play Console's closed-test page, then show the clock
+  --json          machine-readable store output
+Safe for agents to run.
+EOF
+}
+WHICH=all; JSON=""; LOGN=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    ios|android|all) WHICH=$1 ;;
+    --json) JSON=--json ;;
+    --log-closed) LOGN=${2:?}; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [ "$WHICH" != android ]; then
+  head1 "Apple"
+  if [ -f "$ASC_API_KEY_JSON" ]; then ruby_stores apple-status $JSON || true; else warn "no App Store Connect key"; fi
+fi
+if [ "$WHICH" != ios ]; then
+  head1 "Google"
+  if [ -f "$PLAY_JSON_KEY" ]; then ruby_stores google-status $JSON || true; else warn "no Play service account key"; fi
+fi
+[ -n "$JSON" ] && exit 0
+
+head1 "Local upload record"
+if [ -f "$LEDGER" ]; then tail -5 "$LEDGER" | sed 's/^/      /'; else info "no uploads recorded yet"; fi
+
+head1 "Closed-test clock (Play, personal account)"
+CLOCK="$SIGNING_DIR/closed-test-log.csv"
+if [ -n "$LOGN" ]; then
+  case "$LOGN" in *[!0-9]*|'') die "--log-closed takes a number" ;; esac
+  mkdir -p "$SIGNING_DIR"
+  today=$(date +%Y-%m-%d)
+  { [ -f "$CLOCK" ] && grep -v "^$today," "$CLOCK" || true; echo "$today,$LOGN"; } | sort > "$CLOCK.tmp"
+  mv "$CLOCK.tmp" "$CLOCK"; chmod 600 "$CLOCK"
+fi
+if [ -f "$CLOCK" ]; then
+  ruby -rdate -e '
+    rows = File.readlines(ARGV[0], chomp: true).reject(&:empty?)
+      .to_h { |l| d, n = l.split(","); [Date.parse(d), n.to_i] }.sort # one count per day, the last written
+    run = 0; prev = nil
+    rows.each do |d, n|
+      if n >= 12 && prev && d == prev + 1 && run.positive? then run += 1
+      elsif n >= 12 then run = 1
+      else run = 0 end
+      prev = d
+    end
+    last = rows.last
+    gap = (Date.today - last[0]).to_i
+    puts "      last entry #{last[0]}: #{last[1]} opted in#{gap > 1 ? " (#{gap} days ago: log daily, or the run cannot be shown)" : ""}"
+    if run.zero? then puts "      run of days with 12 or more: 0 (need 14)"
+    else puts "      run of days with 12 or more: #{run} (need 14; #{[14 - run, 0].max} to go)" end
+    puts "      under 15 opted in: recruit more, so drop-outs do not restart the 14 days" if last[1] < 15
+  ' "$CLOCK"
+else
+  info "not started: record the opted-in count daily with --log-closed N (Play Console > Testing > Closed testing)"
+fi

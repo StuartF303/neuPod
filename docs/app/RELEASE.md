@@ -23,6 +23,11 @@ a signature or a store console:
 The team never handles store passwords, API keys, signing keys or keystores, and never commits them. The repository is
 public.
 
+The commands for both sides are in the [neupod-release skill](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/SKILL.md)
+(`scripts/app/release/`): agents run `preflight`, `build`, `verify`, `status` and `feedback`; the owner runs
+`upload` and `invite`, which refuse to run under an agent. Store secrets live in `~/.neupod-signing`, outside the
+repository ([setup](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/reference/setup.md)).
+
 ## Owner decisions (ask; do not guess)
 
 | # | Question | Proposal |
@@ -65,15 +70,44 @@ public.
    and the owner uploads new builds.
 6. **Release.** When the owner says so: production submission notes, release notes, the version tag. The owner submits.
 
+## Test builds
+
+Test builds go to TestFlight and Play's testing tracks by the [release flow](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/SKILL.md#release-flow):
+merge green, release check and tester notes, agent preflight-build-verify, owner upload, `status`, owner smoke test
+over the previous build, invite, feedback at 1, 3 and 7 days, tag `app-v<version>+<build>` and a row below. A bad
+build is expired or replaced by a higher build number; there is no rollback
+([bad build](https://github.com/StuartF303/neuPod/blob/main/.claude/skills/neupod-release/reference/flow.md#bad-build)).
+
+Owner answers for test builds (2026-12-17):
+
+- Placeholder Custom mode board pictures are allowed in **test** builds; a store release still needs
+  `tool/check_release_boards.dart` to pass (`build --production`).
+- Google Play: a **personal** account created after 13 November 2023, so production needs a closed test with 12 or
+  more testers opted in for 14 continuous days. Both tracks: **internal** for the owner and close collaborators,
+  **closed** for everyone counted towards the 14 days. Recruit 15 to 20.
+- TestFlight: **internal** testers now; external later (prepare Beta App Review; see R-1).
+- Testers write to a dedicated, non-personal feedback address, kept out of the repository (`release.env`), to move
+  to a ticketing system later (R-7).
+
+Phase 8 proper still starts after gate 3; sending a test build before then is the owner's call each time.
+
+| Version | Build | Date | Where | TestFlight expiry | Notes |
+| --- | --- | --- | --- | --- | --- |
+| | | | | | (none yet) |
+
 ## Release checklist (per build)
 
 - [ ] Release build installs and launches cold on the iPhone and the Pixel
 - [ ] Pick a folder, scan, play, background, lock screen, resume
 - [ ] No `INTERNET` permission in the merged release manifest; iOS makes no network requests (check with the network
       inspector in Instruments)
-- [ ] Version and build number increased
+- [ ] Version and build number increased (`scripts/app/release/verify` checks both, the signing key, the permissions and
+      entitlements, and that it is not a debug build)
 - [ ] Licences screen and `LICENSE.md` current
+- [x] Privacy manifests: the app's own (`ios/Runner/PrivacyInfo.xcprivacy`) and each plugin's, checked by `verify`
+      (2026-12-17); revisit them when code starts using another required-reason API
 - [ ] No "iPod" or Apple marks in the build, the screenshots or the listing
 - [ ] Purchases (if any): buy, restore, reinstall and restore, all in the sandbox
-- [ ] Test-only assets left out of the release build: `integration_test/assets/test_media/` and `integration_test/assets/audio/` are in `pubspec.yaml` assets for the tests (about 0.9 MB); the store build must not bundle them
+- [x] Test-only assets left out of the release build (2026-12-17: `scripts/app/release/build` leaves them out and
+      `verify` fails a build that has them): `integration_test/assets/test_media/` and `integration_test/assets/audio/` are in `pubspec.yaml` assets for the tests (about 0.9 MB); the store build must not bundle them
 - [ ] Release notes written

@@ -55,6 +55,19 @@ google-services.json
 .env.*
 !.env.example
 local.properties
+# Release (scripts/app/release): the owner's Apple team for signing, tester lists, store feedback and reports.
+# The real ones live in ~/.neupod-signing; these catch a copy made inside the repository by mistake.
+Signing.local.xcconfig
+testers.csv
+release.env
+asc-api-key.json
+play-service-account*.json
+neupod-feedback/
+# fastlane (Gemfile and Gemfile.lock in scripts/app/release are tracked)
+scripts/app/release/.bundle/
+scripts/app/release/vendor/
+fastlane/report.xml
+fastlane/README.md
 
 # Phone app (mobile/): build outputs and tool caches
 # (mobile/.gitignore has the full Flutter list; these repeat the essentials at the root)
@@ -88,3 +101,5 @@ mobile/**/*.[Mm][Kk][Aa]
 !mobile/integration_test/assets/**
 !mobile/packages/*/test/assets/**
 !mobile/packages/*/example/assets/**
+# An interrupted release build's copy of mobile/pubspec.yaml (scripts/app/release/_lib.sh)
+pubspec.yaml.release-backup
